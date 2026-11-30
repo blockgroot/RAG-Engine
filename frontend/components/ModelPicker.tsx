@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-/** `group` heads a section of the menu ("Your key", "Company key"): whose key answers. */
+/** `group` heads a section of the menu ("Handbook", "Company"): whose key answers. */
 export type ModelOption = { value: string; label: string; hint?: string; group?: string };
 
 /** The maker's logo for a model name (public/providers); none for an unknown one. */
@@ -123,6 +123,7 @@ export function ModelPicker({
             <li key={o.value} role="option" aria-selected={o.value === value}>
               <button
                 type="button"
+                title={o.label}
                 autoFocus={!searchable && (o.value === value || (i === 0 && !options.some((x) => x.value === value)))}
                 onClick={() => {
                   onChange(o.value);

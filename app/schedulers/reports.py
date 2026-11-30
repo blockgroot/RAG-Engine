@@ -154,9 +154,10 @@ def mark_delivered(report_id: str, to: str) -> None:
         )
 
 
-#: Latest reports listed per schedule. Per schedule, not overall: a cap of 50
+#: Latest reports listed per schedule (the latest + 4 earlier dates when
+#: expanded; older ones open from their email). Per schedule, not overall: a cap of 50
 #: in all let five daily schedules push a weekly one's history off the page.
-PER_SCHEDULE = 12
+PER_SCHEDULE = 5
 
 
 def list_reports(

@@ -674,8 +674,10 @@ export interface OrgModel {
   key_tail: string | null;
   checked_at: string | null;
   saved_at: string | null;
-  /** Every model offered on this key; ``model`` is the first. */
+  /** The models an admin turned on: the chat menu. May be empty. */
   models: string[];
+  /** Every chat model the key lists, on or off. */
+  listed?: string[];
 }
 
 /** Limits an admin sets on the company's own key, in tokens; 0 = no limit. */
@@ -1101,6 +1103,11 @@ export const api = {
     request<{ model: OrgModel | null; type_ids?: string }>("/admin/llm-model", {
       method: "PUT",
       body: JSON.stringify({ preset, models, api_key: apiKey }),
+    }),
+  setOfferedModels: (offered: string[]) =>
+    request<{ model: OrgModel | null }>("/admin/llm-model/offered", {
+      method: "PUT",
+      body: JSON.stringify({ offered }),
     }),
   deleteOrgModel: () =>
     request<void>("/admin/llm-model", { method: "DELETE" }),

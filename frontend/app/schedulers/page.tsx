@@ -35,6 +35,9 @@ const PROVIDER_LABEL: Record<string, string> = {
 
 /** Provider glyphs. The backend decides what is offered; an unmapped provider
  *  renders with an initial. */
+/** Schedules listed before "Show all". */
+const REPORTS_FIRST = 5;
+
 const PROVIDER_GLYPH: Record<string, BrandName> = {
   github: "github",
   slack: "slack",
@@ -288,6 +291,8 @@ export default function SchedulersPage() {
    *  title, so a deleted schedule's reports still group. */
   const [openEarlier, setOpenEarlier] = useState<Set<string>>(new Set());
   const [reportQuery, setReportQuery] = useState("");
+  // The latest few schedules first; the rest behind "Show all" (a search shows every match).
+  const [allReports, setAllReports] = useState(false);
   const reportGroups = useMemo(() => {
     const groups = new Map<string, ReportRow[]>();
     for (const report of reports) {
@@ -783,7 +788,7 @@ export default function SchedulersPage() {
                 <p className="report-none">No report matches “{reportQuery}”.</p>
               ) : (
                 <ul className="report-bars">
-                  {shownGroups.map((group, gi) => {
+                  {(allReports || reportQuery.trim() ? shownGroups : shownGroups.slice(0, REPORTS_FIRST)).map((group, gi) => {
                     const [latest, ...earlier] = group;
                     const glyph = PROVIDER_GLYPH[latest.provider];
                     const notListed = (latest.runs_total ?? 0) - group.length;
@@ -849,6 +854,11 @@ export default function SchedulersPage() {
                     );
                   })}
                 </ul>
+              )}
+              {!reportQuery.trim() && shownGroups.length > REPORTS_FIRST && (
+                <button type="button" className="button button-secondary report-show-all" onClick={() => setAllReports((v) => !v)}>
+                  {allReports ? "Show fewer" : `Show all ${shownGroups.length}`}
+                </button>
               )}
             </>
           )}

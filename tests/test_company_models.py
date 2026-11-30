@@ -138,5 +138,69 @@ def test_the_model_page_routes_exist():
     have = {(m, r.path) for r in router.routes for m in r.methods}
     for need in [("GET", "/admin/llm-model"), ("GET", "/admin/llm-model/presets"),
                  ("PUT", "/admin/llm-model"), ("DELETE", "/admin/llm-model"),
-                 ("GET", "/admin/llm-model/limits"), ("PUT", "/admin/llm-model/limits")]:
+                 ("GET", "/admin/llm-model/limits"), ("PUT", "/admin/llm-model/limits"),
+                 ("PUT", "/admin/llm-model/offered")]:
         assert need in have, need
+
+
+# --- an admin picks which of the key's models are in the chat menu ------------------
+
+def test_only_the_models_turned_on_are_offered_anywhere():
+    # _models_of feeds the menu, offers() and routing alike.
+    assert org_model._models_of("a", {"models": ["a", "b", "c"], "offered": ["c", "a"]}) == ("a", "c")
+    assert org_model._models_of("a", {"models": ["a", "b"]}) == ("a", "b")  # no choice stored: all
+    assert org_model._models_of("a", {"models": ["a", "b"], "offered": []}) == ()
+
+
+def test_none_turned_on_routes_nothing(monkeypatch):
+    # An empty choice must not fall back to the row's first model.
+    from app.llm import routed
+
+    org = OrgModel(model="a", api_key="sk", base_url="https://x/v1", preset="openai",
+                   label="", version="1", models=())
+    monkeypatch.setattr(org_model, "get_org_model", lambda org_id: org)
+    provider = routed.RoutedLLMProvider.__new__(routed.RoutedLLMProvider)
+    provider._clients, provider._custom_timeout = {}, 30.0
+    with pytest.raises(ConfigurationError):
+        provider._org_client("o1", "a")
+
+
+def test_a_short_list_starts_on_a_long_one_off_and_a_refresh_keeps_the_choice():
+    few = [f"m{i}" for i in range(org_model.ALL_ON_UP_TO)]
+    many = [f"m{i}" for i in range(org_model.ALL_ON_UP_TO + 1)]
+    assert org_model.first_offered(few, {}, "openai") == few
+    assert org_model.first_offered(many, {}, "openrouter") == []
+    before = {"preset": "openrouter", "offered": ["m1", "gone"]}
+    assert org_model.first_offered(many, before, "openrouter") == ["m1"]  # new ones start off
+    assert org_model.first_offered(few, before, "openai") == few  # another provider: its own default
+
+
+class _Admin:
+    org_id, user_id = "org", "u"
+
+
+def _stored(monkeypatch, config):
+    box = {"config": config}
+    monkeypatch.setattr(llm_model, "get_connection_config", lambda org, provider: box["config"])
+    monkeypatch.setattr(llm_model, "set_connection_config",
+                        lambda org, provider, cfg: box.update(config=cfg))
+    monkeypatch.setattr(org_model, "get_org_model_summary", lambda org: dict(box["config"]))
+    return box
+
+
+def test_turning_models_on_checks_the_ids(monkeypatch):
+    box = _stored(monkeypatch, {"preset": "openai", "models": ["a", "b"], "key_tail": "1234"})
+    llm_model.put_offered({"offered": ["b"]}, _Admin())
+    assert box["config"] == {"preset": "openai", "models": ["a", "b"], "key_tail": "1234", "offered": ["b"]}
+    with pytest.raises(HTTPException, match="not on this key"):
+        llm_model.put_offered({"offered": ["zzz"]}, _Admin())
+    llm_model.put_offered({"offered": []}, _Admin())  # all off is allowed
+    assert box["config"]["offered"] == []
+
+
+def test_a_refresh_saves_the_kept_choice(monkeypatch):
+    box = _stored(monkeypatch, {"preset": "openai", "models": ["a", "b"], "offered": ["b"]})
+    monkeypatch.setattr(llm_model, "checked_models", lambda payload, org: (get_preset("openai"), "sk-9999", ["a", "b", "d"]))
+    monkeypatch.setattr(llm_model, "save_connection", lambda *a, **k: None)
+    llm_model.put_model({"preset": "openai"}, _Admin())
+    assert box["config"]["models"] == ["a", "b", "d"] and box["config"]["offered"] == ["b"]

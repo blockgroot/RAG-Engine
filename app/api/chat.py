@@ -158,9 +158,10 @@ def list_models(session: SessionClaims = Depends(get_session)):
     for model in own["models"] if own else []:
         models.append(
             {
-                # Company first: `note` is only a hover title, and touch has no hover.
+                # The menu's "Company" section says whose key; the row is the
+                # model as the provider names it, on one line.
                 "id": model,
-                "label": f"Your company's model — {model}",
+                "label": model,
                 "note": f"Configured by your admin ({own.get('preset_label') or 'custom'}).",
                 "backend": "custom",
                 # Not ours to judge: offered in Chart mode with a note.

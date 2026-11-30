@@ -104,23 +104,71 @@ const LIMIT_INPUTS: { key: keyof OrgLimits; label: string }[] = [
   { key: "company_tokens_per_day", label: "Whole company, per day" },
 ];
 
-/** The key's models as chips; a long list folds after the first few. */
-function ModelChips({ models }: { models: string[] }) {
-  const [all, setAll] = useState(false);
-  const FOLD = 8;
+/** Every model on the key, searchable, in a scrolling box; each one on or off.
+ *  "Turn on/off" acts on what the search shows, so "openai" + Turn on is one step. */
+function ModelList({
+  listed,
+  offered,
+  busy,
+  onSave,
+}: {
+  listed: string[];
+  offered: string[];
+  busy: boolean;
+  onSave: (next: string[], said: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const on = new Set(offered);
+  const rows = listed.filter((id) => id.toLowerCase().includes(q));
+  const set = (ids: string[], value: boolean) => {
+    const next = new Set(on);
+    ids.forEach((id) => (value ? next.add(id) : next.delete(id)));
+    return listed.filter((id) => next.has(id));
+  };
+  const scope = q ? `${rows.length} shown` : "all";
   return (
-    <ul className="model-chips" aria-label="Models in the chat menu">
-      {(all ? models : models.slice(0, FOLD)).map((m) => (
-        <li key={m}>{m}</li>
-      ))}
-      {models.length > FOLD && (
-        <li>
-          <button type="button" onClick={() => setAll((v) => !v)}>
-            {all ? "Show fewer" : `+${models.length - FOLD} more`}
-          </button>
-        </li>
-      )}
-    </ul>
+    <div className="model-list">
+      <div className="model-list-bar">
+        <input
+          type="search"
+          className="input"
+          placeholder={`Search ${listed.length} models`}
+          aria-label="Search models"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <button type="button" className="button button-secondary" disabled={busy || rows.every((id) => on.has(id))}
+          onClick={() => onSave(set(rows, true), `Turned on ${scope}.`)}>
+          Turn on {scope}
+        </button>
+        <button type="button" className="button button-secondary" disabled={busy || !rows.some((id) => on.has(id))}
+          onClick={() => onSave(set(rows, false), `Turned off ${scope}.`)}>
+          Turn off {scope}
+        </button>
+      </div>
+      <p className="muted model-list-count">
+        {offered.length} of {listed.length} in the chat menu
+      </p>
+      <ul aria-label="Models on the company key">
+        {rows.map((id) => (
+          <li key={id} data-off={on.has(id) ? undefined : "true"}>
+            <label>
+              <input
+                type="checkbox"
+                checked={on.has(id)}
+                disabled={busy}
+                onChange={(e) =>
+                  onSave(set([id], e.target.checked), e.target.checked ? `${id} is in the chat menu.` : `${id} is no longer in the chat menu.`)
+                }
+              />
+              <span>{id}</span>
+            </label>
+          </li>
+        ))}
+        {rows.length === 0 && <li className="muted">No model matches &ldquo;{query}&rdquo;.</li>}
+      </ul>
+    </div>
   );
 }
 
@@ -193,7 +241,12 @@ export default function AdminModelPage() {
       setApiKey("");
       setTyped("");
       setTypeIds(false);
-      setNotice(`Saved. Everyone in your company can now pick from ${next.models.length} ${next.models.length === 1 ? "model" : "models"} in chat.`);
+      const listed = next.listed?.length ?? next.models.length;
+      setNotice(
+        next.models.length
+          ? `Saved. Everyone in your company can now pick from ${next.models.length} ${next.models.length === 1 ? "model" : "models"} in chat.`
+          : `Saved. This key lists ${listed} models; turn on the ones your team should see below.`,
+      );
     } catch (err) {
       // The provider's own words: 401 (wrong key) vs 404 (wrong model id).
       setError(err instanceof ApiError ? err.message : "Could not save that.");
@@ -220,6 +273,21 @@ export default function AdminModelPage() {
   }
 
   const limitsChanged = LIMIT_INPUTS.some(({ key }) => limits[key] !== savedLimits[key]);
+
+  async function saveOffered(next: string[], said: string) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.setOfferedModels(next);
+      setSaved(res.model);
+      setNotice(said);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not change that.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function remove() {
     setBusy(true);
@@ -284,7 +352,7 @@ export default function AdminModelPage() {
               <button className="button button-secondary" onClick={remove} disabled={busy}>
                 Remove model
               </button>
-              <ModelChips models={saved.models} />
+              <ModelList listed={saved.listed ?? saved.models} offered={saved.models} busy={busy} onSave={saveOffered} />
             </div>
           </section>
         )}

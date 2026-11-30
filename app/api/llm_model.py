@@ -11,7 +11,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..auth.base import OAuthTokens
-from ..auth.credentials import save_connection, set_connection_config
+from ..auth.credentials import get_connection_config, save_connection, set_connection_config
 from ..config.settings import RagSettings
 from ..core.exceptions import LLMProviderError, LLMRateLimitError, ProviderError
 from ..llm import org_model
@@ -167,6 +167,9 @@ def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
 
     from datetime import datetime, timezone
 
+    before = get_connection_config(session.org_id, org_model.PROVIDER) or {}
+    offered = org_model.first_offered(models, before, preset.id)
+
     save_connection(
         session.org_id,
         org_model.PROVIDER,
@@ -185,12 +188,32 @@ def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
         {
             "preset": preset.id,
             "models": models,
+            "offered": offered,
             # Last 4 only. Enough for an admin to recognise which key is in
             # place; useless to anyone who reads it.
             "key_tail": api_key[-4:],
             "checked_at": datetime.now(timezone.utc).isoformat(),
         },
     )
+    return {"model": org_model.get_org_model_summary(session.org_id)}
+
+
+@router.put("/offered")
+def put_offered(payload: dict, session: SessionClaims = Depends(require_admin)):
+    """Which of the key's models are in the chat menu: ``{"offered": [ids]}``,
+    the whole set. Only ids the key lists; none is allowed (the key stays
+    connected, nobody can pick it)."""
+    config = get_connection_config(session.org_id, org_model.PROVIDER)
+    if not config:
+        raise HTTPException(status_code=404, detail="No company model is connected.")
+    raw = payload.get("offered")
+    if not isinstance(raw, list) or not all(isinstance(m, str) for m in raw):
+        raise HTTPException(status_code=400, detail="offered must be a list of model IDs.")
+    listed = config.get("models") or []
+    offered = list(dict.fromkeys(raw))
+    if any(m not in listed for m in offered):
+        raise HTTPException(status_code=400, detail="That model is not on this key's list.")
+    set_connection_config(session.org_id, org_model.PROVIDER, {**config, "offered": offered})
     return {"model": org_model.get_org_model_summary(session.org_id)}
 
 

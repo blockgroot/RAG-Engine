@@ -98,7 +98,7 @@ export default function ChatPage() {
 const chartStarterCache = new Map<string, string[]>();
 
 /** The model menu's sections, in order: whose key answers. */
-const MENU_GROUPS = ["Company key", "Handbook"];
+const MENU_GROUPS = ["Handbook", "Company"];
 
 function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
   const searchParams = useSearchParams();
@@ -1278,9 +1278,9 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
                     // The company key's models keep their exact ID, as the provider lists it.
                     label: m.backend === "custom" ? m.label : modelName(m.label),
                     hint: chartMode && m.charts == null ? "May not support charts" : undefined,
-                    group: m.backend === "custom" ? "Company key" : "Handbook",
+                    group: m.backend === "custom" ? "Company" : "Handbook",
                   })),
-                  // One section per key, the company's first (a stable sort keeps the order within it).
+                  // One section per key: Handbook's, then the company's (a stable sort keeps the order within it).
                 ].sort((a, b) => MENU_GROUPS.indexOf(a.group) - MENU_GROUPS.indexOf(b.group))}
                 onChange={(next) => {
                   setModel(next);

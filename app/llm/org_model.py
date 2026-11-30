@@ -156,11 +156,12 @@ class OrgModel:
     #: Bumped on every save; part of the client cache key so a rotated key is
     #: never served from an old client.
     version: str
-    #: Every model the admin offers on this key; ``model`` is the first.
-    models: tuple[str, ...] = ()
+    #: The models the admin turned on (may be none); ``None`` = a row from
+    #: before the list, which offers its one model.
+    models: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
-        if not self.models:  # a row saved before the list offers its one model
+        if self.models is None:
             object.__setattr__(self, "models", (self.model,))
 
     # Request shape is per-preset DATA (`routed._PRESET_EXTRA_BODY`), not a bool.
@@ -222,7 +223,9 @@ def get_org_model_summary(org_id: str) -> dict | None:
     preset = _PRESETS_BY_ID.get(config.get("preset") or "")
     return {
         "model": model,
+        # Turned on: the chat menu. ``listed``: everything the key offers.
         "models": list(_models_of(model, config)),
+        "listed": _listed(model, config),
         "label": label or model,
         "preset": config.get("preset"),
         "preset_label": preset.label if preset else config.get("preset"),
@@ -243,9 +246,36 @@ def delete_org_model(org_id: str) -> None:
         )
 
 
+#: A key listing at most this many models offers them all at first; a longer
+#: list (OpenRouter: 400+) offers none until the admin turns some on, or the
+#: chat menu would be hundreds of rows.
+ALL_ON_UP_TO = 20
+
+
+def _listed(model: str, config: dict) -> list[str]:
+    """Every chat model the key lists; a row saved before the list is its one model."""
+    return list(config.get("models") or [model])
+
+
 def _models_of(model: str, config: dict) -> tuple[str, ...]:
-    """The models offered on this key; a row saved before the list is its one model."""
-    return tuple(config.get("models") or [model])
+    """The models the admin turned on (``offered``); a row with no choice
+    stored offers every listed one. Every path that offers or routes a company
+    model reads this, so a model that is off cannot be used in any mode."""
+    listed = _listed(model, config)
+    if "offered" not in config:
+        return tuple(listed)
+    on = set(config["offered"] or ())
+    return tuple(m for m in listed if m in on)
+
+
+def first_offered(models: list[str], before: dict, preset: str) -> list[str]:
+    """What a save turns on. The same provider keeps the admin's choice (a model
+    new to the list starts off, so the menu never grows behind their back);
+    otherwise a short list is all on and a long one all off."""
+    if before.get("preset") == preset and "offered" in before:
+        kept = set(before["offered"] or ())
+        return [m for m in models if m in kept]
+    return list(models) if len(models) <= ALL_ON_UP_TO else []
 
 
 def offers(org_id: str, model: str | None) -> bool:
