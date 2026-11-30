@@ -201,7 +201,6 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
         <Link href="/schedulers" className="space-back">
           ← All reports
         </Link>
-        <RunNav id={id} runs={runs.runs} truncated={runs.truncated} />
         <header className="space-hero">
           <div className="space-hero-copy">
             <span className="ask-scope">
@@ -226,6 +225,7 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
                 <span className="studio-chip">Quiet period</span>
               )}
             </div>
+            <RunNav id={id} runs={runs.runs} truncated={runs.truncated} />
           </div>
         </header>
 
