@@ -181,7 +181,7 @@ def test_approve_post_creates_org_and_admin(client, org_cleanup, signup_email_cl
         "/auth/signup-requests/approve", data={"token": request.approve_token}
     )
     assert response.status_code == 200
-    assert "Approved" in response.text
+    assert "Request approved" in response.text
 
     from app.auth.users import get_user_by_email
 
@@ -201,7 +201,7 @@ def test_approve_post_twice_second_time_fails(client, org_cleanup, signup_email_
     request = create_signup_request(email, "Double Approve Co")
 
     first = client.post("/auth/signup-requests/approve", data={"token": request.approve_token})
-    assert "Approved" in first.text
+    assert "Request approved" in first.text
     org_cleanup.append(get_user_by_email(email).org_id)
 
     second = client.post("/auth/signup-requests/approve", data={"token": request.approve_token})
@@ -228,7 +228,7 @@ def test_reject_confirm_and_post_records_reason(client, signup_email_cleanup):
         data={"token": request.reject_token, "reason": "not a fit"},
     )
     assert response.status_code == 200
-    assert "Rejected" in response.text
+    assert "Request rejected" in response.text
 
     # Confirmed rejected in the DB, not left pending.
     assert get_pending_request_for_email(email) is None
