@@ -252,3 +252,20 @@ def test_shadow_mode_logs_a_flagged_hit_and_changes_nothing(caplog):
     line = next(r.getMessage() for r in caplog.records if "guard.flagged_hit" in r.getMessage())
     assert "doc=doc-9 chunk=3 score=0.970" in line
     assert "passwords" not in line                            # ids only, never text
+
+
+def test_a_guard_that_cannot_score_costs_one_call_per_tick_not_a_batch():
+    # Production: a 404 on the guard model made 40 failed calls every tick, forever.
+    from app.guard.backfill import backfill_injection_scores
+
+    class _Rows:
+        def list_unscored_chunks(self, model, limit):
+            return [("d1", i, f"text {i}") for i in range(40)]
+
+        def set_injection_scores(self, *a):
+            raise AssertionError("nothing scored, nothing written")
+
+    sent: list = []
+    guard = _Guard(lambda t: (sent.extend(t), [None] * len(t))[1])
+    assert backfill_injection_scores(_Rows(), guard, GuardSettings(mode="shadow", backfill_batch=40)) == 0
+    assert len(sent) == 1

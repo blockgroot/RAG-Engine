@@ -36,6 +36,10 @@ def configure_logging(level: str = "INFO") -> None:
         handler.setFormatter(logging.Formatter(_FORMAT))
         root.addHandler(handler)
         root.setLevel(getattr(logging, level.upper(), logging.INFO))
+    # httpx logs every outbound request at INFO: most of a day's log lines. A
+    # failure still surfaces through our own logger; LOG_LEVEL=DEBUG shows them.
+    if level.upper() != "DEBUG":
+        logging.getLogger("httpx").setLevel(logging.WARNING)
     for handler in root.handlers:
         if not any(isinstance(f, _RequestIdFilter) for f in handler.filters):
             handler.addFilter(_RequestIdFilter())

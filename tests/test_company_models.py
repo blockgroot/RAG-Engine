@@ -129,3 +129,14 @@ def test_a_model_that_cannot_do_this_mode_says_pick_another():
     assert "Pick another model" in chat._user_facing_llm_error(tools)
     assert actions._model_down(tools) == actions._NO_TOOLS
     assert "couldn't reach" in chat._user_facing_llm_error(LLMProviderError("Error code: 500 - boom"))
+
+
+def test_the_model_page_routes_exist():
+    # 0e985da dropped GET "" and GET "/presets": the page showed "Not Found" and no providers.
+    from app.api.llm_model import router
+
+    have = {(m, r.path) for r in router.routes for m in r.methods}
+    for need in [("GET", "/admin/llm-model"), ("GET", "/admin/llm-model/presets"),
+                 ("PUT", "/admin/llm-model"), ("DELETE", "/admin/llm-model"),
+                 ("GET", "/admin/llm-model/limits"), ("PUT", "/admin/llm-model/limits")]:
+        assert need in have, need

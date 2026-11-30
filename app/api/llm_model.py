@@ -142,6 +142,19 @@ def checked_models(payload: dict, org_id: str) -> tuple[org_model.Preset, str, l
     return preset, api_key, models
 
 
+@router.get("")
+def get_model(session: SessionClaims = Depends(require_admin)):
+    """The saved model, or ``{"model": null}``. Never includes the key."""
+    return {"model": org_model.get_org_model_summary(session.org_id)}
+
+
+@router.get("/presets")
+def list_presets(session: SessionClaims = Depends(require_admin)):
+    """The providers we will talk to; the Model page's dropdown."""
+    return {"presets": [{"id": p.id, "label": p.label, "models_url": p.models_url}
+                        for p in org_model.PRESETS]}
+
+
 @router.put("")
 def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
     """Save the key and every model it lists. No test answer per model: a
