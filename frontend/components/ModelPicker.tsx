@@ -5,9 +5,17 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 /** `group` heads a section of the menu ("Handbook", "Company"): whose key answers. */
 export type ModelOption = { value: string; label: string; hint?: string; group?: string };
 
-/** The maker's logo for a model name (public/providers); none for an unknown one. */
+/** The maker's logo for a model name (public/providers), from the ID's maker
+ *  prefix ("anthropic/…", "mistralai/…") or the name; null for an unknown maker. */
+const MAKER_LOGO: Record<string, string> = {
+  anthropic: "claude", google: "google", openai: "openai", mistralai: "mistral", mistral: "mistral",
+  deepseek: "deepseek", "x-ai": "xai", xai: "xai", cohere: "cohere", nvidia: "nvidia", perplexity: "perplexity",
+};
+
 function logoFor(label = ""): string | null {
   const n = label.toLowerCase();
+  const maker = n.includes("/") ? n.split("/")[0].replace(/^~/, "") : "";
+  if (MAKER_LOGO[maker]) return MAKER_LOGO[maker];
   if (n.includes("claude")) return "claude";
   if (n.includes("gemini")) return "google";
   if (n.includes("gpt") || /\bo\d/.test(n)) return "openai";
@@ -17,9 +25,13 @@ function logoFor(label = ""): string | null {
   return null;
 }
 
+/** Every row gets a logo slot, so names line up: an unknown maker gets its
+ *  first letter in a neutral badge. */
 function Logo({ label }: { label?: string }) {
   const id = logoFor(label);
-  return id ? <img className="model-picker-logo" src={`/providers/${id}.svg`} alt="" width={14} height={14} /> : null;
+  if (id) return <img className="model-picker-logo" src={`/providers/${id}.svg`} alt="" width={14} height={14} />;
+  const letter = (label ?? "").replace(/^~/, "").charAt(0).toUpperCase() || "?";
+  return <i className="model-picker-logo model-picker-letter" aria-hidden>{letter}</i>;
 }
 
 /**

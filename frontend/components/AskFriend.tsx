@@ -158,9 +158,14 @@ export function AskFriend({
 
   return (
     <div className="ask-friend-panel">
-      <label className="ask-friend-row">
+      <div className="ask-friend-head">
+        <strong>Ask a colleague</strong>
+        <span>They get a short AI summary of this chat and your question.</span>
+      </div>
+      <label className="ask-friend-field">
         <span>Send to</span>
-        <select value={recipient} onChange={(e) => setRecipient(e.target.value)} disabled={!people || sending}>
+        <select className="input ask-friend-select" value={recipient}
+                onChange={(e) => setRecipient(e.target.value)} disabled={!people || sending}>
           <option value="">{people ? (people.length ? "Pick a colleague" : "No one else here") : "Loading…"}</option>
           {people?.map((p) => (
             <option key={p.user_id} value={p.user_id}>
@@ -170,17 +175,24 @@ export function AskFriend({
         </select>
       </label>
       {recipient && (
-        <fieldset className="ask-friend-row" disabled={sending}>
-          <span>Via</span>
-          <label>
-            <input type="radio" checked={via === "slack"} disabled={!slackAvailable}
-                   onChange={() => setVia("slack")} /> Slack
-          </label>
-          <label>
-            <input type="radio" checked={via === "email"} onChange={() => setVia("email")} /> Email
-          </label>
-          {!checking && !slackAvailable && <span className="ask-friend-note">Not in your Slack</span>}
-        </fieldset>
+        <div className="ask-friend-field">
+          <span id="ask-friend-via">Send by</span>
+          <div className="ask-friend-via" role="radiogroup" aria-labelledby="ask-friend-via">
+            <button type="button" role="radio" aria-checked={via === "slack"}
+                    disabled={!slackAvailable || sending} onClick={() => setVia("slack")}>
+              Slack
+            </button>
+            <button type="button" role="radio" aria-checked={via === "email"}
+                    disabled={sending} onClick={() => setVia("email")}>
+              Email
+            </button>
+          </div>
+          {checking ? (
+            <span className="ask-friend-note">Checking…</span>
+          ) : (
+            !slackAvailable && <span className="ask-friend-note">Not in your Slack</span>
+          )}
+        </div>
       )}
       {recipient && needsApproval && (
         <label className="ask-friend-approve">
@@ -192,11 +204,11 @@ export function AskFriend({
       {failedVia ? (
         <div className="ask-friend-failed" role="alert">
           <span>Failed to send.</span>
-          <button type="button" className="chat-chart-hint" disabled={sending} onClick={() => send(failedVia)}>
+          <button type="button" className="button button-secondary button-sm" disabled={sending} onClick={() => send(failedVia)}>
             Send again
           </button>
           {failedVia === "slack" && (
-            <button type="button" className="chat-chart-hint" disabled={sending}
+            <button type="button" className="button button-secondary button-sm" disabled={sending}
                     onClick={() => { setVia("email"); void send("email"); }}>
               Send by email instead
             </button>
@@ -204,10 +216,10 @@ export function AskFriend({
         </div>
       ) : (
         <div className="ask-friend-actions">
-          <button type="button" className="chat-chart-hint" onClick={() => { setOpen(false); setResending(false); }} disabled={sending}>
+          <button type="button" className="button button-secondary button-sm" onClick={() => { setOpen(false); setResending(false); }} disabled={sending}>
             Cancel
           </button>
-          <button type="button" className="chat-chart-hint ask-friend-send" disabled={!ready}
+          <button type="button" className="button button-sm" disabled={!ready}
                   onClick={() => send(via)}>
             {sending ? "Sending…" : resending ? "Send again anyway" : "Send"}
           </button>

@@ -867,3 +867,34 @@ def test_reports_list_each_schedules_latest_and_say_how_many_exist(client, membe
     assert {r["runs_total"] for r in by_schedule[busy["id"]]} == {sched_reports.PER_SCHEDULE + 2}
     assert [r["runs_total"] for r in by_schedule[quiet["id"]]] == [1]
     assert [r["created_at"] for r in rows] == sorted((r["created_at"] for r in rows), reverse=True)
+
+
+@requires_db
+def test_a_report_page_lists_every_run_of_its_schedule_and_only_its_owners(client, member_org):
+    """Previous / Next on the report page: this schedule's runs, newest first;
+    another schedule's never; a stranger's id is a 404, as for the report."""
+    import uuid
+    from datetime import datetime, timedelta, timezone
+
+    from app.schedulers import reports as sched_reports
+
+    org_id, member, cookies = member_org
+    mine = client.post(
+        "/schedulers", json={"provider": "slack", "frequency": "daily", "prompt": "Daily digest"}, cookies=cookies
+    ).json()
+    other = client.post(
+        "/schedulers", json={"provider": "slack", "frequency": "weekly", "prompt": "Weekly recap"}, cookies=cookies
+    ).json()
+    now = datetime.now(timezone.utc)
+    ids = [str(_save_report(org_id, member.id, mine["id"], prompt="Daily digest",
+                            window_end=now - timedelta(days=d)).id) for d in range(3)]
+    _save_report(org_id, member.id, other["id"], prompt="Weekly recap", window_end=now)
+
+    got = client.get(f"/schedulers/reports/{ids[1]}/runs", cookies=cookies)
+    assert got.status_code == 200, got.text
+    order = [r["id"] for r in got.json()["runs"]]
+    assert sorted(order) == sorted(ids) and got.json()["truncated"] is False
+    assert sched_reports.list_runs(org_id, str(uuid.uuid4()), ids[0]) == ([], False)  # not theirs
+    assert client.get(f"/schedulers/reports/{uuid.uuid4()}/runs", cookies=cookies).status_code == 404
+    runs, cut = sched_reports.list_runs(org_id, member.id, ids[0], limit=2)
+    assert [r[0] for r in runs] == order[:2] and cut is True

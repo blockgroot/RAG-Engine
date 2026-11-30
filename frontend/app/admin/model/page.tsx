@@ -118,6 +118,8 @@ function ModelList({
   onSave: (next: string[], said: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  // Open while nothing is on (there is nothing to show folded); closed, it is a summary.
+  const [editing, setEditing] = useState(offered.length === 0);
   const q = query.trim().toLowerCase();
   const on = new Set(offered);
   const rows = listed.filter((id) => id.toLowerCase().includes(q));
@@ -127,8 +129,32 @@ function ModelList({
     return listed.filter((id) => next.has(id));
   };
   const scope = q ? `${rows.length} shown` : "all";
+  if (!editing) {
+    return (
+      <div className="model-list">
+        <div className="model-list-summary">
+          <span className="muted">
+            {offered.length} of {listed.length} in the chat menu
+          </span>
+          <button type="button" className="button button-secondary" onClick={() => setEditing(true)}>
+            Choose models
+          </button>
+        </div>
+        <ul className="model-list-on" aria-label="Models in the chat menu">
+          {offered.map((id) => (
+            <li key={id}>{id}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   return (
     <div className="model-list">
+      <p className="model-list-hint">
+        <strong>Better models give better answers.</strong> Pick recent, general-purpose chat models from
+        well-known makers. Small, old or specialised ones (coding, roleplay, vision) often miss facts, refuse
+        charts or can&rsquo;t run Agent mode.
+      </p>
       <div className="model-list-bar">
         <input
           type="search"
@@ -168,6 +194,11 @@ function ModelList({
         ))}
         {rows.length === 0 && <li className="muted">No model matches &ldquo;{query}&rdquo;.</li>}
       </ul>
+      {offered.length > 0 && (
+        <button type="button" className="button model-list-done" onClick={() => { setEditing(false); setQuery(""); }}>
+          Done
+        </button>
+      )}
     </div>
   );
 }

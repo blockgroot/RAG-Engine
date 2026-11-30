@@ -419,6 +419,16 @@ def get_my_report(report_id: str, session: SessionClaims = Depends(get_session))
     }
 
 
+@router.get("/reports/{report_id}/runs")
+def list_report_runs(report_id: str, session: SessionClaims = Depends(get_session)):
+    """The other runs of this report's schedule, for the report page's
+    Previous / Next and date list. 404 like ``get_my_report``."""
+    runs, truncated = sched_reports.list_runs(session.org_id, session.user_id, report_id)
+    if not runs:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return {"runs": [{"id": i, "created_at": t.isoformat()} for i, t in runs], "truncated": truncated}
+
+
 class UpdateSchedulerRequest(BaseModel):
     frequency: str | None = None
     prompt: str | None = None

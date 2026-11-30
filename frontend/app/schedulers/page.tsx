@@ -289,7 +289,6 @@ export default function SchedulersPage() {
 
   /** Reports grouped by schedule, newest first. Keyed by scheduler_id, else the
    *  title, so a deleted schedule's reports still group. */
-  const [openEarlier, setOpenEarlier] = useState<Set<string>>(new Set());
   const [reportQuery, setReportQuery] = useState("");
   // The latest few schedules first; the rest behind "Show all" (a search shows every match).
   const [allReports, setAllReports] = useState(false);
@@ -789,10 +788,9 @@ export default function SchedulersPage() {
               ) : (
                 <ul className="report-bars">
                   {(allReports || reportQuery.trim() ? shownGroups : shownGroups.slice(0, REPORTS_FIRST)).map((group, gi) => {
-                    const [latest, ...earlier] = group;
+                    // Earlier runs are on the report page (Previous / Next).
+                    const [latest] = group;
                     const glyph = PROVIDER_GLYPH[latest.provider];
-                    const notListed = (latest.runs_total ?? 0) - group.length;
-                    const open = openEarlier.has(latest.id);
                     return (
                       <li key={latest.scheduler_id ?? latest.id} className="report-bar" style={{ ["--i" as string]: Math.min(gi, 12) }}>
                         <div className="report-bar-row">
@@ -809,47 +807,10 @@ export default function SchedulersPage() {
                             </span>
                           </Link>
                           <span className="report-bar-when">{whenLabel(latest.created_at)}</span>
-                          {earlier.length > 0 ? (
-                            <button
-                              type="button"
-                              className="report-bar-runs"
-                              aria-expanded={open}
-                              onClick={() =>
-                                setOpenEarlier((all) => {
-                                  const next = new Set(all);
-                                  if (next.has(latest.id)) next.delete(latest.id);
-                                  else next.add(latest.id);
-                                  return next;
-                                })
-                              }
-                            >
-                              +{earlier.length + Math.max(notListed, 0)} run{earlier.length + Math.max(notListed, 0) === 1 ? "" : "s"}
-                            </button>
-                          ) : (
-                            <span />
-                          )}
                           <Link className="report-bar-open" href={`/schedulers/reports/${latest.id}`}>
                             Open <span aria-hidden>→</span>
                           </Link>
                         </div>
-                        {open && (
-                          <div className="report-bar-earlier">
-                            {earlier.map((report) => (
-                              <Link
-                                key={report.id}
-                                href={`/schedulers/reports/${report.id}`}
-                                title={`${report.item_count} item${report.item_count === 1 ? "" : "s"}`}
-                              >
-                                {whenLabel(report.created_at)}
-                              </Link>
-                            ))}
-                            {notListed > 0 && (
-                              <small>
-                                {notListed} older report{notListed === 1 ? "" : "s"} not listed. Their email links still open them.
-                              </small>
-                            )}
-                          </div>
-                        )}
                       </li>
                     );
                   })}

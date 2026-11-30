@@ -1496,6 +1496,11 @@ export const api = {
     request<{ reports: ReportRow[] }>("/schedulers/reports").then((r) => r.reports),
   getReport: (reportId: string) =>
     request<ReportDetail>(`/schedulers/reports/${reportId}`),
+  /** Every run of this report's schedule, newest first (``truncated``: cut at the cap). */
+  listReportRuns: (reportId: string) =>
+    request<{ runs: { id: string; created_at: string }[]; truncated: boolean }>(
+      `/schedulers/reports/${reportId}/runs`,
+    ),
   /** Send the whole conversation each turn — the endpoint is stateless. */
   schedulerSetupChat: (messages: SetupChatMessage[]) =>
     request<SetupChatResponse>("/schedulers/setup-chat", {

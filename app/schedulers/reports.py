@@ -154,10 +154,14 @@ def mark_delivered(report_id: str, to: str) -> None:
         )
 
 
-#: Latest reports listed per schedule (the latest + 4 earlier dates when
-#: expanded; older ones open from their email). Per schedule, not overall: a cap of 50
-#: in all let five daily schedules push a weekly one's history off the page.
-PER_SCHEDULE = 5
+#: Reports listed per schedule on the Reports page: its latest. Earlier runs are
+#: on the report page (``list_runs``). Per schedule, not overall: a cap of 50 in
+#: all let five daily schedules push a weekly one off the page.
+PER_SCHEDULE = 1
+
+#: Runs one report page can list. Retention keeps 90 days, so a daily schedule
+#: has ~90; past this the list says it is cut.
+MAX_RUNS = 200
 
 
 def list_reports(
@@ -182,6 +186,23 @@ def list_reports(
             (org_id, user_id, max(1, per_schedule), max(1, min(limit, 1000))),
         ).fetchall()
     return [replace(row_to_report(row), runs_total=row[15]) for row in rows]
+
+
+def list_runs(org_id: str, user_id: str, report_id: str, limit: int = MAX_RUNS) -> tuple[list[tuple[str, object]], bool]:
+    """Every run of this report's schedule, newest first, as ``(id, created_at)``,
+    and whether the list was cut at ``limit``. Empty when the report is not this
+    person's (both scope columns on both sides). A report with no schedule left
+    is its own only run."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT r.id::text, r.created_at FROM scheduler_reports me "
+            "JOIN scheduler_reports r ON r.org_id = me.org_id AND r.user_id = me.user_id "
+            " AND (r.id = me.id OR r.scheduler_id = me.scheduler_id) "
+            "WHERE me.id = %s AND me.org_id = %s AND me.user_id = %s "
+            "ORDER BY r.created_at DESC, r.id DESC LIMIT %s",  # id: a stable order for ties
+            (report_id, org_id, user_id, limit + 1),
+        ).fetchall()
+    return [(r[0], r[1]) for r in rows[:limit]], len(rows) > limit
 
 
 def get_report(org_id: str, user_id: str, report_id: str) -> Report | None:
