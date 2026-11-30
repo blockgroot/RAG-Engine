@@ -12841,3 +12841,6 @@ button.ask-scope:hover { text-decoration: underline; text-underline-offset: 3px;
 .cm-section .mk-models { margin-top: 0; }
 .cm-foot { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.25rem 0.25rem 0; font-size: 0.8rem; line-height: 1.5; color: var(--ink-muted); }
 .cm-foot svg { flex: none; margin-top: 0.15rem; color: var(--accent); }
+.ms-note strong { color: var(--ink); font-weight: 650; }
+.ms-note strong.ms-full { color: #93370d; }
+.ms-chooser-list label:has(input:disabled:not(:checked)) { opacity: 0.45; cursor: not-allowed; }

@@ -226,6 +226,7 @@ def get_org_model_summary(org_id: str) -> dict | None:
         # Turned on: the chat menu. ``listed``: everything the key offers.
         "models": list(_models_of(model, config)),
         "listed": _listed(model, config),
+        "max_offered": MAX_OFFERED,
         "label": label or model,
         "preset": config.get("preset"),
         "preset_label": preset.label if preset else config.get("preset"),
@@ -246,10 +247,13 @@ def delete_org_model(org_id: str) -> None:
         )
 
 
+#: At most this many company models are in the chat menu: past it the menu is a
+#: list nobody reads, and "Turn on all" on OpenRouter (400+) would put them all there.
+MAX_OFFERED = 20
+
 #: A key listing at most this many models offers them all at first; a longer
-#: list (OpenRouter: 400+) offers none until the admin turns some on, or the
-#: chat menu would be hundreds of rows.
-ALL_ON_UP_TO = 20
+#: list offers none until the admin turns some on.
+ALL_ON_UP_TO = MAX_OFFERED
 
 
 def _listed(model: str, config: dict) -> list[str]:
@@ -263,9 +267,10 @@ def _models_of(model: str, config: dict) -> tuple[str, ...]:
     model reads this, so a model that is off cannot be used in any mode."""
     listed = _listed(model, config)
     if "offered" not in config:
-        return tuple(listed)
+        return tuple(listed[:MAX_OFFERED])
     on = set(config["offered"] or ())
-    return tuple(m for m in listed if m in on)
+    # A row saved before the cap keeps its first MAX_OFFERED: the menu and routing agree.
+    return tuple(m for m in listed if m in on)[:MAX_OFFERED]
 
 
 def first_offered(models: list[str], before: dict, preset: str) -> list[str]:

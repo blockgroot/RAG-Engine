@@ -201,8 +201,8 @@ def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
 @router.put("/offered")
 def put_offered(payload: dict, session: SessionClaims = Depends(require_admin)):
     """Which of the key's models are in the chat menu: ``{"offered": [ids]}``,
-    the whole set. Only ids the key lists; none is allowed (the key stays
-    connected, nobody can pick it)."""
+    the whole set. Only ids the key lists, at most ``MAX_OFFERED``; none is
+    allowed (the key stays connected, nobody can pick it)."""
     config = get_connection_config(session.org_id, org_model.PROVIDER)
     if not config:
         raise HTTPException(status_code=404, detail="No company model is connected.")
@@ -213,6 +213,11 @@ def put_offered(payload: dict, session: SessionClaims = Depends(require_admin)):
     offered = list(dict.fromkeys(raw))
     if any(m not in listed for m in offered):
         raise HTTPException(status_code=400, detail="That model is not on this key's list.")
+    if len(offered) > org_model.MAX_OFFERED:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The chat menu holds at most {org_model.MAX_OFFERED} models. Turn some off first.",
+        )
     set_connection_config(session.org_id, org_model.PROVIDER, {**config, "offered": offered})
     return {"model": org_model.get_org_model_summary(session.org_id)}
 

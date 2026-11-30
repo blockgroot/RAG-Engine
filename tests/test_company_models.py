@@ -204,3 +204,20 @@ def test_a_refresh_saves_the_kept_choice(monkeypatch):
     monkeypatch.setattr(llm_model, "save_connection", lambda *a, **k: None)
     llm_model.put_model({"preset": "openai"}, _Admin())
     assert box["config"]["models"] == ["a", "b", "d"] and box["config"]["offered"] == ["b"]
+
+
+def test_the_chat_menu_holds_at_most_max_offered_models(monkeypatch):
+    """"Turn on all" on a 400-model key must not put 400 rows in everyone's menu:
+    the save is refused, and a row stored before the cap offers only the first ones."""
+    many = [f"m{i}" for i in range(org_model.MAX_OFFERED + 5)]
+    assert len(org_model._models_of("m0", {"models": many})) == org_model.MAX_OFFERED
+    assert len(org_model._models_of("m0", {"models": many, "offered": many})) == org_model.MAX_OFFERED
+
+    saved = []
+    monkeypatch.setattr(llm_model, "get_connection_config", lambda org, provider: {"models": many})
+    monkeypatch.setattr(llm_model, "set_connection_config", lambda org, provider, config: saved.append(config))
+    session = type("S", (), {"org_id": "org-cap"})()
+    with pytest.raises(HTTPException) as refused:
+        llm_model.put_offered({"offered": many}, session=session)
+    assert refused.value.status_code == 400 and str(org_model.MAX_OFFERED) in refused.value.detail
+    assert saved == []

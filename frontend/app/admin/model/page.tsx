@@ -49,11 +49,14 @@ const LIMIT_GROUPS: { title: string; icon: "person" | "building"; rows: { key: k
 function ModelChooser({
   listed,
   offered,
+  max,
   busy,
   onSave,
 }: {
   listed: string[];
   offered: string[];
+  /** The chat menu holds at most this many; the server refuses more. */
+  max: number;
   busy: boolean;
   onSave: (next: string[], said: string) => void;
 }) {
@@ -69,13 +72,16 @@ function ModelChooser({
     return listed.filter((id) => next.has(id));
   };
   const scope = q ? `${rows.length} shown` : "all";
+  const full = offered.length >= max;
+  // "Turn on" only when everything it would add still fits.
+  const fits = set(rows, true).length <= max;
 
   if (!editing) {
     return (
       <div className="ms-chooser">
         <div className="ms-inline">
           <p className="ms-big">
-            <strong>{offered.length}</strong> of {listed.length} models on this key are in the chat menu
+            <strong>{offered.length}</strong> of {max} in the chat menu · {listed.length} {listed.length === 1 ? "model" : "models"} on this key
           </p>
           <button type="button" className="button button-secondary button-sm" onClick={() => setEditing(true)} disabled={busy}>
             Choose models
@@ -97,7 +103,8 @@ function ModelChooser({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button type="button" className="button button-secondary button-sm" disabled={busy || rows.every((id) => on.has(id))}
+        <button type="button" className="button button-secondary button-sm" disabled={busy || rows.every((id) => on.has(id)) || !fits}
+          title={fits ? undefined : `At most ${max} fit. Search to narrow the list first.`}
           onClick={() => onSave(set(rows, true), `Turned on ${scope}.`)}>
           Turn on {scope}
         </button>
@@ -113,7 +120,7 @@ function ModelChooser({
               <input
                 type="checkbox"
                 checked={on.has(id)}
-                disabled={busy}
+                disabled={busy || (full && !on.has(id))}
                 onChange={(e) =>
                   onSave(set([id], e.target.checked), e.target.checked ? `${id} is in the chat menu.` : `${id} is no longer in the chat menu.`)
                 }
@@ -126,7 +133,8 @@ function ModelChooser({
       </ul>
       <div className="ms-inline">
         <p className="ms-note">
-          {offered.length} on. Changes save as you go. Recent, general-purpose models answer best; small, old or
+          <strong className={full ? "ms-full" : undefined}>{offered.length} of {max} on{full ? ", the menu is full" : ""}.</strong>{" "}
+          Changes save as you go. Recent, general-purpose models answer best; small, old or
           specialised ones (coding, vision) often miss facts or can&rsquo;t chart.
         </p>
         {offered.length > 0 && (
@@ -364,7 +372,7 @@ export default function AdminModelPage() {
 
           {saved && (
             <div className="cm-section">
-              <ModelChooser listed={saved.listed ?? saved.models} offered={saved.models} busy={busy} onSave={saveOffered} />
+              <ModelChooser listed={saved.listed ?? saved.models} offered={saved.models} max={saved.max_offered ?? 20} busy={busy} onSave={saveOffered} />
             </div>
           )}
         </section>

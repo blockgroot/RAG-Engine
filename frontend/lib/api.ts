@@ -678,6 +678,8 @@ export interface OrgModel {
   models: string[];
   /** Every chat model the key lists, on or off. */
   listed?: string[];
+  /** At most this many can be in the chat menu (the server refuses more). */
+  max_offered?: number;
 }
 
 /** Limits an admin sets on the company's own key, in tokens; 0 = no limit. */
