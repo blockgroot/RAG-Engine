@@ -40,7 +40,8 @@ from ..config.settings import SlackSettings
 from ..core.exceptions import ProviderError
 from ..insights.resolve import spec_to_dict
 from ..db.connection import get_connection
-from ..sources.slack_utils import channel_tag, post_message, update_message, upload_file
+from ..askfriend import replies as askfriend_replies
+from ..sources.slack_utils import channel_tag, open_dm, post_message, update_message, upload_file
 from .deps import get_slack_agent
 
 logger = logging.getLogger(__name__)
@@ -941,6 +942,43 @@ def _is_bot_traffic(event: dict, bot_users: set[str]) -> bool:
     return any(f"<@{u}>" in text for u in bot_users)
 
 
+def _visible_to_bot(payload: dict) -> bool:
+    """Slack names the installation an event was delivered for: the bot's means the
+    bot is in that conversation (a DM with it). A person's sign-in alone does not."""
+    return any(a.get("is_bot") for a in payload.get("authorizations") or [])
+
+
+#: ``(team, slack user) -> the bot's DM channel with them``; only successes are kept,
+#: so a failed lookup is tried again rather than silencing that person for good.
+_BOT_DMS: dict[tuple[str, str], str] = {}
+_BOT_DMS_MAX = 4096
+
+
+def _is_bot_dm(team_id: str, event: dict) -> bool:
+    """Whether a DM message is in the bot's own DM with its sender (a question to
+    us) rather than between two people. Unknown is False: a DM between people is
+    never answered, at worst a question waits for the sender to ask again."""
+    user, channel = event.get("user"), event.get("channel")
+    if not user or not channel:
+        return False
+    key = (team_id, user)
+    if key not in _BOT_DMS:
+        scope = _org_for_team(team_id)
+        if scope is None:
+            return False
+        try:
+            token = get_live_connection_token(scope[0], "slack", workspace_id=scope[1])
+        except ProviderError:
+            return False
+        found = open_dm(token, user)
+        if not found:
+            return False
+        if len(_BOT_DMS) >= _BOT_DMS_MAX:
+            _BOT_DMS.clear()
+        _BOT_DMS[key] = found
+    return _BOT_DMS[key] == channel
+
+
 def _is_channel_content(event: dict) -> bool:
     """A message posted, edited or deleted in a channel (not a DM, not a mention).
 
@@ -1034,6 +1072,7 @@ async def _receive(
 
     # A company's app holds its own signing secret, so its requests are trusted
     # only for a Slack workspace connected to that company.
+    scope = None
     if org_id is not None:
         # Off the event loop: a pool wait here froze every request on this worker
         # and missed Slack's 3s ack, so Slack resent.
@@ -1042,6 +1081,21 @@ async def _receive(
             return {"ok": True}
 
     event = payload.get("event") or {}
+
+    # Ask a friend's signed-in askers make Slack send their DMs with PEOPLE too.
+    # A colleague's reply to a note is recorded (never its text); any other DM
+    # the bot is not part of is dropped unread, never answered as a question.
+    if askfriend_replies.is_dm_message(event):
+        team = payload.get("team_id") or ""
+        if scope is None:
+            scope = await asyncio.to_thread(_org_for_team, team)
+        if scope is not None:
+            watches = await asyncio.to_thread(askfriend_replies.watching, scope[0], team, event)
+            if watches:
+                background.add_task(askfriend_replies.record_replies, scope[0], event, watches)
+                return {"ok": True}
+        if not _visible_to_bot(payload) and not await asyncio.to_thread(_is_bot_dm, team, event):
+            return {"ok": True}
 
     # A channel message is a content change: flag a sync of the connections
     # indexing it and never answer (questions arrive as `app_mention`). Edits and

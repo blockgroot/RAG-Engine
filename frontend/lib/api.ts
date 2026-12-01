@@ -157,7 +157,14 @@ export interface AskFriendSent {
   at: string;
   /** Absent on records from before statuses: delivered. "unknown": it may have arrived. */
   status?: "sending" | "sent" | "unknown";
+  /** A Slack note's reply: when it came, and a link to it in Slack. */
+  replied_at?: string;
+  reply_link?: string;
+  reply_seen?: boolean;
 }
+
+/** Can this note go by Slack, as the asker? */
+export type AskFriendSlack = "ready" | "connect" | "absent" | "off";
 
 export interface RejectedFile {
   filename: string;
@@ -836,7 +843,9 @@ export type UpdateProgress = {
 };
 
 export type Notification = {
-  kind: "reauth" | "scope" | "injection" | "gap" | "update";
+  kind: "reauth" | "scope" | "injection" | "gap" | "update" | "reply";
+  /** A reply: the turn it answers, so opening it marks it seen. */
+  ref?: { conversation_id: string; turn_index: number };
   severity: "high" | "medium";
   provider: string;
   scope: string;
@@ -869,23 +878,46 @@ export const api = {
       `/ask-friend/people${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`,
     ),
   askFriendCheck: (input: AskFriendInput) =>
-    request<{ needs_approval: boolean; slack_available: boolean }>("/ask-friend/check", {
+    request<{ needs_approval: boolean; slack: AskFriendSlack }>("/ask-friend/check", {
       method: "POST",
       body: JSON.stringify(askFriendBody(input)),
     }),
+  /** The note the asker checks (and may edit) before it is sent as them. */
+  askFriendDraft: (input: AskFriendInput & { model?: string | null; confirmResend?: boolean }) =>
+    request<{ note: string; question: string }>("/ask-friend/draft", {
+      method: "POST",
+      body: JSON.stringify({
+        ...askFriendBody(input),
+        ...(input.confirmResend ? { confirm_resend: true } : {}),
+        model: input.model && input.model !== "auto" ? input.model : null,
+      }),
+    }),
   askFriendSend: (input: AskFriendInput & {
-    via: "slack" | "email"; approvePrivate: boolean; model?: string | null; confirmResend?: boolean;
+    via: "slack" | "email"; note: string; approvePrivate: boolean; confirmResend?: boolean;
   }) =>
     request<{ sent: AskFriendSent }>("/ask-friend/send", {
       method: "POST",
       body: JSON.stringify({
         ...askFriendBody(input),
         via: input.via,
+        note: input.note,
         approve_private: input.approvePrivate,
         ...(input.confirmResend ? { confirm_resend: true } : {}),
-        model: input.model && input.model !== "auto" ? input.model : null,
       }),
     }),
+  /** The asker opened a colleague's reply: it leaves the bell. */
+  askFriendSeen: (conversationId: string, turnIndex: number) =>
+    request<{ ok: boolean }>("/ask-friend/seen", {
+      method: "POST",
+      body: JSON.stringify({ conversation_id: conversationId, turn_index: turnIndex }),
+    }),
+  /** The bell's reply lines alone (polled each minute). */
+  askFriendReplies: () => request<{ items: Notification[] }>("/ask-friend/replies"),
+  askFriendSlack: () => request<{ connected: boolean }>("/ask-friend/slack"),
+  askFriendSlackDisconnect: () =>
+    request<{ deleted: boolean }>("/ask-friend/slack", { method: "DELETE" }),
+  /** Opened in a new tab: Slack's sign-in, back to the Account page. */
+  askFriendSlackConnectUrl: () => `${API_BASE_URL}/ask-friend/slack/connect`,
   logout: () =>
     request<{ status: string }>("/auth/logout", { method: "POST" }),
 

@@ -37,11 +37,12 @@ def build_summary_prompt(
     )
     return (
         f"{asker_name} asked Handbook, their company's assistant, a question it could not "
-        "answer, and is forwarding it to a colleague who may know. Write the note the "
-        f"colleague will read, on their behalf. Refer to them as {asker_name} or \"they\", "
-        "never he or she: a name does not tell you anyone's pronouns. Do not open with a "
-        "greeting or say who is writing; start with what they wanted to know.\n\n"
-        "Summarize clearly what the person was trying to find out and what Handbook "
+        "answer, and is sending it to a colleague who may know. Write the note the "
+        f"colleague will read, AS {asker_name}, in the first person (\"I was trying to find "
+        "out...\"); they will check it and send it as their own. Refer to anyone else by "
+        "name or as \"they\", never he or she: a name does not tell you anyone's pronouns. "
+        "Do not open with a greeting; start with what you wanted to know.\n\n"
+        "Summarize clearly what you were trying to find out and what Handbook "
         "found or could not find along the way, so the colleague can answer without "
         "asking back. Scale the length to the conversation: 3 to 5 sentences for a short "
         "one, up to about 12 short lines or bullets for a long one. Use only what the "
@@ -57,7 +58,7 @@ def build_summary_prompt(
 def summarize(
     turns: list[ConversationTurnRow], question: str, llm: LLMProvider, *, asker_name: str = "The person"
 ) -> str:
-    """The note plus ``Question: <question>``. Raises ``LLMProviderError`` on an empty reply."""
+    """The note alone (code adds the question). Raises ``LLMProviderError`` on an empty reply."""
     kept = turns[-MAX_TURNS:]
     pairs = [(t.question, (t.answer or "")[:MAX_ANSWER_CHARS]) for t in kept]
     prompt = build_summary_prompt(pairs, question, left_out=len(turns) - len(kept), asker_name=asker_name)
@@ -66,4 +67,4 @@ def summarize(
     note = enforce_link_provenance(strip_citations(reply or ""), [seen], ()).strip()
     if not note:
         raise LLMProviderError("The model wrote no summary")
-    return f"{note}\n\nQuestion: {question}"
+    return note

@@ -1034,6 +1034,11 @@ a.chat-chart-hint { text-decoration: none; }
 .ask-friend-actions .chat-chart-hint, .ask-friend-failed .chat-chart-hint { margin-top: 0; }
 .ask-friend-error { margin: 0; color: var(--danger, #b4441c); }
 .ask-friend-sent { margin: 0.6rem 0 0; font-size: 0.85rem; color: var(--ink-muted, var(--ink)); }
+.ask-friend-sent a, .ask-friend-note a { color: var(--accent-strong); font-weight: 600; }
+.ask-friend-review { display: grid; gap: 0.35rem; }
+.ask-friend-review-label { color: var(--ink-muted); font-weight: 600; font-size: 0.8rem; }
+.ask-friend-message { width: 100%; min-height: 7.5rem; resize: vertical; font: inherit; font-size: 0.86rem; line-height: 1.45; }
+.ask-friend-question { margin: 0; font-size: 0.84rem; color: var(--ink); }
 .chat-model-note { margin: 0.45rem 0 0; font-size: 0.8rem; text-align: center; }
 
 .attach-row {

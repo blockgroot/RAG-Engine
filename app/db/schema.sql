@@ -296,6 +296,16 @@ ALTER TABLE conversation_turns ADD COLUMN IF NOT EXISTS chart JSONB;
 -- live reads, model, passage count). NULL before this column.
 ALTER TABLE conversation_turns ADD COLUMN IF NOT EXISTS meta JSONB;
 
+-- Ask a friend: the Slack DM ("TEAM:CHANNEL") a note went to. Every DM message of a
+-- signed-in asker is matched against it, so it is indexed; only sent notes have one.
+CREATE INDEX IF NOT EXISTS idx_turns_ask_friend_dm
+    ON conversation_turns ((meta->'ask_friend_sent'->>'dm'))
+    WHERE meta->'ask_friend_sent' ? 'dm';
+-- The asker's replied notes (the bell, on every page).
+CREATE INDEX IF NOT EXISTS idx_turns_ask_friend_replied
+    ON conversation_turns (conversation_id)
+    WHERE meta->'ask_friend_sent' ? 'replied_at';
+
 -- Per-org, per-provider OAuth credentials, encrypted at rest
 -- (app/security/crypto.py). Every lookup filters by org_id.
 CREATE TABLE IF NOT EXISTS oauth_connections (

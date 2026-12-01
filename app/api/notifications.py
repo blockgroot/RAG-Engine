@@ -1,4 +1,5 @@
-"""What needs the viewer's attention, in one list.
+"""What needs the viewer's attention, in one list (and a colleague's reply to their
+Ask a friend note).
 
 An expired token stops syncing silently, so it is surfaced here. Scoped to
 what the viewer can FIX (org-wide: admins; a space: its owner), so it leaks
@@ -160,6 +161,17 @@ def _act_items(org_id: str, user_id: str) -> list[dict]:
     ]
 
 
+def _reply_items(org_id: str, user_id: str) -> list[dict]:
+    """A colleague answered the caller's Ask a friend note. Their own notes only;
+    the bell drops one once opened. Never fails the bell."""
+    try:
+        from ..askfriend.service import reply_items
+
+        return reply_items(org_id, user_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+
+
 def _gap_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
     """Topics enough different people could not get answered. Never fails the bell."""
     try:
@@ -233,7 +245,8 @@ def _flagged_items(org_id: str, workspace_id: str | None, scope: str, href: str)
 @router.get("")
 def list_notifications(session: SessionClaims = Depends(get_session)):
     """Everything wrong that this caller can fix, highest severity first."""
-    items: list[dict] = _act_items(session.org_id, session.user_id)
+    items: list[dict] = _act_items(session.org_id, session.user_id) + _reply_items(
+        session.org_id, session.user_id)
     owned =[s for s in list_my_workspaces(session.org_id, session.user_id) if s.role == "owner"]
     if session.role == "admin" or owned:
         assign_topics_soon(session.org_id)

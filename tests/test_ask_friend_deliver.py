@@ -1,13 +1,15 @@
-"""Delivery: the bot DMs the colleague and names the asker so replying is one
-tap; email carries Reply-To = the asker. A delivery that fails raises, so the
-asker is told and can send again."""
+"""Delivery: a DM from the asker's own Slack account (their token), saying where
+it landed so the reply can be noticed; email carries Reply-To = the asker. A
+delivery that fails raises, so the asker is told and can send again."""
 
 from __future__ import annotations
 
 import pytest
 
 from app.askfriend import deliver
-from app.askfriend.deliver import DeliveryError, DeliveryUnknown, send_email, send_slack
+from app.askfriend.deliver import (
+    DeliveryError, DeliveryUnknown, email_text, send_email, send_slack, slack_text,
+)
 from app.auth import email as email_mod
 from app.config.server import EmailSettings
 
@@ -58,55 +60,59 @@ def slack(monkeypatch):
     return state
 
 
-def test_send_slack_dms_with_asker_mention(slack):
-    send_slack("xoxb", "b@x.com", "a@x.com", "Rahul Verma", "Summary text", key="k1")
+def test_send_slack_posts_the_text_and_says_where(slack):
+    landed = send_slack("xoxp", "b@x.com", "My note", key="k1")
     msg = slack["posted"][0]
-    assert msg["channel"] == "D123"
-    assert msg["text"].startswith("Rahul Verma (<@U_A>) asked Handbook something it couldn't answer")
-    assert "Summary text" in msg["text"] and msg["text"].endswith("Reply to <@U_A> directly.")
+    assert msg["channel"] == "D123" and msg["text"] == "My note"
+    assert (landed.channel, landed.ts, landed.recipient) == ("D123", "1.2", "U_B")
 
 
-def test_send_slack_without_asker_in_slack_names_only(slack):
-    del slack["users"]["a@x.com"]  # the asker is not in Slack
-    send_slack("xoxb", "b@x.com", "a@x.com", "Rahul Verma", "s", key="k1")
-    text = slack["posted"][0]["text"]
-    assert text.startswith("Rahul Verma asked Handbook") and "<@" not in text
+def test_slack_text_is_the_note_then_the_question():
+    text = slack_text("I was looking for the leave policy.", "How many days?")
+    assert text.startswith("I was looking for the leave policy.\n\n*Question:* How many days?")
+    assert "Ask a friend" in text
+
+
+def test_email_text_names_the_asker_and_how_to_reply():
+    text = email_text("Rahul Verma", "My note", "q?")
+    assert text.startswith("Rahul Verma asked Handbook something it couldn't answer")
+    assert "My note\n\nQuestion: q?" in text and text.endswith("Just reply to this email to answer Rahul Verma.")
 
 
 def test_send_slack_recipient_missing_raises(slack):
     with pytest.raises(DeliveryError):
-        send_slack("xoxb", "nobody@x.com", "a@x.com", "Rahul", "s", key="k1")
+        send_slack("xoxp", "nobody@x.com", "s", key="k1")
 
 
 def test_send_slack_rejected_post_is_a_definite_failure(slack):
     slack["post"] = "rejected"
     with pytest.raises(DeliveryError) as err:
-        send_slack("xoxb", "b@x.com", "a@x.com", "Rahul", "s", key="k1")
+        send_slack("xoxp", "b@x.com", "s", key="k1")
     assert not isinstance(err.value, DeliveryUnknown)
 
 
 def test_send_slack_connect_error_is_a_definite_failure(slack):
     slack["post"] = "connect_error"
     with pytest.raises(DeliveryError) as err:
-        send_slack("xoxb", "b@x.com", "a@x.com", "Rahul", "s", key="k1")
+        send_slack("xoxp", "b@x.com", "s", key="k1")
     assert not isinstance(err.value, DeliveryUnknown)
 
 
 def test_send_slack_tags_the_message_with_the_ask(slack):
-    send_slack("xoxb", "b@x.com", "a@x.com", "Rahul", "s", key="k1")
+    send_slack("xoxp", "b@x.com", "s", key="k1")
     assert slack["posted"][0]["metadata"] == {"event_type": "handbook_ask_friend", "event_payload": {"key": "k1"}}
 
 
 def test_timeout_but_message_landed_counts_as_sent(slack):
     slack["post"] = "timeout_landed"
-    send_slack("xoxb", "b@x.com", "a@x.com", "Rahul", "s", key="k1")  # no raise
-    assert len(slack["posted"]) == 1
+    landed = send_slack("xoxp", "b@x.com", "s", key="k1")  # no raise
+    assert len(slack["posted"]) == 1 and landed.ts == "1.2"  # the found message's time
 
 
 def test_timeout_and_message_absent_is_a_definite_failure(slack):
     slack["post"] = "timeout_lost"
     with pytest.raises(DeliveryError) as err:
-        send_slack("xoxb", "b@x.com", "a@x.com", "Rahul", "s", key="k1")
+        send_slack("xoxp", "b@x.com", "s", key="k1")
     assert not isinstance(err.value, DeliveryUnknown)
 
 
@@ -114,14 +120,14 @@ def test_another_asks_message_does_not_count(slack):
     slack["history"].append({"ts": "0.9", "metadata": {"event_type": "handbook_ask_friend", "event_payload": {"key": "other"}}})
     slack["post"] = "timeout_lost"
     with pytest.raises(DeliveryError):
-        send_slack("xoxb", "b@x.com", "a@x.com", "Rahul", "s", key="k1")
+        send_slack("xoxp", "b@x.com", "s", key="k1")
 
 
 def test_timeout_and_history_unreadable_is_unknown(slack):
     slack["post"] = "timeout_lost"
     slack["history_ok"] = False
     with pytest.raises(DeliveryUnknown):
-        send_slack("xoxb", "b@x.com", "a@x.com", "Rahul", "s", key="k1")
+        send_slack("xoxp", "b@x.com", "s", key="k1")
 
 
 def test_deactivated_or_bot_users_are_not_reachable(slack):
@@ -137,10 +143,10 @@ def test_send_email_sets_reply_to(monkeypatch):
     sent = {}
     monkeypatch.setattr(deliver, "_dispatch", lambda to, subject, body, settings, **kw: sent.update(
         to=to, subject=subject, body=body, **kw))
-    send_email("b@x.com", "a@x.com", "Rahul Verma", "s")
+    send_email("b@x.com", "a@x.com", "Rahul Verma", "the body")
     assert sent["to"] == "b@x.com" and sent["reply_to"] == "a@x.com"
     assert sent["subject"] == "Rahul Verma asked you a question via Handbook"
-    assert sent["body"].endswith("Just reply to this email to answer Rahul Verma.")
+    assert sent["body"] == "the body"
 
 
 def test_send_email_failure_raises_delivery_error(monkeypatch):

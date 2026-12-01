@@ -54,10 +54,18 @@ def test_summarize_strips_markers_and_unseen_links():
     assert "[1]" not in out and "evil.example" not in out and "https://github.com/o/r" in out
 
 
-def test_summary_ends_with_the_exact_question():
+def test_summary_is_the_note_alone():
+    """The question line is added by code when sending, never by the model, so
+    the note the asker checks and edits is only the note."""
     out = summarize([_row("What does bench-sandbox do?", "I couldn't find that.")],
-                    "What does bench-sandbox do?", FakeLLM())
-    assert out.rstrip().endswith("Question: What does bench-sandbox do?")
+                    "What does bench-sandbox do?", FakeLLM("I was looking for bench-sandbox."))
+    assert out == "I was looking for bench-sandbox."
+
+
+def test_prompt_writes_as_the_asker_in_first_person():
+    """The note goes out from the asker's own Slack, so it is in their voice."""
+    head = build_summary_prompt([("q", "a")], "q", left_out=0, asker_name="Sana").split("<<<UNTRUSTED")[0]
+    assert "AS Sana, in the first person" in head
 
 
 def test_reply_cap_fits_a_medium_summary():

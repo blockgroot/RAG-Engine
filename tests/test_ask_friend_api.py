@@ -1,6 +1,7 @@
 """The Ask a friend routes: only the asker's own refused turn, only a member of
 the chat's scope, one colleague per turn, private content only with the tick,
-and a failed delivery can be sent again."""
+the note the asker checked is what is sent (Slack as the asker), a failed
+delivery can be sent again, and a reply reaches the bell until opened."""
 
 from __future__ import annotations
 
@@ -9,8 +10,9 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from app.askfriend import service
-from app.askfriend.deliver import DeliveryError, DeliveryUnknown
+from app.askfriend import service, slack_link
+from app.askfriend.deliver import DeliveryError, DeliveryUnknown, SlackSent
+from app.memory.conversations import record_ask_friend_reply
 from app.auth import create_admin, create_session_token
 from app.workspaces.store import create_workspace
 from .ask_friend_support import add_turn, make_conversation, make_org, make_user, turn_meta
@@ -45,9 +47,14 @@ def world(org_cleanup, monkeypatch):
              meta={"source": "github", "ask_friend": True})
     sent: list[tuple] = []
     monkeypatch.setattr(service, "_summary", lambda turns, question, model, session, asker_name="": "S")
-    monkeypatch.setattr(service, "slack_token", lambda org_id, ws: "xoxb")
+    monkeypatch.setattr(service, "company_slack", lambda org_id, ws: True)
+    monkeypatch.setattr(slack_link, "user_token", lambda org_id, user_id: ("xoxp", "T1", "U_ME"))
     monkeypatch.setattr(service, "lookup_user_id", lambda token, email: "U1")
-    monkeypatch.setattr(service, "send_slack", lambda *a, **k: sent.append(("slack", *a)))
+
+    def slack(token, email, text, *, key):
+        sent.append(("slack", token, email, text))
+        return SlackSent("D9", "5.0", "U_B")
+    monkeypatch.setattr(service, "send_slack", slack)
     monkeypatch.setattr(service, "send_email", lambda *a: sent.append(("email", *a)))
     return {"org": org, "asker": asker, "b": b, "cid": cid, "sent": sent,
             "cookies": {"session": create_session_token(asker)}}
@@ -55,7 +62,8 @@ def world(org_cleanup, monkeypatch):
 
 def _body(w, **over):
     body = {"conversation_id": w["cid"], "question": "What does bench-sandbox do?",
-            "recipient_user_id": w["b"], "via": "slack", "approve_private": False}
+            "recipient_user_id": w["b"], "via": "slack", "approve_private": False,
+            "note": "My note"}
     body.update(over)
     return body
 
@@ -75,14 +83,76 @@ def test_people_falls_back_to_email_when_no_display_name(client, world):
 
 def test_check_reports_slack_and_privacy(client, world):
     r = client.post("/ask-friend/check", json=_body(world), cookies=world["cookies"])
-    assert r.json() == {"needs_approval": False, "slack_available": True}
+    assert r.json() == {"needs_approval": False, "slack": "ready"}
 
 
-def test_send_by_slack_delivers_and_records(client, world):
+def test_check_asks_to_connect_slack_when_not_signed_in(client, world, monkeypatch):
+    monkeypatch.setattr(slack_link, "user_token", lambda org_id, user_id: None)
+    assert client.post("/ask-friend/check", json=_body(world), cookies=world["cookies"]).json()["slack"] == "connect"
     r = client.post("/ask-friend/send", json=_body(world), cookies=world["cookies"])
+    assert r.status_code == 409 and r.json()["detail"] == "slack_connect" and world["sent"] == []
+
+
+def test_check_without_company_slack_is_off(client, world, monkeypatch):
+    monkeypatch.setattr(service, "company_slack", lambda org_id, ws: False)
+    assert client.post("/ask-friend/check", json=_body(world), cookies=world["cookies"]).json()["slack"] == "off"
+
+
+def test_draft_returns_the_note_and_question(client, world):
+    r = client.post("/ask-friend/draft", json=_body(world), cookies=world["cookies"])
+    assert r.status_code == 200
+    assert r.json() == {"note": "S", "question": "What does bench-sandbox do?"}
+    assert world["sent"] == []  # a draft sends nothing
+
+
+def test_draft_after_sending_is_409(client, world):
+    assert client.post("/ask-friend/send", json=_body(world), cookies=world["cookies"]).status_code == 200
+    r = client.post("/ask-friend/draft", json=_body(world), cookies=world["cookies"])
+    assert r.status_code == 409 and r.json()["detail"] == "already_sent"
+
+
+def test_send_by_slack_sends_the_checked_note_as_the_asker(client, world):
+    r = client.post("/ask-friend/send", json=_body(world, note="  My edited note  "), cookies=world["cookies"])
     assert r.status_code == 200 and r.json()["sent"]["to_name"] == "Priya Shah"
-    assert world["sent"][0][0] == "slack" and world["sent"][0][-1] == "S"
-    assert turn_meta(world["cid"])["ask_friend_sent"]["via"] == "slack"
+    kind, token, _email, text = world["sent"][0]
+    assert kind == "slack" and token == "xoxp"  # the asker's own token, not the bot's
+    assert text.startswith("My edited note\n\n*Question:* What does bench-sandbox do?")
+    record = turn_meta(world["cid"])["ask_friend_sent"]
+    assert record["via"] == "slack" and record["dm"] == "T1:D9"
+    assert record["to_slack"] == "U_B" and record["after"] == "5.0"
+
+
+@pytest.mark.parametrize("note", ["", "   ", "x" * 4001, None])
+def test_send_needs_a_note(client, world, note):
+    r = client.post("/ask-friend/send", json=_body(world, note=note), cookies=world["cookies"])
+    assert r.status_code == 422 and world["sent"] == []
+
+
+def test_reply_reaches_the_bell_until_opened(client, world):
+    assert client.post("/ask-friend/send", json=_body(world), cookies=world["cookies"]).status_code == 200
+    assert client.get("/ask-friend/replies", cookies=world["cookies"]).json()["items"] == []
+    assert record_ask_friend_reply(conversation_id=world["cid"], org_id=world["org"],
+                                   user_id=world["asker"].id, turn_index=0,
+                                   link="https://x.slack.com/archives/D9/p6")
+    items = client.get("/ask-friend/replies", cookies=world["cookies"]).json()["items"]
+    assert len(items) == 1 and items[0]["title"] == "Priya Shah replied to your question"
+    assert items[0]["href"] == "https://x.slack.com/archives/D9/p6"
+    assert items[0]["ref"] == {"conversation_id": world["cid"], "turn_index": 0}
+    bell = client.get("/notifications", cookies=world["cookies"]).json()["items"]
+    assert any(i["kind"] == "reply" for i in bell)
+    assert client.post("/ask-friend/seen", json=items[0]["ref"], cookies=world["cookies"]).status_code == 200
+    assert client.get("/ask-friend/replies", cookies=world["cookies"]).json()["items"] == []
+
+
+def test_someone_else_cannot_mark_or_see_a_reply(client, world):
+    client.post("/ask-friend/send", json=_body(world), cookies=world["cookies"])
+    record_ask_friend_reply(conversation_id=world["cid"], org_id=world["org"],
+                            user_id=world["asker"].id, turn_index=0, link=None)
+    other = {"session": create_session_token(create_admin(f"o-{uuid.uuid4().hex[:8]}@example.com", world["org"]))}
+    assert client.get("/ask-friend/replies", cookies=other).json()["items"] == []
+    client.post("/ask-friend/seen", json={"conversation_id": world["cid"], "turn_index": 0}, cookies=other)
+    items = client.get("/ask-friend/replies", cookies=world["cookies"]).json()["items"]
+    assert len(items) == 1 and items[0]["action"] == "Open the chat"
 
 
 def test_send_to_non_member_of_space_is_403(client, world):
@@ -121,7 +191,7 @@ def test_private_with_approval_sends(client, world, monkeypatch):
 def test_slack_unavailable_is_409(client, world, monkeypatch):
     monkeypatch.setattr(service, "lookup_user_id", lambda token, email: None)
     r = client.post("/ask-friend/send", json=_body(world), cookies=world["cookies"])
-    assert r.status_code == 409 and r.json()["detail"] == "slack_unavailable"
+    assert r.status_code == 409 and r.json()["detail"] == "slack_absent"
 
 
 def test_second_send_for_same_turn_is_409(client, world):
@@ -131,7 +201,7 @@ def test_second_send_for_same_turn_is_409(client, world):
 
 
 def test_failed_delivery_can_be_retried_by_email(client, world, monkeypatch):
-    def fail(*a):
+    def fail(*a, **k):
         raise DeliveryError("down")
     monkeypatch.setattr(service, "send_slack", fail)
     r = client.post("/ask-friend/send", json=_body(world), cookies=world["cookies"])
@@ -166,7 +236,7 @@ def test_turn_index_must_be_a_refused_turn(client, world):
 
 
 def test_unexpected_error_releases_the_claim(client, world, monkeypatch):
-    def crash(*a):
+    def crash(*a, **k):
         raise RuntimeError("bug")
     monkeypatch.setattr(service, "send_slack", crash)
     r = client.post("/ask-friend/send", json=_body(world), cookies=world["cookies"])
@@ -179,6 +249,7 @@ def test_record_says_sending_until_delivered(client, world, monkeypatch):
     def slack(*a, **k):
         seen["status"] = turn_meta(world["cid"])["ask_friend_sent"]["status"]
         seen["key"] = k.get("key")
+        return SlackSent("D9", "5.0", "U_B")
     monkeypatch.setattr(service, "send_slack", slack)
     r = client.post("/ask-friend/send", json=_body(world), cookies=world["cookies"])
     assert r.json()["sent"]["status"] == "sent" and seen["status"] == "sending"

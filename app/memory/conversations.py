@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ..db.connection import get_connection
 
@@ -138,16 +138,96 @@ def claim_ask_friend(
 
 
 def set_ask_friend_status(
-    *, conversation_id: str, org_id: str, user_id: str, turn_index: int, status: str
+    *, conversation_id: str, org_id: str, user_id: str, turn_index: int, status: str,
+    **fields,
 ) -> None:
-    """Move the record on: ``sending`` → ``sent`` or ``unknown``. Only the asker's turn."""
+    """Move the record on: ``sending`` → ``sent`` or ``unknown``, merging ``fields``
+    (the Slack DM it went to). Only the asker's turn."""
     with get_connection() as conn:
         conn.execute(
-            "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent,status}', %s::jsonb)"
+            "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent}', "
+            "(t.meta->'ask_friend_sent') || %s::jsonb)"
             + _ASKER_TURN + " AND t.meta ? 'ask_friend_sent'",
-            (json.dumps(status), conversation_id, org_id, user_id, turn_index),
+            (json.dumps({**fields, "status": status}), conversation_id, org_id, user_id, turn_index),
         )
         conn.commit()
+
+
+#: A colleague's reply is noticed for this long after the note went out.
+REPLY_WATCH_DAYS = 7
+
+
+@dataclass(frozen=True)
+class AskFriendWatch:
+    """A sent note waiting for its reply in one Slack DM."""
+
+    conversation_id: str
+    user_id: str
+    turn_index: int
+    record: dict
+
+
+def ask_friend_watches(org_id: str, dm: str) -> list[AskFriendWatch]:
+    """Notes this company sent into Slack DM ``dm`` (``TEAM:CHANNEL``) still waiting
+    for a reply. Index-only on ``dm``; the org filter keeps a team id from naming
+    another company's notes."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT t.conversation_id::text, c.user_id::text, t.turn_index, t.meta->'ask_friend_sent' "
+            "FROM conversation_turns t JOIN conversations c ON c.id = t.conversation_id "
+            "WHERE t.meta->'ask_friend_sent' ? 'dm' AND t.meta->'ask_friend_sent'->>'dm' = %s "
+            "AND c.org_id = %s::uuid AND NOT (t.meta->'ask_friend_sent' ? 'replied_at') "
+            "AND (t.meta->'ask_friend_sent'->>'at')::timestamptz > now() - make_interval(days => %s)",
+            (dm, org_id, REPLY_WATCH_DAYS),
+        ).fetchall()
+    return [AskFriendWatch(r[0], r[1], int(r[2]), r[3] or {}) for r in rows]
+
+
+def record_ask_friend_reply(
+    *, conversation_id: str, org_id: str, user_id: str, turn_index: int, link: str | None
+) -> bool:
+    """The colleague replied: keep when and where, never what. Once per note
+    (Slack resends an event it thinks we missed)."""
+    reply = {"replied_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if link:
+        reply["reply_link"] = link
+    with get_connection() as conn:
+        row = conn.execute(
+            "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent}', "
+            "(t.meta->'ask_friend_sent') || %s::jsonb)"
+            + _ASKER_TURN + " AND t.meta ? 'ask_friend_sent' "
+            "AND NOT (t.meta->'ask_friend_sent' ? 'replied_at') RETURNING 1",
+            (json.dumps(reply), conversation_id, org_id, user_id, turn_index),
+        ).fetchone()
+        conn.commit()
+    return row is not None
+
+
+def mark_ask_friend_seen(*, conversation_id: str, org_id: str, user_id: str, turn_index: int) -> None:
+    """The asker opened the reply: it leaves the bell."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent,reply_seen}', 'true')"
+            + _ASKER_TURN + " AND t.meta->'ask_friend_sent' ? 'replied_at'",
+            (conversation_id, org_id, user_id, turn_index),
+        )
+        conn.commit()
+
+
+def unseen_ask_friend_replies(org_id: str, user_id: str, limit: int = 20) -> list[dict]:
+    """This person's notes a colleague replied to that they have not opened, newest first."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT t.conversation_id::text, t.turn_index, t.question, t.meta->'ask_friend_sent' "
+            "FROM conversations c JOIN conversation_turns t ON t.conversation_id = c.id "
+            "WHERE c.org_id = %s::uuid AND c.user_id = %s::uuid "
+            "AND t.meta->'ask_friend_sent' ? 'replied_at' "
+            "AND NOT coalesce((t.meta->'ask_friend_sent'->>'reply_seen')::boolean, false) "
+            "ORDER BY t.meta->'ask_friend_sent'->>'replied_at' DESC LIMIT %s",
+            (org_id, user_id, limit),
+        ).fetchall()
+    return [{"conversation_id": r[0], "turn_index": int(r[1]), "question": r[2], **(r[3] or {})}
+            for r in rows]
 
 
 def release_ask_friend(*, conversation_id: str, org_id: str, user_id: str, turn_index: int) -> None:
