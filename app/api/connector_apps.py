@@ -25,8 +25,12 @@ _SLACK_BOT_SCOPES = [
 _SLACK_USER_SCOPES = [
     "channels:read", "groups:read", "channels:history", "groups:history", "users:read",
     "users:read.email", "chat:write", "im:write",
+    # Ask a friend: a colleague's reply in the asker's DM (``askfriend/replies.py``).
+    "im:history",
 ]
 _SLACK_BOT_EVENTS = ["app_mention", "message.im", "message.channels", "message.groups"]
+#: Delivered for each person signed in with ``im:history`` (Ask a friend only).
+_SLACK_USER_EVENTS = ["message.im"]
 
 
 def slack_manifest(api_base: str, key: str, redirect_urls: list[str]) -> dict:
@@ -51,6 +55,7 @@ def slack_manifest(api_base: str, key: str, redirect_urls: list[str]) -> dict:
             "event_subscriptions": {
                 "request_url": f"{api_base}/slack/events/{key}",
                 "bot_events": _SLACK_BOT_EVENTS,
+                "user_events": _SLACK_USER_EVENTS,
             },
             "interactivity": {
                 "is_enabled": True,

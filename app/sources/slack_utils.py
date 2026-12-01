@@ -119,10 +119,11 @@ def post_message_outcome(
 _RECONCILE_LIMIT = 20
 
 
-def has_tagged_message(token: str, channel: str, event_type: str, key: str) -> bool | None:
-    """Did a message tagged ``event_type``/``key`` land in ``channel``? True/False,
-    or None when the channel could not be read (still unknown). Reads the latest
-    ``_RECONCILE_LIMIT`` messages only. Needs ``im:history`` for a DM."""
+def tagged_message_ts(token: str, channel: str, event_type: str, key: str) -> str | bool | None:
+    """Did a message tagged ``event_type``/``key`` land in ``channel``? Its ``ts``
+    (True if Slack gave none), False when not, or None when the channel could not be
+    read (still unknown). Reads the latest ``_RECONCILE_LIMIT`` messages only. Needs
+    ``im:history`` for a DM."""
     try:
         body = httpx.get(
             f"{_API_BASE}/conversations.history",
@@ -138,12 +139,53 @@ def has_tagged_message(token: str, channel: str, event_type: str, key: str) -> b
     for message in body.get("messages") or []:
         meta = message.get("metadata") or {}
         if meta.get("event_type") == event_type and (meta.get("event_payload") or {}).get("key") == key:
-            return True
+            return message.get("ts") or True
     return False
 
 
+def permalink(token: str, channel: str, ts: str) -> str | None:
+    """A link that opens this message in Slack, or None. Never raises."""
+    try:
+        body = httpx.get(
+            f"{_API_BASE}/chat.getPermalink", params={"channel": channel, "message_ts": ts},
+            headers={"Authorization": f"Bearer {token}"}, timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.chat_getPermalink error: %s", exc)
+        return None
+    link = body.get("permalink") if body.get("ok") else None
+    return link if isinstance(link, str) and link.startswith("https://") else None
+
+
+def messages_after(token: str, channel: str, oldest: str, *, limit: int = 100) -> list[dict]:
+    """Up to ``limit`` messages in a conversation after ``oldest`` (one page, the
+    newest first as Slack returns them). Raises ``SourceError``."""
+    return list(_get(token, "conversations.history",
+                     {"channel": channel, "oldest": oldest, "limit": limit}).get("messages") or [])
+
+
+def post_blocks(token: str, channel: str, text: str, blocks: list[dict]) -> str | None:
+    """Post a message with Block Kit buttons; ``text`` is the notification fallback.
+    The message ``ts``, or None. Never raises."""
+    try:
+        body = httpx.post(
+            f"{_API_BASE}/chat.postMessage",
+            json={"channel": channel, "text": text, "blocks": blocks, **_NO_UNFURL},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.chat_postMessage (blocks) error: %s", exc)
+        return None
+    if not body.get("ok"):
+        logger.warning("slack.chat_postMessage (blocks) failed: %s", body.get("error"))
+        return None
+    return body.get("ts")
+
+
 def open_dm(token: str, user_id: str) -> str | None:
-    """The bot's DM channel with one person, or None. Never raises. Needs ``im:write``."""
+    """The token holder's DM channel with one person (the bot's, or with a user
+    token that person's), or None. Never raises. Needs ``im:write``."""
     try:
         body = httpx.post(
             f"{_API_BASE}/conversations.open",

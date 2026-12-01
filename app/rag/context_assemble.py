@@ -11,6 +11,7 @@ _PROVIDER_LABEL = {
     "slack": "Slack",
     "linear": "Linear",
     "github": "GitHub",
+    "handbook": "Handbook answer",
 }
 
 

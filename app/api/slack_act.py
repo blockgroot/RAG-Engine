@@ -30,6 +30,7 @@ from ..actions.factory import get_action
 from ..actions.draft import asked_for
 from ..actions.exposure import NEEDS_ACK
 from ..actions.store import ActionRow
+from ..askfriend import answers
 from ..auth.credentials import get_live_connection_token
 from ..auth.users import get_member_by_address
 from ..config.settings import SlackSettings
@@ -45,6 +46,7 @@ from ..core.exceptions import (
 from ..security.untrusted import UNTRUSTED_POLICY, UNTRUSTED_REMINDER, scrub_untrusted_text
 from ..sources.slack_utils import channel_tag
 from ..vectorstore.base import Viewer
+from . import ask_friend as ask_friend_api
 
 logger = logging.getLogger("actions.slack")
 
@@ -737,6 +739,11 @@ async def _interact(
         background.add_task(apply_change, payload)
         return {}                                   # closes the pop-up; the card is redrawn
     if payload.get("type") != "block_actions":
+        return {}
+    shared = next((a for a in payload.get("actions") or []
+                   if a.get("action_id") in (answers.SHARE, answers.DECLINE)), None)
+    if shared is not None:  # Ask a friend: the colleague's Share / Don't share
+        background.add_task(ask_friend_api.slack_decide, payload, shared)
         return {}
     act = next((a for a in payload.get("actions") or []
                 if a.get("action_id") in ("act_approve", "act_cancel", "act_edit", "act_revise")), None)

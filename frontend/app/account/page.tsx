@@ -86,6 +86,8 @@ function AccountContent() {
 
   const linked = params.get("linked") === "github";
   const linkFailed = params.get("link_error") === "github";
+  const slackLinked = params.get("linked") === "slack";
+  const slackFailed = params.get("link_error") === "slack";
   const hasGitHub =
     data?.identities.some((i) => i.provider === "github") ?? false;
 
@@ -107,6 +109,16 @@ function AccountContent() {
           <div className="banner banner-warn" role="alert">
             GitHub didn’t confirm your account, so nothing was linked. You can
             try again.
+          </div>
+        )}
+        {slackLinked && (
+          <div className="banner banner-ok" role="status">
+            Your Slack is connected. Go back to your chat to send your question.
+          </div>
+        )}
+        {slackFailed && (
+          <div className="banner banner-warn" role="alert">
+            Slack didn’t connect. Sign in to your company’s Slack workspace and try again.
           </div>
         )}
         {error && (
@@ -214,6 +226,7 @@ function AccountContent() {
           )}
         </section>
 
+        <AskFriendSlackPanel />
         {me.act_enabled && <ActPanel />}
 
         <div className="account-settings-grid">
@@ -222,6 +235,54 @@ function AccountContent() {
         </div>
       </main>
     </AppShell>
+  );
+}
+
+/**
+ * Ask a friend's own Slack sign-in, shown only once connected (connecting starts
+ * from the chat). Disconnecting revokes it at Slack, so their DMs stop reaching us.
+ */
+function AskFriendSlackPanel() {
+  const [connected, setConnected] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    api.askFriendSlack().then((r) => setConnected(r.connected)).catch(() => {});
+  }, []);
+
+  if (!connected) return null;
+
+  async function disconnect() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await api.askFriendSlackDisconnect();
+      setConnected(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="studio-panel stack" aria-labelledby="ask-friend-slack-title">
+      <div className="account-identities-head">
+        <div className="studio-section-head">
+          <h2 id="ask-friend-slack-title">Slack for Ask a friend</h2>
+          <p className="muted">
+            Questions you send a colleague go from your own Slack, and Handbook tells you
+            when they reply. It keeps only that they replied and a link, never what anyone wrote.
+          </p>
+        </div>
+        <button type="button" className="button button-secondary button-sm"
+                disabled={busy} onClick={disconnect}>
+          {busy ? "Disconnecting…" : "Disconnect"}
+        </button>
+      </div>
+      {failed && <p className="muted" role="alert">Couldn’t disconnect. Try again.</p>}
+    </section>
   );
 }
 

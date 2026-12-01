@@ -1,0 +1,86 @@
+# Ask a friend: save the colleague's answer for everyone
+
+**Date:** 1 Dec 2026 · **Builds on:** `2026-12-01-ask-a-friend-replies-design.md`
+
+## Problem
+
+Ask a friend gets one person an answer Handbook did not have. The next person who asks
+the same thing hits the same refusal and asks the same colleague again. The colleague's
+answer should become something Handbook can answer from, without making a document for
+every question and without anyone but an admin (or a space's owner) deciding what is
+indexed.
+
+## Decisions
+
+- **The friend's own words, nothing added.** The entry is the question plus the
+  colleague's reply as they wrote it (the asker may trim it). No AI rewrite: a rewrite
+  could add a fact nobody approved. Short is fine; a two-line answer is a valid entry.
+- **Nothing is automatic.** An entry exists only when every person in the chain chose it:
+  the colleague replied → the asker suggests it → the colleague agrees to share →
+  the admin (company chat) or the space's owner (space chat) approves.
+- **The colleague must agree.** Their reply was a private DM.
+- **Admins keep the say on what is indexed.** They can edit the text before approving
+  (the entry then says it was edited), reject it, or remove an approved one later.
+
+## Flow
+
+1. The colleague replied (Slack, noticed as today) or the note went by email.
+2. In the chat, under "X replied", the asker clicks **Save the answer for everyone**.
+   For a Slack reply Handbook reads the colleague's messages in that DM after the note
+   with the asker's own Slack sign-in (at most 20 messages, 4000 characters) and fills
+   the box; for email the asker pastes the answer. The asker checks it and sends it.
+3. The colleague is asked to agree:
+   - by a Slack DM from the Handbook bot with **Share** / **Don't share** buttons, when
+     the bot can reach them, and
+   - always by a bell item linking to `/answers/<id>`, which shows the text with the same
+     two buttons (email-only colleagues, or no bot in their Slack).
+   "Don't share" deletes the stored text.
+4. The approver sees it at the top of "What we couldn't answer" (`/admin/feedback`, or
+   `/workspaces/<id>/feedback`), with a bell item while any wait. **Approve** (text
+   editable) or **Reject**. If an approved answer in the same scope is already very
+   close (cosine ≥ 0.85, the reuse threshold), the card says so and Approve can
+   replace it.
+5. Approved → indexed at once as one document, provider `handbook`, in the chat's scope
+   (`workspace_id` of the chat, `NULL` = company-wide), public within that scope. Title =
+   the question; body = question, answer, "Answered by <name>, <date>".
+
+## Who may do what (sessions)
+
+No new sign-in. Each step uses a channel we already trust; the suggestion is a row whose
+status moves forward with conditional UPDATEs, so people act days apart and a double
+click never indexes twice.
+
+| Step | Who | How identity is known | Check |
+|---|---|---|---|
+| Suggest | asker | web session (`deps.py`) | the turn is theirs, has `ask_friend_sent` |
+| Agree (web) | colleague | web session | `friend_id` = session user |
+| Agree (Slack) | colleague | Slack-signed interactivity payload | team → org (`_org_for_team`); clicker's Slack id and team = the ones stored on the row |
+| Approve / reject / remove | admin or space owner | web session + role | `require_admin` / `require_workspace_owner`; row's scope = the page's |
+
+No magic links: a forwarded email must not be able to share an answer.
+
+```
+awaiting_friend → awaiting_review → approved → removed
+        ↘ declined          ↘ rejected
+```
+
+- `awaiting_friend` lapses after 14 days (read as expired; the asker may not resuggest
+  that turn: one suggestion per turn).
+- Declined, rejected and removed rows lose their text immediately and are purged after
+  90 days (`jobs/retention.py`). Approved rows stay: they are company data.
+
+## How answers are found
+
+Every agent pins its search to one tool (`source_provider`). Approved answers belong to
+no tool, so the pin admits `handbook` beside the routed tool in the store's three
+provider filters (vector, keyword, restricted match). Routing is unchanged: whichever
+tool the question goes to, the answer competes on cosine and passes the same 0.35 gate.
+A company with no connections routes to the unpinned default agent, which already sees
+it. Citations: no link (an answer has no outside page); labelled "Handbook answer".
+
+## Not in this version
+
+- Reading a reply posted inside a Slack thread under the note (only DM-level messages).
+- The asker hearing back when it is approved.
+- The colleague asking for removal later (the admin removes it).
+- An answers browser for everyone (answers show up as citations).

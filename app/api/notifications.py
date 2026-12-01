@@ -1,4 +1,5 @@
-"""What needs the viewer's attention, in one list.
+"""What needs the viewer's attention, in one list (and a colleague's reply to their
+Ask a friend note).
 
 An expired token stops syncing silently, so it is surfaced here. Scoped to
 what the viewer can FIX (org-wide: admins; a space: its owner), so it leaks
@@ -84,9 +85,9 @@ def _items_in(org_id: str, workspace_id: str | None, scope: str, href: str,
                     "href": href,
                 }
             )
-    return items + _flagged_items(org_id, workspace_id, scope, href) + _gap_items(
+    return items + _flagged_items(org_id, workspace_id, scope, href) + _review_items(
         org_id, workspace_id, scope, feedback_href
-    )
+    ) + _gap_items(org_id, workspace_id, scope, feedback_href)
 
 
 def _update_items() -> list[dict]:
@@ -158,6 +159,52 @@ def _act_items(org_id: str, user_id: str) -> list[dict]:
         }
         for c in broken if c.provider in names
     ]
+
+
+def _reply_items(org_id: str, user_id: str) -> list[dict]:
+    """A colleague answered the caller's Ask a friend note. Their own notes only;
+    the bell drops one once opened. Never fails the bell."""
+    try:
+        from ..askfriend.service import reply_items
+
+        return reply_items(org_id, user_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+
+
+def _share_items(org_id: str, user_id: str) -> list[dict]:
+    """A colleague asked to save the caller's answer for everyone; only they decide.
+    Never fails the bell."""
+    try:
+        from ..askfriend.answers import waiting_on_me
+
+        asks = waiting_on_me(org_id, user_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    return [{
+        "kind": "answer", "severity": "medium", "provider": "", "scope": "Ask a friend",
+        "title": f"{a['asker_name']} wants to save your answer for everyone",
+        "detail": a["question"] if len(a["question"]) <= 140 else a["question"][:139] + "\u2026",
+        "action": "Review", "href": f"/answers/{a['id']}",
+    } for a in asks]
+
+
+def _review_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
+    """Suggested answers waiting for the person who approves this scope. Never fails the bell."""
+    try:
+        from ..askfriend.answers import review_count
+
+        waiting = review_count(org_id, workspace_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    if not waiting:
+        return []
+    return [{
+        "kind": "answer", "severity": "medium", "provider": "", "scope": scope,
+        "title": f"{waiting} suggested answer{'s' if waiting > 1 else ''} to review",
+        "detail": "A colleague's answer to a question Handbook couldn't answer. Approve it and Handbook answers it next time.",
+        "action": "Review", "href": f"{href}#answers",
+    }]
 
 
 def _gap_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
@@ -233,7 +280,8 @@ def _flagged_items(org_id: str, workspace_id: str | None, scope: str, href: str)
 @router.get("")
 def list_notifications(session: SessionClaims = Depends(get_session)):
     """Everything wrong that this caller can fix, highest severity first."""
-    items: list[dict] = _act_items(session.org_id, session.user_id)
+    items: list[dict] = _act_items(session.org_id, session.user_id) + _reply_items(
+        session.org_id, session.user_id) + _share_items(session.org_id, session.user_id)
     owned =[s for s in list_my_workspaces(session.org_id, session.user_id) if s.role == "owner"]
     if session.role == "admin" or owned:
         assign_topics_soon(session.org_id)

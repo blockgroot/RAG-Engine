@@ -43,6 +43,7 @@ from ..jobs.autosync import sync_after_connect
 from ..security.client_ip import resolve_client_ip
 from ..security.rate_limit import limit_email
 from ..vectorstore import build_vector_store
+from ..askfriend import slack_link
 from ..auth.oauth_state import LINK_GITHUB, peek_state_provider
 from ..workspaces import assert_member
 from .deps import SESSION_COOKIE_FLAGS, SESSION_COOKIE_NAME, get_session, public_api_url
@@ -488,6 +489,15 @@ def callback(
         from .account import finish_github_link
 
         return finish_github_link(oauth_provider, code, state, settings)
+
+    if provider.lower() == "slack" and peek_state_provider(state) == slack_link.PROVIDER:
+        # Ask a friend's personal Slack sign-in shares this callback the same way.
+        try:
+            slack_link.finish(code, state)
+        except (OAuthError, ConfigurationError) as exc:
+            logger.info("ask-friend: Slack sign-in failed: %s", exc)
+            return _frontend_redirect(settings, "/account?link_error=slack")
+        return _frontend_redirect(settings, "/account?linked=slack")
 
     try:
         org_id, workspace_id = consume_state(state, provider=provider)

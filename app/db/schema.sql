@@ -296,6 +296,16 @@ ALTER TABLE conversation_turns ADD COLUMN IF NOT EXISTS chart JSONB;
 -- live reads, model, passage count). NULL before this column.
 ALTER TABLE conversation_turns ADD COLUMN IF NOT EXISTS meta JSONB;
 
+-- Ask a friend: the Slack DM ("TEAM:CHANNEL") a note went to. Every DM message of a
+-- signed-in asker is matched against it, so it is indexed; only sent notes have one.
+CREATE INDEX IF NOT EXISTS idx_turns_ask_friend_dm
+    ON conversation_turns ((meta->'ask_friend_sent'->>'dm'))
+    WHERE meta->'ask_friend_sent' ? 'dm';
+-- The asker's replied notes (the bell, on every page).
+CREATE INDEX IF NOT EXISTS idx_turns_ask_friend_replied
+    ON conversation_turns (conversation_id)
+    WHERE meta->'ask_friend_sent' ? 'replied_at';
+
 -- Per-org, per-provider OAuth credentials, encrypted at rest
 -- (app/security/crypto.py). Every lookup filters by org_id.
 CREATE TABLE IF NOT EXISTS oauth_connections (
@@ -1408,6 +1418,37 @@ CREATE TABLE IF NOT EXISTS org_connector_apps (
     updated_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (org_id, provider)
 );
+
+-- Ask a friend: a colleague's answer suggested for everyone. Indexed (provider
+-- 'handbook', external id = this id) only once the colleague agreed and the admin
+-- (company) or the space's owner (space) approved. One suggestion per turn.
+CREATE TABLE IF NOT EXISTS ask_friend_answers (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    workspace_id    UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    conversation_id UUID NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    turn_index      INTEGER NOT NULL,
+    asker_id        UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    friend_id       UUID REFERENCES users (id) ON DELETE SET NULL,
+    friend_name     TEXT NOT NULL,
+    question        TEXT NOT NULL,
+    answer          TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'awaiting_friend' CHECK (status IN
+                    ('awaiting_friend', 'awaiting_review', 'approved', 'declined', 'rejected', 'removed')),
+    -- The colleague's Slack user id: only that account's Share click counts.
+    friend_slack    TEXT,
+    similar_to      UUID,
+    edited          BOOLEAN NOT NULL DEFAULT false,
+    decided_by      UUID REFERENCES users (id) ON DELETE SET NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (conversation_id, turn_index)
+);
+-- The question's embedding: a new suggestion is compared question to question with
+-- the approved ones in its scope (the approver may replace a close one).
+ALTER TABLE ask_friend_answers ADD COLUMN IF NOT EXISTS question_embedding halfvec(1024);
+CREATE INDEX IF NOT EXISTS idx_ask_friend_answers_waiting
+    ON ask_friend_answers (org_id, status) WHERE status IN ('awaiting_friend', 'awaiting_review');
 
 -- Row-level security on chunks. Pooled connections act as `handbook_app` and
 -- see only the transaction's org (`get_connection(org_id=...)`), none if

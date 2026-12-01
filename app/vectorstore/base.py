@@ -236,7 +236,8 @@ class VectorStore(ABC):
         - ``date_range``: filter on ``source_last_modified``.
         - ``tags``: match documents whose tags overlap ANY value.
         - ``source_provider``: a relevance filter pinned per agent, not an access
-          boundary.
+          boundary. Approved Ask a friend answers (``handbook``) belong to no tool
+          and are admitted beside every pin.
         """
         raise NotImplementedError
 

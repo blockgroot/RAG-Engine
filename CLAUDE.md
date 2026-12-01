@@ -97,20 +97,44 @@ GitHub; employees get answers from *their* data.
   every question is answered fresh. A cache keyed on the scope would serve one person's
   answer to the next asker, so any cache must be re-justified against that.
 - **Ask a friend** (`app/askfriend/`): from a refused web-chat turn (`meta.ask_friend`,
-  set exactly where a gap is recorded) the asker sends an AI summary of their own
+  set exactly where a gap is recorded) the asker sends a note about their own
   conversation to ONE member of the chat's scope they picked (never the model), once per
   turn (`conversations.claim_ask_friend`, a conditional UPDATE; released when delivery
-  fails), by bot Slack DM or email with Reply-To = the asker. Content the recipient cannot
-  open (a cited document outside their `Viewer`, a deleted or unreadable one, an
-  attachment, a live read) needs the asker's tick, re-checked on send
-  (`privacy.needs_approval`). The question line is appended by code, never written by
-  the model. It is a notification, not an Act write; replies are not tracked.
+  fails). The model DRAFTS the note (`/ask-friend/draft`, first person); the asker sees
+  and may edit it, and what they send is their text. The question line is appended by
+  code, never written by the model. Slack goes as the ASKER: a DM from their own user
+  token (`slack_link`, provider `slack_user`, Handbook's Slack app, user scopes only,
+  only into a Slack workspace the company connected; never the bot); without that
+  sign-in the panel offers "Connect Slack" or email. Email goes from Handbook with
+  Reply-To = the asker. Content the recipient cannot open (a cited document outside
+  their `Viewer`, a deleted or unreadable one, an attachment, a live read) needs the
+  asker's tick, re-checked on send (`privacy.needs_approval`). Not an Act write.
   A send that went out with no answer back is UNKNOWN, never retried by us: the DM
   carries the ask's key in Slack `metadata` and the DM's latest messages are read
-  (`slack_utils.has_tagged_message`) to settle it; an email timeout after sending stays
+  (`slack_utils.tagged_message_ts`) to settle it; an email timeout after sending stays
   unknown (`EmailOutcomeUnknown`). The record goes `sending` → `sent`/`unknown`; only an
   unknown one may be sent again, and only on the asker's explicit `confirm_resend`.
   A deactivated or bot Slack account is not reachable (`lookup_user_id`).
+  A Slack note's REPLY is pushed by Slack (user event `message.im`, no polling of Slack):
+  the record keeps the DM (`dm` = `TEAM:CHANNEL`, indexed), the colleague's Slack id and
+  the note's `ts`; a message from that colleague, in that DM, after it, within
+  `REPLY_WATCH_DAYS` is recorded as `replied_at` + a permalink, NEVER its text
+  (`replies.py`). Slack sends every DM of a signed-in person: anything else is dropped on
+  arrival, never stored or logged, and a DM the bot is not part of is never answered as a
+  question (`slack_events._visible_to_bot`/`_is_bot_dm`, before any receipt is written).
+  The asker sees it in the bell until they open it (`/ask-friend/replies`, polled each
+  minute on its own so the rest of the bell is not re-run; `/ask-friend/seen`). Email
+  replies are not tracked. Disconnecting revokes the token at Slack.
+  The colleague's ANSWER may be saved for everyone (`askfriend/answers.py`,
+  `ask_friend_answers`): the asker suggests the colleague's own words (a Slack reply is
+  read with the asker's token only when they ask; no AI rewrite), only that colleague
+  agrees (their web session, or a Share click from their own Slack id on the bot's DM),
+  and only the admin (company chat) or the space's owner (space chat) approves; each
+  step is one conditional UPDATE, an ask lapses after `FRIEND_DAYS`. Only then is it
+  indexed (`ingestion.pipeline.index_document`, provider `handbook`, scope-public in the
+  chat's scope). Every tool's provider pin admits `handbook` (`pgvector_store`), so
+  routing is unchanged and the 0.35 gate still decides. Declined, rejected and removed
+  answers lose their text at once; removal deletes the document.
 - Notion has no per-page permission API. Say so on the Sources card. A half-enforced
   guarantee that reads as whole is worse than none.
 

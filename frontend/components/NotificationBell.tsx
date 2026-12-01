@@ -22,7 +22,9 @@ function KindIcon({ kind }: { kind: Notification["kind"] }) {
       ? "M10 15V5m0 0-4 4m4-4 4 4"
       : kind === "gap"
         ? "M7.5 7.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M10 14.5v.01"
-        : "M10 6v4.5M10 14v.01";
+        : kind === "answer"
+          ? "m6.5 10.5 2.5 2.5 4.5-5"
+          : "M10 6v4.5M10 14v.01";
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
       <path d={d} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
@@ -47,10 +49,23 @@ function readDismissed(): Set<string> {
   }
 }
 
+/** How often a colleague's reply is looked for while the tab is visible. */
+const REPLY_POLL_MS = 60_000;
+
 export function NotificationBell() {
-  const [all, setAll] = useState<Notification[]>([]);
+  const [rest, setRest] = useState<Notification[]>([]);
+  /** Ask a friend replies, refreshed on their own (light) poll. */
+  const [replies, setReplies] = useState<Notification[]>([]);
+  const all = [...replies, ...rest];
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const items = all.filter((n) => !dismissed.has(keyOf(n)));
+
+  /** A reply opened or dismissed leaves the bell for good, on every device. */
+  function seen(item: Notification) {
+    if (item.kind !== "reply" || !item.ref) return;
+    setReplies((r) => r.filter((n) => n !== item));
+    api.askFriendSeen(item.ref.conversation_id, item.ref.turn_index).catch(() => {});
+  }
 
   function dismiss(keys: string[]) {
     // Only keys still current are kept, so the stored list never grows past
@@ -109,11 +124,29 @@ export function NotificationBell() {
       .then((r) => {
         if (!live) return;
         setDismissed(readDismissed());
-        setAll(r.items);
+        setRest(r.items.filter((n) => n.kind !== "reply"));
+        setReplies(r.items.filter((n) => n.kind === "reply"));
       })
       .catch(() => {});
     return () => {
       live = false;
+    };
+  }, []);
+
+  // A colleague's reply shows up within a minute while the tab is open, and at
+  // once on coming back to it. Paused while hidden.
+  useEffect(() => {
+    let live = true;
+    const poll = () => {
+      if (document.visibilityState !== "visible") return;
+      api.askFriendReplies().then((r) => live && setReplies(r.items)).catch(() => {});
+    };
+    const timer = window.setInterval(poll, REPLY_POLL_MS);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
     };
   }, []);
 
@@ -181,7 +214,7 @@ export function NotificationBell() {
               {items.length > 0 && <span className="bell-head-count">{items.length}</span>}
             </p>
             {items.length > 1 && (
-              <button type="button" className="bell-clear" onClick={() => dismiss(items.map(keyOf))}>
+              <button type="button" className="bell-clear" onClick={() => { items.forEach(seen); dismiss(items.map(keyOf)); }}>
                 Clear all
               </button>
             )}
@@ -214,11 +247,11 @@ export function NotificationBell() {
                 const brand = BRANDS[item.provider];
                 const action = /^https?:\/\//.test(item.href) ? (
                   <a href={item.href} target="_blank" rel="noopener noreferrer"
-                     className="bell-item-action" onClick={() => setOpen(false)}>
+                     className="bell-item-action" onClick={() => { seen(item); setOpen(false); }}>
                     {item.action} <span aria-hidden>&rarr;</span>
                   </a>
                 ) : (
-                  <Link href={item.href} className="bell-item-action" onClick={() => setOpen(false)}>
+                  <Link href={item.href} className="bell-item-action" onClick={() => { seen(item); setOpen(false); }}>
                     {item.action} <span aria-hidden>&rarr;</span>
                   </Link>
                 );
@@ -241,7 +274,7 @@ export function NotificationBell() {
                     <button
                       type="button"
                       className="bell-dismiss"
-                      onClick={() => dismiss([keyOf(item)])}
+                      onClick={() => { seen(item); dismiss([keyOf(item)]); }}
                       aria-label={`Dismiss: ${item.title}`}
                       title="Dismiss"
                     >
