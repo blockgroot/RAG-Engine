@@ -24,6 +24,16 @@ indexed.
 
 ## Flow
 
+**Update (1 Dec, later): the colleague is offered first.** The moment their Slack reply
+is noticed (`replies.record_replies` → `answers.offer_from_reply`), Handbook reads it
+(DM and threads, the asker's token) and the bot DMs them Share / Don't share with the
+chat's scope ("everyone in the company" / "everyone in the X space"); their bell shows
+the same. The text is held only until they decide and is re-read when they press Share,
+so lines added after the offer are included. The asker's own "Save the answer for
+everyone" (step 2 below) remains for email and for a reply the offer missed; a turn
+still has one suggestion.
+
+
 1. The colleague replied (Slack, noticed as today) or the note went by email.
 2. In the chat, under "X replied", the asker clicks **Save the answer for everyone**.
    For a Slack reply Handbook reads the colleague's messages after the note, in that DM
