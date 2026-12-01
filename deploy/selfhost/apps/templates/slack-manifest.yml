@@ -57,8 +57,10 @@ oauth_config:
       - users:read.email
       - chat:write
       - im:write
-      # Ask a friend: see a colleague's reply in the asker's DM.
+      # Ask a friend: see a colleague's reply in the asker's DM,
       - im:history
+      # and read a file in it once the colleague agrees to share it.
+      - files:read
 
 settings:
   event_subscriptions:

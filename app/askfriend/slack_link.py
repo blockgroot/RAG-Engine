@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 #: sign-in state can never finish a source connect, or the reverse).
 PROVIDER = "slack_user"
 #: Post as the asker, find the colleague, open the DM, and see the reply land.
-USER_SCOPES = "chat:write,im:write,im:history,users:read,users:read.email"
+USER_SCOPES = "chat:write,im:write,im:history,files:read,users:read,users:read.email"
 
 _AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize"
 _TOKEN_URL = "https://slack.com/api/oauth.v2.access"

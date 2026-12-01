@@ -10,7 +10,33 @@
 
 import { useEffect, useState } from "react";
 
-import { ApiError, api, type AskFriendAnswer } from "@/lib/api";
+import { ApiError, api, type AskFriendAnswer, type AskFriendFile } from "@/lib/api";
+
+/** A file from the colleague's reply: what would be indexed, or why it can't be. */
+export function AnswerFiles({ files }: { files?: AskFriendFile[] }) {
+  if (!files?.length) return null;
+  return (
+    <ul className="answer-files">
+      {files.map((f) => (
+        <li key={f.name}>
+          {f.error ? (
+            <span className="muted">📎 {f.name}: {f.error} It won&apos;t be added.</span>
+          ) : !f.read ? (
+            <span className="muted">📎 {f.name}</span>
+          ) : (
+            <details>
+              <summary>
+                📎 {f.name} · {f.chars.toLocaleString()} characters read
+                {f.truncated ? " (only the first part)" : ""}
+              </summary>
+              <blockquote className="answer-quote">{f.preview}{f.chars > f.preview.length ? " …" : ""}</blockquote>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function when(iso?: string) {
   return iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
@@ -19,6 +45,8 @@ function when(iso?: string) {
 export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null }) {
   const [answers, setAnswers] = useState<AskFriendAnswer[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** Answers whose files the approver left out. */
+  const [noFiles, setNoFiles] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,6 +96,9 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
       <ul className="gap-list">
         {waiting.map((a) => {
           const text = drafts[a.id] ?? a.answer;
+          const readable = (a.files ?? []).some((f) => f.chars > 0);
+          const withFiles = readable && !noFiles[a.id];
+          const empty = !text.trim() && !withFiles;
           return (
             <li key={a.id} className="gap-item is-alerting">
               <div className="gap-body answer-review">
@@ -80,15 +111,24 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
                 )}
                 <textarea className="input ask-friend-message" rows={4} maxLength={4000} value={text}
                           aria-label={`Answer to ${a.question}`} disabled={busy === a.id}
+                          placeholder="Their reply was a file only. Add a line if it helps."
                           onChange={(e) => setDrafts({ ...drafts, [a.id]: e.target.value })} />
+                <AnswerFiles files={a.files} />
+                {readable && (
+                  <label className="ask-friend-approve">
+                    <input type="checkbox" checked={withFiles}
+                           onChange={(e) => setNoFiles({ ...noFiles, [a.id]: !e.target.checked })} />
+                    Add the files to Handbook too
+                  </label>
+                )}
                 <div className="gap-actions">
-                  <button type="button" className="button button-sm" disabled={busy === a.id || !text.trim()}
-                          onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text }, workspaceId))}>
+                  <button type="button" className="button button-sm" disabled={busy === a.id || empty}
+                          onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text, files: withFiles }, workspaceId))}>
                     Approve
                   </button>
                   {a.similar && (
-                    <button type="button" className="button button-secondary button-sm" disabled={busy === a.id || !text.trim()}
-                            onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text, replace: true }, workspaceId))}>
+                    <button type="button" className="button button-secondary button-sm" disabled={busy === a.id || empty}
+                            onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text, replace: true, files: withFiles }, workspaceId))}>
                       Approve and replace the old one
                     </button>
                   )}
@@ -114,7 +154,8 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
                 <span className="gap-chevron" aria-hidden>›</span>
               </summary>
               <div className="gap-body answer-review">
-                <blockquote className="answer-quote">{a.answer}</blockquote>
+                {a.answer && <blockquote className="answer-quote">{a.answer}</blockquote>}
+                <AnswerFiles files={a.files} />
                 <div className="gap-actions">
                   <button type="button" className="button button-secondary button-sm" disabled={busy === a.id}
                           onClick={() => act(a.id, () => api.removeAnswer(a.id, workspaceId))}>

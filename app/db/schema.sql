@@ -1450,6 +1450,9 @@ ALTER TABLE ask_friend_answers ADD COLUMN IF NOT EXISTS question_embedding halfv
 -- Offered to the colleague the moment they replied (not suggested by the asker): their
 -- Share re-reads the reply, so lines they added after the offer are included.
 ALTER TABLE ask_friend_answers ADD COLUMN IF NOT EXISTS from_reply BOOLEAN NOT NULL DEFAULT false;
+-- Files in the colleague's reply: named until they press Share, then read (text or
+-- the reason it could not be) for the approver; indexed with the answer.
+ALTER TABLE ask_friend_answers ADD COLUMN IF NOT EXISTS files JSONB;
 CREATE INDEX IF NOT EXISTS idx_ask_friend_answers_waiting
     ON ask_friend_answers (org_id, status) WHERE status IN ('awaiting_friend', 'awaiting_review');
 

@@ -336,7 +336,7 @@ def test_prepare_fills_the_box_from_the_slack_reply(client, world, monkeypatch):
     monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
     r = client.post("/ask-friend/answer/prepare", cookies=world["asker_c"],
                     json={"conversation_id": world["cid"], "turn_index": 0})
-    assert r.json() == {"text": "Ravi.", "question": QUESTION, "to_name": "Priya"}
+    assert r.json() == {"text": "Ravi.", "question": QUESTION, "to_name": "Priya", "files": []}
 
 
 def test_prepare_reads_slack_even_when_no_reply_was_noticed(client, world, monkeypatch):
@@ -427,3 +427,100 @@ def test_a_space_offer_names_the_space(world, slack_reads):
     assert row.workspace_id == ws
     text = answers.share_blocks(row, "Sana")[0]["text"]["text"]
     assert "everyone in the Finance space" in text and "The space's owner reviews it" in text
+
+
+# -- files in the reply ------------------------------------------------------------------
+
+_PDF_REF = {"id": "F1", "name": "vendor-policy.txt", "size": 60,
+            "url_private_download": "https://files.slack.com/files-pri/T1-F1/download/vendor-policy.txt"}
+
+
+def test_file_refs_are_slack_files_only_and_bounded():
+    from app.askfriend import answer_files
+
+    messages = [{"files": [_PDF_REF, {"id": "F2", "name": "x.txt", "url_private": "https://evil.example/x"}]},
+                {"files": [{**_PDF_REF, "id": f"F{i}"} for i in range(3, 8)]}]
+    refs = answer_files.refs_from(messages)
+    assert len(refs) == answer_files.MAX_FILES and all(r["url"].startswith("https://files.slack.com/") for r in refs)
+
+
+def test_reading_files_says_why_one_could_not_be_read(monkeypatch):
+    from app.askfriend import answer_files
+    from app.core.exceptions import SourceError
+
+    def download(token, url, max_bytes):
+        if "broken" in url:
+            raise SourceError("missing_scope")
+        return b"Vendor contracts above 5 lakh: Ravi signs."
+    monkeypatch.setattr(answer_files, "download_file", download)
+    files = answer_files.read("xoxp", [
+        {"id": "1", "name": "policy.txt", "url": "https://files.slack.com/a", "size": 10},
+        {"id": "2", "name": "photo.png", "url": "https://files.slack.com/b", "size": 10},
+        {"id": "3", "name": "notes.txt", "url": "https://files.slack.com/broken", "size": 10},
+    ])
+    assert files[0]["text"] == "Vendor contracts above 5 lakh: Ravi signs."
+    assert "can't read this kind" in files[1]["error"] and "connect Slack again" in files[2]["error"]
+    assert "Ravi signs" in answer_files.indexed_text(files) and "photo" not in answer_files.indexed_text(files)
+
+
+def test_download_refuses_anything_but_slacks_file_host():
+    from app.core.exceptions import SourceError
+    from app.sources.slack_utils import download_file
+
+    with pytest.raises(SourceError):
+        download_file("xoxp", "https://evil.example/file", max_bytes=10)
+
+
+@pytest.fixture
+def file_reply(monkeypatch, slack_reads):
+    """The colleague answered with a file only; Slack hands over its bytes."""
+    from app.askfriend import answer_files
+
+    slack_reads["dm"][:] = [{"user": "U_PRIYA", "ts": "101.0", "text": "", "subtype": "file_share",
+                             "files": [_PDF_REF]}]
+    downloads = []
+    monkeypatch.setattr(answer_files, "download_file",
+                        lambda token, url, max_bytes: downloads.append(token) or
+                        b"Vendor contracts above 5 lakh are signed by Ravi Kumar.")
+    return downloads
+
+
+def test_a_file_only_reply_is_offered_named_read_on_share_and_indexed_on_approval(client, world, file_reply):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    aid = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
+    row = answers.get(world["org"], aid)
+    assert row.answer == "" and [f["name"] for f in row.files] == ["vendor-policy.txt"]
+    assert file_reply == []                                            # not downloaded before Share
+    blocks = answers.share_blocks(row, "Sana")
+    assert any("vendor-policy.txt" in str(b) for b in blocks)
+
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    assert file_reply == ["xoxp"]                                      # read with the asker's token
+    review = client.get("/admin/answers", cookies=world["asker_c"]).json()["answers"][0]
+    assert review["files"][0]["chars"] > 0 and "Ravi Kumar" in review["files"][0]["preview"]
+
+    assert client.post(f"/admin/answers/{aid}/approve", json={}, cookies=world["asker_c"]).json()["status"] == "approved"
+    with get_connection(org_id=world["org"]) as conn:   # chunks are row-secured per company
+        text = " ".join(r[0] for r in conn.execute(
+            "SELECT c.content FROM chunks c JOIN documents d ON d.id = c.document_id "
+            "WHERE d.org_id = %s AND d.source_external_id = %s", (world["org"], aid)).fetchall())
+    assert "Attached file: vendor-policy.txt" in text and "Ravi Kumar" in text
+
+
+def test_the_approver_can_leave_the_files_out(client, world, file_reply):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    aid = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    # A file-only answer with the file left out has nothing to index.
+    r = client.post(f"/admin/answers/{aid}/approve", json={"files": False}, cookies=world["asker_c"])
+    assert r.status_code == 422
+    r = client.post(f"/admin/answers/{aid}/approve", json={"files": False, "answer": "Ravi Kumar signs."},
+                    cookies=world["asker_c"])
+    assert r.json()["status"] == "approved" and answers.get(world["org"], aid).files is None
+
+
+def test_declining_drops_the_files_unread(client, world, file_reply):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    aid = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": False}, cookies=world["friend_c"])
+    assert answers.get(world["org"], aid).files is None and file_reply == []

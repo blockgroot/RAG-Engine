@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/PageHeader";
 import { PageLoader } from "@/components/PageLoader";
+import { AnswerFiles } from "@/components/SuggestedAnswers";
 import { api, type AskFriendAnswer } from "@/lib/api";
 import { useMe } from "@/lib/useMe";
 
@@ -68,6 +69,10 @@ export default function AnswerPage() {
                 <span className="gap-item-question">&ldquo;{answer.question}&rdquo;</span>
                 <span className="gap-item-meta muted">Answered by {answer.friend_name}</span>
                 {answer.answer && <blockquote className="answer-quote">{answer.answer}</blockquote>}
+                <AnswerFiles files={answer.files} />
+                {answer.mine_to_decide && !!answer.files?.length && (
+                  <p className="muted">The files are shared with it, and read only if you press Share.</p>
+                )}
                 <p className="muted">{STATUS[answer.status]}</p>
                 {answer.mine_to_decide && (
                   <div className="gap-actions">

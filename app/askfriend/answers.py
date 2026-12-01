@@ -7,12 +7,14 @@ suggest it themselves (email, or a reply the offer missed). The colleague agrees
 (space chat) approves it. Only then is it indexed, as one ``handbook`` document that every
 tool's search admits beside its own (``vectorstore`` pins). Each step is one
 conditional UPDATE on ``ask_friend_answers``, so people act days apart and a
-double click never indexes twice. Declined, rejected and removed rows lose
-their text at once.
+double click never indexes twice. Files in the reply go the same way
+(``answer_files``): named until Share, read for the approver, indexed with the
+answer. Declined, rejected and removed rows lose their text and files at once.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from dataclasses import dataclass
@@ -29,7 +31,7 @@ from ..security.rate_limit import limit_ask_friend
 from ..sources.slack_utils import (
     lookup_user_id, messages_after, open_dm, post_blocks, thread_messages,
 )
-from . import slack_link
+from . import answer_files, slack_link
 from .replies import _REPLY_SUBTYPES
 
 logger = logging.getLogger(__name__)
@@ -49,7 +51,7 @@ SHARE, DECLINE = "afa_share", "afa_decline"
 
 _COLS = ("a.id::text, a.org_id::text, a.workspace_id::text, a.conversation_id::text, a.turn_index, "
          "a.asker_id::text, a.friend_id::text, a.friend_name, a.question, a.answer, a.status, "
-         "a.friend_slack, a.similar_to::text, a.edited, a.created_at, a.updated_at, a.from_reply")
+         "a.friend_slack, a.similar_to::text, a.edited, a.created_at, a.updated_at, a.from_reply, a.files")
 _LIVE_ASK = f"a.created_at > now() - make_interval(days => {FRIEND_DAYS})"
 
 
@@ -72,6 +74,8 @@ class Answer:
     created_at: datetime
     updated_at: datetime
     from_reply: bool = False
+    #: The reply's files: ``{id, name, url, size}`` until read, then ``text`` or ``error``.
+    files: list | None = None
 
 
 def _rows(sql: str, params: tuple) -> list[Answer]:
@@ -103,7 +107,8 @@ def _move(org_id: str, answer_id: str, frm: str, to: str, *, where: str = "", pa
     if not _is_id(answer_id):
         return None
     text = "''" if to in ("declined", "rejected", "removed") else ("%s" if answer is not None else "a.answer")
-    sql = (f"UPDATE ask_friend_answers a SET status = %s, answer = {text}, "
+    files = "NULL" if to in ("declined", "rejected", "removed") else "a.files"
+    sql = (f"UPDATE ask_friend_answers a SET status = %s, answer = {text}, files = {files}, "
            "edited = a.edited OR %s, decided_by = COALESCE(%s::uuid, a.decided_by), updated_at = now() "
            f"WHERE a.org_id = %s AND a.id = %s::uuid AND a.status = %s {where} RETURNING {_COLS}")
     values = (to, *((answer,) if answer is not None and text == "%s" else ()), edited, decided_by,
@@ -134,9 +139,15 @@ def _record(session: SessionClaims, body: dict) -> tuple[dict, object]:
 
 
 def colleague_reply(token: str, dm: str, friend_slack: str, after: str) -> str:
+    """The colleague's reply as text (see ``reply_parts``)."""
+    return reply_parts(token, dm, friend_slack, after)[0]
+
+
+def reply_parts(token: str, dm: str, friend_slack: str, after: str) -> tuple[str, list[dict]]:
     """The colleague's messages after the note, in the DM and in threads (the note's
-    own, and ones under later messages), oldest first, joined. Read with the ASKER's
-    token only when they ask to save it; never stored unless they then suggest it."""
+    own, and ones under later messages), oldest first: their text joined, and the
+    files attached to them. Read with the ASKER's token; stored only as an offer
+    or a suggestion."""
     channel = dm.partition(":")[2]
     found = {m.get("ts"): m for m in messages_after(token, channel, after)}
     threads = [after] + [ts for ts, m in found.items() if m.get("reply_count")]
@@ -151,23 +162,31 @@ def colleague_reply(token: str, dm: str, friend_slack: str, after: str) -> str:
         and float(m.get("ts") or 0) > float(after or 0)
     ]
     messages.sort(key=lambda m: float(m.get("ts") or 0))
-    text = "\n\n".join(str(m.get("text") or "").strip() for m in messages[:MAX_REPLY_MESSAGES])
-    return text.strip()[:MAX_ANSWER_CHARS]
+    messages = messages[:MAX_REPLY_MESSAGES]
+    text = "\n\n".join(t for t in (str(m.get("text") or "").strip() for m in messages) if t)
+    return text.strip()[:MAX_ANSWER_CHARS], answer_files.refs_from(messages)
 
 
 def prepare(session: SessionClaims, body: dict) -> dict:
     """What fills the asker's box: the Slack reply as written, or nothing (email:
     they paste it). A failed read is an empty box, never an error."""
     record, turn = _record(session, body)
-    text = ""
-    mine = slack_link.user_token(session.org_id, session.user_id)
-    # Not only once a reply was noticed: one sent before the app could see DMs is still there.
-    if record.get("dm") and record.get("to_slack") and mine:
-        try:
-            text = colleague_reply(mine[0], record["dm"], record["to_slack"], str(record.get("after") or 0))
-        except ProviderError:
-            logger.warning("askfriend: could not read the colleague's reply", exc_info=True)
-    return {"text": text, "question": turn.question, "to_name": record.get("to_name") or ""}
+    text, files = _read_reply(session.org_id, session.user_id, record)
+    return {"text": text, "question": turn.question, "to_name": record.get("to_name") or "",
+            "files": [f["name"] for f in files]}
+
+
+def _read_reply(org_id: str, asker_id: str, record: dict) -> tuple[str, list[dict]]:
+    """The Slack reply (text, file refs) with the asker's token; empty on any doubt.
+    Not only once a reply was noticed: one sent before the app could see DMs is still there."""
+    mine = slack_link.user_token(org_id, asker_id)
+    if not (record.get("dm") and record.get("to_slack") and mine):
+        return "", []
+    try:
+        return reply_parts(mine[0], record["dm"], record["to_slack"], str(record.get("after") or 0))
+    except ProviderError:
+        logger.warning("askfriend: could not read the colleague's reply", exc_info=True)
+        return "", []
 
 
 def _embedding(question: str) -> list[float] | None:
@@ -198,7 +217,8 @@ def _similar(org_id: str, workspace_id: str | None, vector) -> str | None:
 
 
 def _create(org_id: str, workspace_id: str | None, conversation_id: str, turn_index: int,
-            asker_id: str, record: dict, question: str, text: str, *, from_reply: bool) -> Answer | None:
+            asker_id: str, record: dict, question: str, text: str, *, from_reply: bool,
+            files: list[dict] | None = None) -> Answer | None:
     """One suggestion per turn (None when the turn already has one); the turn
     remembers it, and the colleague is asked on Slack."""
     from ..vectorstore.pgvector_store import _to_db_vector
@@ -207,13 +227,14 @@ def _create(org_id: str, workspace_id: str | None, conversation_id: str, turn_in
     vector = _to_db_vector(raw) if raw is not None else None
     created = _rows(
         "INSERT INTO ask_friend_answers AS a (org_id, workspace_id, conversation_id, turn_index, asker_id, "
-        "friend_id, friend_name, question, answer, friend_slack, similar_to, question_embedding, from_reply) "
-        "SELECT %s, %s, %s, %s, %s, u.id, %s, %s, %s, %s, %s::uuid, %s, %s FROM users u "
+        "friend_id, friend_name, question, answer, friend_slack, similar_to, question_embedding, from_reply, "
+        "files) SELECT %s, %s, %s, %s, %s, u.id, %s, %s, %s, %s, %s::uuid, %s, %s, %s::jsonb FROM users u "
         "WHERE u.id = %s::uuid AND u.org_id = %s "
         f"ON CONFLICT (conversation_id, turn_index) DO NOTHING RETURNING {_COLS}",
         (org_id, workspace_id, conversation_id, turn_index, asker_id,
          record.get("to_name") or "Your colleague", question, text, record.get("to_slack"),
-         _similar(org_id, workspace_id, vector), vector, from_reply, record["to_user_id"], org_id),
+         _similar(org_id, workspace_id, vector), vector, from_reply, json.dumps(files) if files else None,
+         record["to_user_id"], org_id),
     )
     if not created:
         return None
@@ -230,8 +251,10 @@ def suggest(session: SessionClaims, body: dict) -> dict:
     if not text or len(text) > MAX_ANSWER_CHARS:
         raise HTTPException(status_code=422, detail="answer_invalid")
     limit_ask_friend(session.user_id)
+    _, files = _read_reply(session.org_id, session.user_id, record)   # the files, from Slack, not the client
     answer = _create(session.org_id, body.get("workspace_id") or None, str(body["conversation_id"]),
-                     turn.turn_index, session.user_id, record, turn.question, text, from_reply=False)
+                     turn.turn_index, session.user_id, record, turn.question, text, from_reply=False,
+                     files=files)
     if answer is None:
         raise HTTPException(status_code=409, detail="already_suggested")
     return {"answer": {"id": answer.id, "status": answer.status}}
@@ -260,31 +283,37 @@ def offer_from_reply(org_id: str, conversation_id: str, asker_id: str, turn_inde
         question, workspace_id, record = found
         if not (record.get("dm") and record.get("to_slack") and record.get("to_user_id")):
             return
-        text = colleague_reply(token, record["dm"], record["to_slack"], str(record.get("after") or 0))
-        if text:
+        text, files = reply_parts(token, record["dm"], record["to_slack"], str(record.get("after") or 0))
+        if text or files:   # a file alone is an answer too
             _create(org_id, workspace_id, conversation_id, turn_index, asker_id, record, question, text,
-                    from_reply=True)
+                    from_reply=True, files=files)
     except Exception:  # noqa: BLE001 - runs after Slack was acked; the asker can still suggest it
         logger.warning("askfriend: could not offer the colleague to share", exc_info=True)
 
 
 def _refresh(answer: Answer) -> None:
-    """Before an offered answer moves on: re-read the reply, so lines the colleague
-    added after the offer are what they share. Keeps the stored text on any doubt."""
-    if not answer.from_reply:
-        return
+    """The colleague pressed Share. An offered answer re-reads the reply first, so lines
+    and files added after the offer are what they share (the stored text stands on
+    any doubt). Then every file is read, so the approver reviews what would be indexed."""
+    text, files = answer.answer, list(answer.files or [])
+    mine = slack_link.user_token(answer.org_id, answer.asker_id)
     try:
         found = _turn(answer.org_id, answer.conversation_id, answer.turn_index)
-        mine = slack_link.user_token(answer.org_id, answer.asker_id)
         record = found[2] if found else {}
-        if not (mine and record.get("dm") and record.get("to_slack")):
-            return
-        text = colleague_reply(mine[0], record["dm"], record["to_slack"], str(record.get("after") or 0))
-        if text:
-            _rows("UPDATE ask_friend_answers a SET answer = %s WHERE a.id = %s::uuid "
-                  f"AND a.status = 'awaiting_friend' RETURNING {_COLS}", (text, answer.id))
-    except Exception:  # noqa: BLE001 - the text they were shown still stands
+        if answer.from_reply and mine and record.get("dm") and record.get("to_slack"):
+            fresh_text, fresh_files = reply_parts(mine[0], record["dm"], record["to_slack"],
+                                                  str(record.get("after") or 0))
+            if fresh_text or fresh_files:
+                text, files = fresh_text, fresh_files
+    except Exception:  # noqa: BLE001 - what they were shown still stands
         logger.warning("askfriend: could not re-read the reply before sharing", exc_info=True)
+    if files:
+        files = (answer_files.read(mine[0], files) if mine else
+                 [{"id": f.get("id"), "name": f.get("name"),
+                   "error": "The asker's Slack is disconnected, so the file couldn't be read."} for f in files])
+    _rows("UPDATE ask_friend_answers a SET answer = %s, files = %s::jsonb WHERE a.id = %s::uuid "
+          f"AND a.status = 'awaiting_friend' RETURNING {_COLS}",
+          (text, json.dumps(files) if files else None, answer.id))
 
 
 # -- 2. the colleague agrees ---------------------------------------------------------------
@@ -353,9 +382,15 @@ def share_blocks(answer: Answer, asker_name: str) -> list[dict]:
     intro = (f"*{_escape(asker_name)}* asked Handbook “{_escape(answer.question)}” and you answered. "
              f"Share your answer with {audience(answer.org_id, answer.workspace_id)}, so Handbook can "
              f"answer the next person who asks? {reviewer.capitalize()} reviews it before anyone sees it.")
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": intro}}]
+    if answer.answer:
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": _quote(answer.answer)[:2900]}})
+    if answer.files:
+        names = ", ".join(_escape(str(f.get("name"))) for f in answer.files)
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text":
+                       f"📎 Shared with it, if you press Share: {names[:2800]}"}]})
     return [
-        {"type": "section", "text": {"type": "mrkdwn", "text": intro}},
-        {"type": "section", "text": {"type": "mrkdwn", "text": _quote(answer.answer)[:2900]}},
+        *blocks,
         {"type": "actions", "elements": [
             {"type": "button", "action_id": SHARE, "style": "primary", "value": answer.id,
              "text": {"type": "plain_text", "text": "Share"}},
@@ -376,6 +411,7 @@ def friend_view(session: SessionClaims, answer_id: str) -> dict:
     return {"id": answer.id, "question": answer.question, "answer": answer.answer, "status": status,
             "asker_name": _name(session.org_id, answer.asker_id), "friend_name": answer.friend_name,
             "audience": audience(session.org_id, answer.workspace_id),
+            "files": answer_files.for_review(answer.files),
             "mine_to_decide": session.user_id == answer.friend_id and status == "awaiting_friend"}
 
 
@@ -447,6 +483,7 @@ def review_list(org_id: str, workspace_id: str | None) -> list[dict]:
     return [{
         "id": a.id, "question": a.question, "answer": a.answer, "status": a.status,
         "friend_name": a.friend_name, "edited": a.edited, "updated_at": a.updated_at.isoformat(),
+        "files": answer_files.for_review(a.files),
         "similar": ({"id": a.similar_to, "question": titles[a.similar_to]}
                     if a.status == "awaiting_review" and a.similar_to in titles else None),
     } for a in rows]
@@ -471,8 +508,12 @@ def document_for(answer: Answer):
     return SourceDocument(
         external_id=answer.id,
         title=answer.question,
-        content=f"Question: {answer.question}\n\nAnswer: {answer.answer}\n\n"
-                f"Answered by {answer.friend_name} through Ask a friend, {when}{note}.",
+        content="\n\n".join(p for p in (
+            f"Question: {answer.question}",
+            f"Answer: {answer.answer}" if answer.answer else "",
+            answer_files.indexed_text(answer.files),
+            f"Answered by {answer.friend_name} through Ask a friend, {when}{note}.",
+        ) if p),
         last_modified=answer.updated_at,
         last_editor=answer.friend_name,
     )
@@ -490,13 +531,20 @@ def approve(session: SessionClaims, workspace_id: str | None, answer_id: str, bo
     text = body.get("answer")
     if text is not None:
         text = text.strip() if isinstance(text, str) else ""
-        if not text or len(text) > MAX_ANSWER_CHARS:
+        if len(text) > MAX_ANSWER_CHARS:
             raise HTTPException(status_code=422, detail="answer_invalid")
+    keep_files = body.get("files") is not False
+    has_file_text = keep_files and bool(answer_files.indexed_text(current.files))
+    if not (text if text is not None else current.answer) and not has_file_text:
+        raise HTTPException(status_code=422, detail="answer_invalid")   # nothing to index
     edited = text is not None and text != current.answer
     approved = _move(session.org_id, answer_id, "awaiting_review", "approved",
                      answer=text if edited else None, edited=edited, decided_by=session.user_id)
     if approved is None:
         raise HTTPException(status_code=409, detail="not_open")
+    if not keep_files and approved.files:   # the approver left the files out: they go
+        approved = _rows("UPDATE ask_friend_answers a SET files = NULL WHERE a.id = %s::uuid "
+                         f"RETURNING {_COLS}", (approved.id,))[0]
     from ..ingestion.pipeline import index_document
 
     try:

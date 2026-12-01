@@ -24,6 +24,17 @@ indexed.
 
 ## Flow
 
+**Update: files in the reply.** A file attached to the colleague's reply is named in
+the offer (Slack DM and `/answers/<id>`) but not downloaded until they press Share.
+Then it is fetched with the asker's token (user scope `files:read`, `files.slack.com`
+only, the upload byte cap, at most 3 files, 100k characters each) and read by the same
+readers as chat uploads (PDF, Word, Excel, CSV, text). The approver sees each file's
+size read and a preview, or why it could not be read, and may leave the files out.
+Approved, the readable files are indexed in the answer's document, each named. A
+file-only reply is an answer. Declined, rejected and removed answers lose their files.
+People who connected Slack before `files:read` was added reconnect to share files.
+
+
 **Update (1 Dec, later): the colleague is offered first.** The moment their Slack reply
 is noticed (`replies.record_replies` → `answers.offer_from_reply`), Handbook reads it
 (DM and threads, the asker's token) and the bot DMs them Share / Don't share with the

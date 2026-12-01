@@ -38,14 +38,14 @@ Slack and GitHub apps are created from templates in `apps/`. `install.sh` writes
 Slack calls Handbook at its public address for events and buttons, so the bot works only when Handbook is reachable from the internet.
 
 **Slack app created before Ask a friend's reply notifications (1 Dec 2026)?** Add them to the app you already have:
-1. In Slack's app settings, **OAuth & Permissions → User Token Scopes**: add `im:history` (and `chat:write`, `im:write`, `users:read`, `users:read.email` if missing).
+1. In Slack's app settings, **OAuth & Permissions → User Token Scopes**: add `im:history` and `files:read` (and `chat:write`, `im:write`, `users:read`, `users:read.email` if missing).
 2. **Event Subscriptions → Subscribe to events on behalf of users**: add `message.im` → **Save Changes**.
 3. If Slack shows a banner asking to reinstall the app, press it. Nobody reconnects Slack in Handbook; people sign in for Ask a friend the first time they send by Slack.
 
 **What the template sets**
 - Two sign-in addresses: connecting Slack (also each person's **Connect Slack** for Ask a friend), and Agent mode.
 - The events address. Questions come in as @mentions and DMs; channel changes keep synced channels fresh.
-- Ask a friend: the user scope `im:history` and the user event `message.im`, so Handbook notices when a colleague replies to a person's note (in the DM or in a thread under it). Only that reply is kept, as a time and a link, never its text; every other DM is dropped on arrival.
+- Ask a friend: the user scopes `im:history` and `files:read` and the user event `message.im`, so Handbook notices when a colleague replies to a person's note (in the DM or in a thread under it) and can offer them to share it. Every other DM is dropped on arrival. A file in the reply is downloaded only after the colleague presses Share.
 - The interactivity address, for Agent mode's approval buttons and Ask a friend's **Share** / **Don't share**.
 - DMs to the bot turned on.
 - **Token rotation off.** Leave it off: Handbook keeps the bot's token, which does not expire.

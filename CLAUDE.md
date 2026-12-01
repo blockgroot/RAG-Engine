@@ -130,7 +130,11 @@ GitHub; employees get answers from *their* data.
   offered Share / Don't share with the chat's scope (`offer_from_reply`: their reply, in
   the DM or a thread, read with the asker's token, held only until they decide and
   re-read on Share); the asker may also suggest it (their own trimmed words, for email
-  or a missed offer). No AI rewrite. Only that colleague
+  or a missed offer). No AI rewrite. Files in the reply (`answer_files.py`) are only
+  NAMED until the colleague presses Share; then they are downloaded with the asker's
+  token (user scope `files:read`, Slack's file host only, bounded) and read by the upload
+  readers, so the approver reviews the text that would be indexed (and may leave the
+  files out); an unreadable file keeps its reason and is never indexed. Only that colleague
   agrees (their web session, or a Share click from their own Slack id on the bot's DM),
   and only the admin (company chat) or the space's owner (space chat) approves; each
   step is one conditional UPDATE, an ask lapses after `FRIEND_DAYS`. Only then is it

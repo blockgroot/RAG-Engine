@@ -355,6 +355,7 @@ function SaveAnswer({
   onSaved: (id: string) => void;
 }) {
   const [text, setText] = useState<string | null>(null);
+  const [files, setFiles] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -375,6 +376,7 @@ function SaveAnswer({
     try {
       const r = await api.askFriendAnswerPrepare(conversationId, turnIndex as number, workspaceId);
       setText(r.text);
+      setFiles(r.files ?? []);
     } catch {
       setError("Couldn't open this. Try again.");
     } finally {
@@ -421,6 +423,9 @@ function SaveAnswer({
                 disabled={busy} aria-label="Their answer"
                 placeholder={`Paste ${sent.to_name}'s answer here`}
                 onChange={(e) => setText(e.target.value)} />
+      {files.length > 0 && (
+        <p className="ask-friend-question">📎 Their files go with it: {files.join(", ")}</p>
+      )}
       <div className="ask-friend-actions">
         <button type="button" className="button button-secondary button-sm" disabled={busy}
                 onClick={() => setText(null)}>
