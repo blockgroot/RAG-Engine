@@ -161,6 +161,23 @@ export interface AskFriendSent {
   replied_at?: string;
   reply_link?: string;
   reply_seen?: boolean;
+  /** The colleague's answer was suggested for everyone (`/answers/<id>`). */
+  answer_id?: string;
+}
+
+/** A colleague's answer saved for everyone: the colleague's and the approver's view. */
+export interface AskFriendAnswer {
+  id: string;
+  question: string;
+  answer: string;
+  status: "awaiting_friend" | "awaiting_review" | "approved" | "declined" | "rejected" | "removed" | "expired";
+  friend_name: string;
+  asker_name?: string;
+  mine_to_decide?: boolean;
+  edited?: boolean;
+  updated_at?: string;
+  /** An approved answer in this scope that is already very close. */
+  similar?: { id: string; question: string } | null;
 }
 
 /** Can this note go by Slack, as the asker? */
@@ -843,7 +860,7 @@ export type UpdateProgress = {
 };
 
 export type Notification = {
-  kind: "reauth" | "scope" | "injection" | "gap" | "update" | "reply";
+  kind: "reauth" | "scope" | "injection" | "gap" | "update" | "reply" | "answer";
   /** A reply: the turn it answers, so opening it marks it seen. */
   ref?: { conversation_id: string; turn_index: number };
   severity: "high" | "medium";
@@ -918,6 +935,42 @@ export const api = {
     request<{ deleted: boolean }>("/ask-friend/slack", { method: "DELETE" }),
   /** Opened in a new tab: Slack's sign-in, back to the Account page. */
   askFriendSlackConnectUrl: () => `${API_BASE_URL}/ask-friend/slack/connect`,
+  /** The colleague's reply to fill the "save for everyone" box (empty for email). */
+  askFriendAnswerPrepare: (conversationId: string, turnIndex: number, workspaceId?: string | null) =>
+    request<{ text: string; question: string; to_name: string }>("/ask-friend/answer/prepare", {
+      method: "POST",
+      body: JSON.stringify({ conversation_id: conversationId, turn_index: turnIndex, workspace_id: workspaceId ?? null }),
+    }),
+  askFriendAnswerSuggest: (conversationId: string, turnIndex: number, answer: string, workspaceId?: string | null) =>
+    request<{ answer: { id: string; status: string } }>("/ask-friend/answer", {
+      method: "POST",
+      body: JSON.stringify({
+        conversation_id: conversationId, turn_index: turnIndex, answer, workspace_id: workspaceId ?? null,
+      }),
+    }),
+  askFriendAnswer: (id: string) => request<AskFriendAnswer>(`/ask-friend/answers/${encodeURIComponent(id)}`),
+  askFriendAnswerDecide: (id: string, share: boolean) =>
+    request<{ status: string }>(`/ask-friend/answers/${encodeURIComponent(id)}/decide`, {
+      method: "POST", body: JSON.stringify({ share }),
+    }),
+  /** Suggested and live answers for the approver: the company (admin) or a space (owner). */
+  reviewAnswers: (workspaceId?: string | null) =>
+    request<{ answers: AskFriendAnswer[] }>(workspaceId ? `/workspaces/${workspaceId}/answers` : "/admin/answers"),
+  approveAnswer: (id: string, body: { answer?: string; replace?: boolean }, workspaceId?: string | null) =>
+    request<{ status: string; replaced: boolean }>(
+      `${workspaceId ? `/workspaces/${workspaceId}` : "/admin"}/answers/${encodeURIComponent(id)}/approve`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  rejectAnswer: (id: string, workspaceId?: string | null) =>
+    request<{ status: string }>(
+      `${workspaceId ? `/workspaces/${workspaceId}` : "/admin"}/answers/${encodeURIComponent(id)}/reject`,
+      { method: "POST" },
+    ),
+  removeAnswer: (id: string, workspaceId?: string | null) =>
+    request<{ status: string }>(
+      `${workspaceId ? `/workspaces/${workspaceId}` : "/admin"}/answers/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
   logout: () =>
     request<{ status: string }>("/auth/logout", { method: "POST" }),
 

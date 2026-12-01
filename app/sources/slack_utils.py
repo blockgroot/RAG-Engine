@@ -157,6 +157,32 @@ def permalink(token: str, channel: str, ts: str) -> str | None:
     return link if isinstance(link, str) and link.startswith("https://") else None
 
 
+def messages_after(token: str, channel: str, oldest: str, *, limit: int = 100) -> list[dict]:
+    """Up to ``limit`` messages in a conversation after ``oldest`` (one page, the
+    newest first as Slack returns them). Raises ``SourceError``."""
+    return list(_get(token, "conversations.history",
+                     {"channel": channel, "oldest": oldest, "limit": limit}).get("messages") or [])
+
+
+def post_blocks(token: str, channel: str, text: str, blocks: list[dict]) -> str | None:
+    """Post a message with Block Kit buttons; ``text`` is the notification fallback.
+    The message ``ts``, or None. Never raises."""
+    try:
+        body = httpx.post(
+            f"{_API_BASE}/chat.postMessage",
+            json={"channel": channel, "text": text, "blocks": blocks, **_NO_UNFURL},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.chat_postMessage (blocks) error: %s", exc)
+        return None
+    if not body.get("ok"):
+        logger.warning("slack.chat_postMessage (blocks) failed: %s", body.get("error"))
+        return None
+    return body.get("ts")
+
+
 def open_dm(token: str, user_id: str) -> str | None:
     """The token holder's DM channel with one person (the bot's, or with a user
     token that person's), or None. Never raises. Needs ``im:write``."""

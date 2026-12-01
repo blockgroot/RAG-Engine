@@ -22,7 +22,9 @@ function KindIcon({ kind }: { kind: Notification["kind"] }) {
       ? "M10 15V5m0 0-4 4m4-4 4 4"
       : kind === "gap"
         ? "M7.5 7.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M10 14.5v.01"
-        : "M10 6v4.5M10 14v.01";
+        : kind === "answer"
+          ? "m6.5 10.5 2.5 2.5 4.5-5"
+          : "M10 6v4.5M10 14v.01";
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
       <path d={d} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />

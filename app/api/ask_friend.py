@@ -1,5 +1,7 @@
 """Ask a friend routes: who can receive, whether the asker must tick, the draft
-they check, send, a reply opened, and the asker's own Slack sign-in.
+they check, send, a reply opened, the asker's own Slack sign-in, and saving the
+colleague's answer for everyone (suggest, the colleague agrees, the admin or the
+space's owner approves).
 
 Thin: identity comes from the session (``deps.get_session``); the rules live in
 ``app.askfriend.service``.
@@ -10,10 +12,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 
-from ..askfriend import service, slack_link
+from ..askfriend import answers, service, slack_link
 from ..auth.session import SessionClaims
 from ..core.exceptions import ProviderError
-from .deps import get_session
+from .deps import get_session, require_admin, require_workspace_owner
 
 router = APIRouter(tags=["ask-friend"])
 
@@ -68,3 +70,97 @@ def ask_friend_slack_connect(session: SessionClaims = Depends(get_session)):
 @router.delete("/ask-friend/slack")
 def ask_friend_slack_disconnect(session: SessionClaims = Depends(get_session)) -> dict:
     return {"deleted": slack_link.disconnect(session.org_id, session.user_id)}
+
+
+# -- Saving the colleague's answer for everyone -------------------------------------
+
+
+@router.post("/ask-friend/answer/prepare")
+def ask_friend_answer_prepare(body: dict = Body(...), session: SessionClaims = Depends(get_session)) -> dict:
+    return answers.prepare(session, body)
+
+
+@router.post("/ask-friend/answer")
+def ask_friend_answer_suggest(body: dict = Body(...), session: SessionClaims = Depends(get_session)) -> dict:
+    return answers.suggest(session, body)
+
+
+@router.get("/ask-friend/answers/{answer_id}")
+def ask_friend_answer_view(answer_id: str, session: SessionClaims = Depends(get_session)) -> dict:
+    return answers.friend_view(session, answer_id)
+
+
+@router.post("/ask-friend/answers/{answer_id}/decide")
+def ask_friend_answer_decide(answer_id: str, body: dict = Body(...),
+                             session: SessionClaims = Depends(get_session)) -> dict:
+    """The colleague's Share / Don't share from the web (their own session only)."""
+    return answers.friend_web(session, answer_id, body)
+
+
+@router.get("/admin/answers")
+def admin_answers(session: SessionClaims = Depends(require_admin)) -> dict:
+    return {"answers": answers.review_list(session.org_id, None)}
+
+
+@router.post("/admin/answers/{answer_id}/approve")
+def admin_answer_approve(answer_id: str, body: dict = Body(default={}),
+                         session: SessionClaims = Depends(require_admin)) -> dict:
+    return answers.approve(session, None, answer_id, body)
+
+
+@router.post("/admin/answers/{answer_id}/reject")
+def admin_answer_reject(answer_id: str, session: SessionClaims = Depends(require_admin)) -> dict:
+    return answers.reject(session, None, answer_id)
+
+
+@router.delete("/admin/answers/{answer_id}")
+def admin_answer_remove(answer_id: str, session: SessionClaims = Depends(require_admin)) -> dict:
+    return answers.remove(session, None, answer_id)
+
+
+@router.get("/workspaces/{workspace_id}/answers")
+def space_answers(workspace_id: str, session: SessionClaims = Depends(get_session),
+                  _owner: str = Depends(require_workspace_owner)) -> dict:
+    return {"answers": answers.review_list(session.org_id, workspace_id)}
+
+
+@router.post("/workspaces/{workspace_id}/answers/{answer_id}/approve")
+def space_answer_approve(workspace_id: str, answer_id: str, body: dict = Body(default={}),
+                         session: SessionClaims = Depends(get_session),
+                         _owner: str = Depends(require_workspace_owner)) -> dict:
+    return answers.approve(session, workspace_id, answer_id, body)
+
+
+@router.post("/workspaces/{workspace_id}/answers/{answer_id}/reject")
+def space_answer_reject(workspace_id: str, answer_id: str, session: SessionClaims = Depends(get_session),
+                        _owner: str = Depends(require_workspace_owner)) -> dict:
+    return answers.reject(session, workspace_id, answer_id)
+
+
+@router.delete("/workspaces/{workspace_id}/answers/{answer_id}")
+def space_answer_remove(workspace_id: str, answer_id: str, session: SessionClaims = Depends(get_session),
+                        _owner: str = Depends(require_workspace_owner)) -> dict:
+    return answers.remove(session, workspace_id, answer_id)
+
+
+def slack_decide(payload: dict, act: dict) -> None:
+    """Share / Don't share clicked in the bot's DM, after Slack was acknowledged.
+    The company comes from the Slack workspace; only the colleague's own Slack
+    account counts (``answers.friend_decides``)."""
+    from .slack_act import _respond
+    from .slack_events import _org_for_team
+
+    team_id = (payload.get("team") or {}).get("id") or (payload.get("user") or {}).get("team_id") or ""
+    scope = _org_for_team(team_id)
+    slack_user = (payload.get("user") or {}).get("id") or ""
+    if scope is None or not slack_user:
+        return
+    share = act.get("action_id") == answers.SHARE
+    moved = answers.friend_decides(scope[0], str(act.get("value") or ""), share, slack_user=slack_user)
+    if moved is None:
+        text = "This was already decided, or the ask has expired."
+    elif share:
+        text = "✅ Thanks. Your answer goes to an admin to review before anyone sees it."
+    else:
+        text = "OK, your answer won't be shared."
+    _respond(payload.get("response_url"), text)

@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 
 import { AppShell } from "@/components/AppShell";
 import { GapTopics } from "@/components/GapTopics";
+import { SuggestedAnswers } from "@/components/SuggestedAnswers";
 import { PageHeader } from "@/components/PageHeader";
 import { api } from "@/lib/api";
 import { useMe } from "@/lib/useMe";
@@ -38,6 +39,7 @@ export default function SpaceFeedbackPage() {
           title="What we couldn’t answer"
           description="Topics this space's members asked about and couldn't get answered, or got an answer they marked wrong. Each is a document worth adding to the space."
         />
+        <SuggestedAnswers workspaceId={workspaceId} />
         <GapTopics workspaceId={workspaceId} />
       </main>
     </AppShell>

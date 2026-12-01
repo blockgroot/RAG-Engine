@@ -1,0 +1,316 @@
+"""Saving a colleague's Ask a friend answer for everyone: the asker suggests the
+colleague's own words, only that colleague can agree (web session or their own
+Slack account), only the admin (company) or the space's owner (space) approves,
+and only then is it indexed, as a ``handbook`` document every tool's search admits.
+Declined and rejected answers lose their text."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api import ask_friend as ask_friend_api
+from app.askfriend import answers, slack_link
+from app.auth import create_admin, create_session_token
+from app.db import get_connection
+from app.memory.conversations import claim_ask_friend, set_ask_friend_status
+from .ask_friend_support import add_turn, make_conversation, make_org, make_user, turn_meta
+from .conftest import requires_db
+
+pytestmark = requires_db
+
+QUESTION = "Who signs off on vendor contracts above 5 lakh?"
+
+
+class _Embedder:
+    """Bag of words: the same text scores 1.0, unrelated text near 0."""
+
+    def embed(self, texts):
+        out = []
+        for text in texts:
+            v = [0.0] * 1024
+            for word in text.lower().split():
+                v[int(hashlib.md5(word.encode()).hexdigest(), 16) % 1024] += 1.0
+            norm = math.sqrt(sum(x * x for x in v)) or 1.0
+            out.append([x / norm for x in v])
+        return out
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch, store):  # store: schema applied
+    monkeypatch.setenv("AUTH_JWT_SECRET", "test-jwt-secret-do-not-use-in-prod")
+    monkeypatch.setattr("app.ingestion.pipeline.build_embedding_provider", lambda: _Embedder())
+    monkeypatch.setattr("app.ingestion.pipeline.build_injection_guard", lambda: None)
+    monkeypatch.setattr("app.embeddings.build_embedding_provider", lambda *a, **k: _Embedder())
+    monkeypatch.setattr(answers, "_ask_on_slack", lambda answer, asker_name: None)
+
+
+@pytest.fixture
+def client():
+    from app.api.main import create_app
+
+    return TestClient(create_app())
+
+
+def _sent_turn(org, asker, friend, question=QUESTION, workspace_id=None, **record):
+    cid = make_conversation(org, asker, workspace_id)
+    add_turn(cid, org, question, "I couldn't find that.", meta={"source": "x", "ask_friend": True})
+    assert claim_ask_friend(conversation_id=cid, org_id=org, user_id=asker, turn_index=0,
+                            entry={"to_name": "Priya", "to_user_id": friend, "via": "slack",
+                                   "status": "sending", "at": "2026-12-01T10:00:00+00:00"})
+    set_ask_friend_status(conversation_id=cid, org_id=org, user_id=asker, turn_index=0, status="sent",
+                          **{"dm": "T1:D9", "to_slack": "U_PRIYA", "after": "100.0", **record})
+    return cid
+
+
+@pytest.fixture
+def world(org_cleanup):
+    org = make_org()
+    org_cleanup.append(org)
+    admin = create_admin(f"a-{uuid.uuid4().hex[:8]}@example.com", org)   # the asker, also the admin
+    friend = make_user(org, name="Priya")
+    cid = _sent_turn(org, admin.id, friend)
+    with get_connection() as conn:
+        email = conn.execute("SELECT email FROM users WHERE id = %s", (friend,)).fetchone()[0]
+    from app.auth.users import get_user_by_email
+
+    return {"org": org, "admin": admin, "friend": friend, "cid": cid,
+            "asker_c": {"session": create_session_token(admin)},
+            "friend_c": {"session": create_session_token(get_user_by_email(email))}}
+
+
+def _suggest(client, w, text="Finance head Ravi, then the CFO above 20 lakh."):
+    r = client.post("/ask-friend/answer", cookies=w["asker_c"],
+                    json={"conversation_id": w["cid"], "turn_index": 0, "answer": text})
+    assert r.status_code == 200, r.text
+    return r.json()["answer"]["id"]
+
+
+def _handbook_docs(org):
+    with get_connection() as conn:
+        return conn.execute("SELECT source_external_id, title FROM documents WHERE org_id = %s "
+                            "AND source_provider = 'handbook'", (org,)).fetchall()
+
+
+# -- the whole path ----------------------------------------------------------------------
+
+def test_suggest_agree_approve_indexes_it_and_every_tool_finds_it(client, world):
+    aid = _suggest(client, world)
+    assert turn_meta(world["cid"])["ask_friend_sent"]["answer_id"] == aid
+    assert _handbook_docs(world["org"]) == []                       # nothing before the colleague agrees
+
+    r = client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    assert r.json() == {"status": "awaiting_review"}
+    assert _handbook_docs(world["org"]) == []                       # nor before the admin approves
+
+    listed = client.get("/admin/answers", cookies=world["asker_c"]).json()["answers"]
+    assert [a["status"] for a in listed] == ["awaiting_review"]
+    r = client.post(f"/admin/answers/{aid}/approve", json={}, cookies=world["asker_c"])
+    assert r.json()["status"] == "approved"
+    assert _handbook_docs(world["org"]) == [(aid, QUESTION)]
+
+    # A Notion-pinned search (any tool's agent) still finds the company answer.
+    from app.vectorstore import build_vector_store
+
+    vector = _Embedder().embed([QUESTION])[0]
+    hits = build_vector_store().query(world["org"], vector, top_k=3, source_provider="notion")
+    assert hits and hits[0].source_provider == "handbook" and "Ravi" in hits[0].content
+    assert "Answered by Priya" in hits[0].content
+
+
+def test_admin_edit_is_kept_and_marked(client, world):
+    aid = _suggest(client, world)
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    client.post(f"/admin/answers/{aid}/approve", json={"answer": "Ravi (finance head)."}, cookies=world["asker_c"])
+    live = client.get("/admin/answers", cookies=world["asker_c"]).json()["answers"][0]
+    assert live["answer"] == "Ravi (finance head)." and live["edited"] is True
+
+
+def test_remove_takes_it_out_of_the_index(client, world):
+    aid = _suggest(client, world)
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    client.post(f"/admin/answers/{aid}/approve", json={}, cookies=world["asker_c"])
+    assert client.delete(f"/admin/answers/{aid}", cookies=world["asker_c"]).json() == {"status": "removed"}
+    assert _handbook_docs(world["org"]) == []
+    assert answers.get(world["org"], aid).answer == ""             # its text goes with it
+
+
+def test_a_close_answer_can_be_replaced(client, world):
+    first = _suggest(client, world)
+    client.post(f"/ask-friend/answers/{first}/decide", json={"share": True}, cookies=world["friend_c"])
+    client.post(f"/admin/answers/{first}/approve", json={}, cookies=world["asker_c"])
+    # Someone else asks the same thing later and gets a newer answer.
+    world["cid"] = _sent_turn(world["org"], world["admin"].id, world["friend"])
+    second = _suggest(client, world, "Ravi up to 20 lakh; above that the CFO, Meera.")
+    client.post(f"/ask-friend/answers/{second}/decide", json={"share": True}, cookies=world["friend_c"])
+    waiting = next(a for a in client.get("/admin/answers", cookies=world["asker_c"]).json()["answers"]
+                   if a["id"] == second)
+    assert waiting["similar"] == {"id": first, "question": QUESTION}
+    r = client.post(f"/admin/answers/{second}/approve", json={"replace": True}, cookies=world["asker_c"])
+    assert r.json() == {"status": "approved", "replaced": True}
+    assert [d[0] for d in _handbook_docs(world["org"])] == [second]
+
+
+# -- who may do what ------------------------------------------------------------------
+
+def test_one_suggestion_per_turn_and_only_for_a_sent_note(client, world):
+    _suggest(client, world)
+    r = client.post("/ask-friend/answer", cookies=world["asker_c"],
+                    json={"conversation_id": world["cid"], "turn_index": 0, "answer": "again"})
+    assert r.status_code == 409
+    cid = make_conversation(world["org"], world["admin"].id)
+    add_turn(cid, world["org"], "q?", "no", meta={"source": "x", "ask_friend": True})   # never sent
+    r = client.post("/ask-friend/answer", cookies=world["asker_c"],
+                    json={"conversation_id": cid, "turn_index": 0, "answer": "x"})
+    assert r.status_code == 404
+
+
+def test_someone_elses_turn_cannot_be_suggested(client, world):
+    r = client.post("/ask-friend/answer", cookies=world["friend_c"],
+                    json={"conversation_id": world["cid"], "turn_index": 0, "answer": "x"})
+    assert r.status_code == 404
+
+
+def test_only_the_colleague_decides_on_the_web(client, world):
+    aid = _suggest(client, world)
+    r = client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["asker_c"])
+    assert r.status_code == 409
+    stranger = {"session": create_session_token(create_admin(f"s-{uuid.uuid4().hex[:6]}@example.com", world["org"]))}
+    assert client.get(f"/ask-friend/answers/{aid}", cookies=stranger).status_code == 404
+    view = client.get(f"/ask-friend/answers/{aid}", cookies=world["friend_c"]).json()
+    assert view["mine_to_decide"] is True and view["status"] == "awaiting_friend"
+
+
+def test_declining_drops_the_text(client, world):
+    aid = _suggest(client, world)
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": False}, cookies=world["friend_c"])
+    row = answers.get(world["org"], aid)
+    assert row.status == "declined" and row.answer == ""
+    assert client.get("/admin/answers", cookies=world["asker_c"]).json()["answers"] == []
+
+
+def test_an_expired_ask_cannot_be_shared(client, world):
+    aid = _suggest(client, world)
+    with get_connection() as conn:
+        conn.execute("UPDATE ask_friend_answers SET created_at = now() - interval '15 days' WHERE id = %s", (aid,))
+    r = client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    assert r.status_code == 409
+    assert client.get(f"/ask-friend/answers/{aid}", cookies=world["friend_c"]).json()["status"] == "expired"
+
+
+def test_a_member_cannot_approve(client, world):
+    aid = _suggest(client, world)
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    assert client.post(f"/admin/answers/{aid}/approve", json={}, cookies=world["friend_c"]).status_code == 403
+    assert client.get("/admin/answers", cookies=world["friend_c"]).status_code == 403
+
+
+def test_a_space_answer_is_its_owners_and_never_the_company_pages(client, world):
+    from app.workspaces.store import create_workspace
+
+    ws = create_workspace(world["org"], f"s-{uuid.uuid4().hex[:6]}", world["admin"].id)
+    with get_connection() as conn:
+        conn.execute("INSERT INTO workspace_members (workspace_id, user_id, role) VALUES (%s, %s, 'member')",
+                     (ws, world["friend"]))
+    world["cid"] = _sent_turn(world["org"], world["admin"].id, world["friend"], workspace_id=ws)
+    r = client.post("/ask-friend/answer", cookies=world["asker_c"],
+                    json={"conversation_id": world["cid"], "turn_index": 0, "answer": "Ravi.", "workspace_id": ws})
+    aid = r.json()["answer"]["id"]
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    assert client.post(f"/admin/answers/{aid}/approve", json={}, cookies=world["asker_c"]).status_code == 404
+    assert client.post(f"/workspaces/{ws}/answers/{aid}/approve", json={},
+                       cookies=world["friend_c"]).status_code == 403          # a member, not the owner
+    assert client.post(f"/workspaces/{ws}/answers/{aid}/approve", json={},
+                       cookies=world["asker_c"]).json()["status"] == "approved"
+    with get_connection() as conn:
+        row = conn.execute("SELECT workspace_id::text FROM documents WHERE source_external_id = %s", (aid,)).fetchone()
+    assert row[0] == ws
+
+
+# -- the Slack Share button -----------------------------------------------------------
+
+def _click(world, monkeypatch, aid, slack_user, action=answers.SHARE):
+    said = []
+    monkeypatch.setattr("app.api.slack_events._org_for_team", lambda team: (world["org"], None))
+    monkeypatch.setattr("app.api.slack_act._respond", lambda url, text, replace=True: said.append(text))
+    ask_friend_api.slack_decide({"team": {"id": "T1"}, "user": {"id": slack_user},
+                                 "response_url": "https://hooks.slack.com/x"},
+                                {"action_id": action, "value": aid})
+    return said
+
+
+def test_only_the_colleagues_slack_account_can_share(client, world, monkeypatch):
+    aid = _suggest(client, world)
+    assert "already decided" in _click(world, monkeypatch, aid, "U_SOMEONE_ELSE")[0]
+    assert answers.get(world["org"], aid).status == "awaiting_friend"
+    assert "admin to review" in _click(world, monkeypatch, aid, "U_PRIYA")[0]
+    assert answers.get(world["org"], aid).status == "awaiting_review"
+
+
+def test_slack_decline(client, world, monkeypatch):
+    aid = _suggest(client, world)
+    assert "won't be shared" in _click(world, monkeypatch, aid, "U_PRIYA", answers.DECLINE)[0]
+    assert answers.get(world["org"], aid).answer == ""
+
+
+def test_interactivity_routes_the_share_button(monkeypatch):
+    import hashlib as h
+    import hmac
+    import json
+    import time
+    from urllib.parse import urlencode
+
+    from app.api import slack_act
+
+    monkeypatch.setenv("SLACK_SIGNING_SECRET", "sec")
+    got = []
+    monkeypatch.setattr(slack_act.ask_friend_api, "slack_decide", lambda payload, act: got.append(act["value"]))
+    from app.api.main import create_app
+
+    payload = {"type": "block_actions", "team": {"id": "T1"}, "user": {"id": "U1"},
+               "actions": [{"action_id": answers.SHARE, "value": "abc"}]}
+    raw = urlencode({"payload": json.dumps(payload)}).encode()
+    ts = str(int(time.time()))
+    sig = "v0=" + hmac.new(b"sec", b"v0:" + ts.encode() + b":" + raw, h.sha256).hexdigest()
+    r = TestClient(create_app()).post("/slack/interactivity", content=raw, headers={
+        "X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig,
+        "Content-Type": "application/x-www-form-urlencoded"})
+    assert r.status_code == 200 and got == ["abc"]
+
+
+# -- reading the reply ----------------------------------------------------------------
+
+def test_colleague_reply_keeps_only_their_messages_in_order(monkeypatch):
+    monkeypatch.setattr(answers, "messages_after", lambda token, channel, oldest: [
+        {"user": "U_PRIYA", "ts": "103.0", "text": "then the CFO."},
+        {"user": "U_ME", "ts": "102.0", "text": "thanks!"},
+        {"user": "U_PRIYA", "ts": "101.0", "text": "Ravi signs,"},
+        {"user": "U_PRIYA", "ts": "104.0", "text": "edited", "subtype": "message_changed"},
+        {"bot_id": "B1", "user": "U_PRIYA", "ts": "105.0", "text": "bot"},
+    ])
+    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi signs,\n\nthen the CFO."
+
+
+def test_prepare_fills_the_box_from_the_slack_reply(client, world, monkeypatch):
+    with get_connection() as conn:
+        conn.execute("UPDATE conversation_turns SET meta = jsonb_set(meta, '{ask_friend_sent,replied_at}', "
+                     "'\"2026-12-01T11:00:00+00:00\"') WHERE conversation_id = %s", (world["cid"],))
+    monkeypatch.setattr(slack_link, "user_token", lambda org, user: ("xoxp", "T1", "U_ME"))
+    monkeypatch.setattr(answers, "messages_after",
+                        lambda token, channel, oldest: [{"user": "U_PRIYA", "ts": "101.0", "text": "Ravi."}])
+    r = client.post("/ask-friend/answer/prepare", cookies=world["asker_c"],
+                    json={"conversation_id": world["cid"], "turn_index": 0})
+    assert r.json() == {"text": "Ravi.", "question": QUESTION, "to_name": "Priya"}
+
+
+def test_bell_tells_the_colleague_and_the_admin(client, world):
+    aid = _suggest(client, world)
+    mine = client.get("/notifications", cookies=world["friend_c"]).json()["items"]
+    assert any(i["kind"] == "answer" and i["href"] == f"/answers/{aid}" for i in mine)
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    admin = client.get("/notifications", cookies=world["asker_c"]).json()["items"]
+    assert any(i["kind"] == "answer" and i["href"] == "/admin/feedback#answers" for i in admin)

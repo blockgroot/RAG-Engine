@@ -125,6 +125,16 @@ GitHub; employees get answers from *their* data.
   The asker sees it in the bell until they open it (`/ask-friend/replies`, polled each
   minute on its own so the rest of the bell is not re-run; `/ask-friend/seen`). Email
   replies are not tracked. Disconnecting revokes the token at Slack.
+  The colleague's ANSWER may be saved for everyone (`askfriend/answers.py`,
+  `ask_friend_answers`): the asker suggests the colleague's own words (a Slack reply is
+  read with the asker's token only when they ask; no AI rewrite), only that colleague
+  agrees (their web session, or a Share click from their own Slack id on the bot's DM),
+  and only the admin (company chat) or the space's owner (space chat) approves; each
+  step is one conditional UPDATE, an ask lapses after `FRIEND_DAYS`. Only then is it
+  indexed (`ingestion.pipeline.index_document`, provider `handbook`, scope-public in the
+  chat's scope). Every tool's provider pin admits `handbook` (`pgvector_store`), so
+  routing is unchanged and the 0.35 gate still decides. Declined, rejected and removed
+  answers lose their text at once; removal deletes the document.
 - Notion has no per-page permission API. Say so on the Sources card. A half-enforced
   guarantee that reads as whole is worse than none.
 

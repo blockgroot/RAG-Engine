@@ -135,25 +135,35 @@ export function AskFriend({
       }
     };
     return (
-      <p className="ask-friend-sent">
-        {sent.to_name} replied on Slack
-        {sent.reply_link && (
-          <>
-            {" · "}
-            <a href={sent.reply_link} target="_blank" rel="noopener noreferrer" onClick={markSeen}>
-              View in Slack
-            </a>
-          </>
-        )}
-      </p>
+      <>
+        <p className="ask-friend-sent">
+          {sent.to_name} replied on Slack
+          {sent.reply_link && (
+            <>
+              {" · "}
+              <a href={sent.reply_link} target="_blank" rel="noopener noreferrer" onClick={markSeen}>
+                View in Slack
+              </a>
+            </>
+          )}
+        </p>
+        <SaveAnswer conversationId={conversationId} turnIndex={turnIndex} workspaceId={workspaceId}
+                    sent={sent} onSaved={(id) => setSent({ ...sent, answer_id: id })} />
+      </>
     );
   }
   if (sent && !resending) {
     return (
-      <p className="ask-friend-sent">
-        Sent to {sent.to_name} via {sent.via === "slack" ? "Slack" : "email"} ✓
-        {sent.via === "slack" && " We'll let you know when they reply."}
-      </p>
+      <>
+        <p className="ask-friend-sent">
+          Sent to {sent.to_name} via {sent.via === "slack" ? "Slack" : "email"} ✓
+          {sent.via === "slack" && " We'll let you know when they reply."}
+        </p>
+        {sent.via === "email" && (
+          <SaveAnswer conversationId={conversationId} turnIndex={turnIndex} workspaceId={workspaceId}
+                      sent={sent} onSaved={(id) => setSent({ ...sent, answer_id: id })} />
+        )}
+      </>
     );
   }
 
@@ -324,6 +334,101 @@ export function AskFriend({
           )}
         </div>
       )}
+      {error && <p className="ask-friend-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * After the colleague answered: offer to save their answer so Handbook can answer
+ * the next person. Their own words (a Slack reply fills the box; for email the
+ * asker pastes it), which the asker may trim. The colleague then agrees, and an
+ * admin or the space's owner approves, before anyone sees it.
+ */
+function SaveAnswer({
+  conversationId, turnIndex, workspaceId, sent, onSaved,
+}: {
+  conversationId: string;
+  turnIndex?: number;
+  workspaceId?: string | null;
+  sent: AskFriendSent;
+  onSaved: (id: string) => void;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (typeof turnIndex !== "number") return null;
+  if (sent.answer_id) {
+    return (
+      <p className="ask-friend-sent">
+        Answer suggested for everyone ✓ {sent.to_name} agrees, then an admin reviews it.{" "}
+        <a href={`/answers/${sent.answer_id}`}>See where it is</a>
+      </p>
+    );
+  }
+
+  async function open() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.askFriendAnswerPrepare(conversationId, turnIndex as number, workspaceId);
+      setText(r.text);
+    } catch {
+      setError("Couldn't open this. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit() {
+    if (!text?.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.askFriendAnswerSuggest(conversationId, turnIndex as number, text, workspaceId);
+      onSaved(r.answer.id);
+    } catch (e) {
+      setError(e instanceof ApiError && e.message === "already_suggested"
+        ? "This answer was already suggested."
+        : "Couldn't save it. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (text === null) {
+    return (
+      <>
+        <button type="button" className="chat-chart-hint" disabled={busy} onClick={open}>
+          {busy ? "Opening…" : "Save the answer for everyone"}
+        </button>
+        {error && <p className="ask-friend-error" role="alert">{error}</p>}
+      </>
+    );
+  }
+  return (
+    <div className="ask-friend-panel">
+      <div className="ask-friend-head">
+        <strong>Save {sent.to_name}&apos;s answer</strong>
+        <span>
+          So Handbook can answer the next person who asks. Use their words; you can
+          trim them. {sent.to_name} is asked to agree, then an admin reviews it.
+        </span>
+      </div>
+      <textarea className="input ask-friend-message" value={text} rows={5} maxLength={4000}
+                disabled={busy} aria-label="Their answer"
+                placeholder={`Paste ${sent.to_name}'s answer here`}
+                onChange={(e) => setText(e.target.value)} />
+      <div className="ask-friend-actions">
+        <button type="button" className="button button-secondary button-sm" disabled={busy}
+                onClick={() => setText(null)}>
+          Cancel
+        </button>
+        <button type="button" className="button button-sm" disabled={busy || !text.trim()} onClick={submit}>
+          {busy ? "Saving…" : "Suggest it"}
+        </button>
+      </div>
       {error && <p className="ask-friend-error" role="alert">{error}</p>}
     </div>
   );
