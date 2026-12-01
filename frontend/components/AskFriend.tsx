@@ -159,10 +159,10 @@ export function AskFriend({
           Sent to {sent.to_name} via {sent.via === "slack" ? "Slack" : "email"} ✓
           {sent.via === "slack" && " We'll let you know when they reply."}
         </p>
-        {sent.via === "email" && (
-          <SaveAnswer conversationId={conversationId} turnIndex={turnIndex} workspaceId={workspaceId}
-                      sent={sent} onSaved={(id) => setSent({ ...sent, answer_id: id })} />
-        )}
+        {/* Also for a Slack note whose reply was never noticed (e.g. sent before the app
+            could see DMs): reading the DM finds the reply anyway. */}
+        <SaveAnswer conversationId={conversationId} turnIndex={turnIndex} workspaceId={workspaceId}
+                    sent={sent} onSaved={(id) => setSent({ ...sent, answer_id: id })} />
       </>
     );
   }
@@ -362,7 +362,8 @@ function SaveAnswer({
   if (sent.answer_id) {
     return (
       <p className="ask-friend-sent">
-        Answer suggested for everyone ✓ {sent.to_name} agrees, then an admin reviews it.{" "}
+        {sent.to_name} has been asked to share their answer with everyone; it&apos;s reviewed
+        before it goes live.{" "}
         <a href={`/answers/${sent.answer_id}`}>See where it is</a>
       </p>
     );

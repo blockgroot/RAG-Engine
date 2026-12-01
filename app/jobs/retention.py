@@ -53,7 +53,8 @@ RULES: tuple[tuple[str, str], ...] = (
     # the colleague never answered. Approved ones are the company's data and stay.
     ("ask_friend_answers", "status IN ('declined', 'rejected', 'removed') "
                            "AND updated_at < now() - interval '90 days'"),
-    ("ask_friend_answers", "status = 'awaiting_friend' AND created_at < now() - interval '104 days'"),
+    # An offer the colleague never answered holds their reply: gone a day after it lapses.
+    ("ask_friend_answers", "status = 'awaiting_friend' AND created_at < now() - interval '15 days'"),
     # A refused sign-up: the email of someone who is not a customer.
     ("org_signup_requests", "status = 'rejected' AND created_at < now() - interval '90 days'"),
 )

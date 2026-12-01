@@ -26,8 +26,9 @@ indexed.
 
 1. The colleague replied (Slack, noticed as today) or the note went by email.
 2. In the chat, under "X replied", the asker clicks **Save the answer for everyone**.
-   For a Slack reply Handbook reads the colleague's messages in that DM after the note
-   with the asker's own Slack sign-in (at most 20 messages, 4000 characters) and fills
+   For a Slack reply Handbook reads the colleague's messages after the note, in that DM
+   and in threads (the note's own and up to four under later messages), with the
+   asker's own Slack sign-in (at most 20 messages, 4000 characters), and fills
    the box; for email the asker pastes the answer. The asker checks it and sends it.
 3. The colleague is asked to agree:
    - by a Slack DM from the Handbook bot with **Share** / **Don't share** buttons, when
@@ -80,7 +81,6 @@ it. Citations: no link (an answer has no outside page); labelled "Handbook answe
 
 ## Not in this version
 
-- Reading a reply posted inside a Slack thread under the note (only DM-level messages).
 - The asker hearing back when it is approved.
 - The colleague asking for removal later (the admin removes it).
 - An answers browser for everyone (answers show up as citations).

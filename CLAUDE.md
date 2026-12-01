@@ -126,8 +126,8 @@ GitHub; employees get answers from *their* data.
   minute on its own so the rest of the bell is not re-run; `/ask-friend/seen`). Email
   replies are not tracked. Disconnecting revokes the token at Slack.
   The colleague's ANSWER may be saved for everyone (`askfriend/answers.py`,
-  `ask_friend_answers`): the asker suggests the colleague's own words (a Slack reply is
-  read with the asker's token only when they ask; no AI rewrite), only that colleague
+  `ask_friend_answers`): the asker suggests the colleague's own words (a Slack reply, in
+  the DM or a thread, is read with the asker's token only when they ask; no AI rewrite), only that colleague
   agrees (their web session, or a Share click from their own Slack id on the bot's DM),
   and only the admin (company chat) or the space's owner (space chat) approves; each
   step is one conditional UPDATE, an ask lapses after `FRIEND_DAYS`. Only then is it

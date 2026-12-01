@@ -50,6 +50,8 @@ function readDismissed(): Set<string> {
 }
 
 /** How often a colleague's reply is looked for while the tab is visible. */
+/** Polled each minute (`/ask-friend/replies`): replies, share asks, answers to approve. */
+const ASK_FRIEND_KINDS = new Set<Notification["kind"]>(["reply", "answer"]);
 const REPLY_POLL_MS = 60_000;
 
 export function NotificationBell() {
@@ -124,8 +126,9 @@ export function NotificationBell() {
       .then((r) => {
         if (!live) return;
         setDismissed(readDismissed());
-        setRest(r.items.filter((n) => n.kind !== "reply"));
-        setReplies(r.items.filter((n) => n.kind === "reply"));
+        // Ask a friend's lines are refreshed by the poll below; the rest only here.
+        setRest(r.items.filter((n) => !ASK_FRIEND_KINDS.has(n.kind)));
+        setReplies(r.items.filter((n) => ASK_FRIEND_KINDS.has(n.kind)));
       })
       .catch(() => {});
     return () => {

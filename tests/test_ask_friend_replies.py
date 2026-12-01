@@ -103,9 +103,12 @@ def test_reply_is_recorded_once_with_a_link_and_no_text(note, _recent, monkeypat
     links = []
     monkeypatch.setattr(replies, "permalink",
                         lambda tok, ch, ts: links.append((tok, ch, ts)) or "https://x.slack.com/archives/D9/p1015")
+    offered = []
+    monkeypatch.setattr("app.askfriend.answers.offer_from_reply", lambda *a: offered.append(a))
     watches = ask_friend_watches(note["org"], note["dm"])
     event = _msg(channel=note["dm"].split(":")[1], text="It's the finance team, ask Ravi.")
     assert replies.record_replies(note["org"], event, watches) == 1
+    assert offered == [(note["org"], note["cid"], note["asker"], 0, "xoxp")]   # the colleague is asked at once
     record = turn_meta(note["cid"])["ask_friend_sent"]
     assert record["reply_link"] == "https://x.slack.com/archives/D9/p1015" and record["replied_at"]
     assert "Ravi" not in json.dumps(record)                        # what they wrote is never kept

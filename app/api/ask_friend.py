@@ -48,9 +48,22 @@ def ask_friend_seen(body: dict = Body(...), session: SessionClaims = Depends(get
 
 @router.get("/ask-friend/replies")
 def ask_friend_replies(session: SessionClaims = Depends(get_session)) -> dict:
-    """The bell's reply lines alone: polled each minute, so it stays one indexed
-    query and never re-runs the rest of the bell (topic grouping)."""
-    return {"items": service.reply_items(session.org_id, session.user_id)}
+    """The bell's Ask a friend lines alone (a colleague replied; a colleague asks to
+    save your answer; answers waiting for your approval): polled each minute, so
+    they stay a few indexed queries and never re-run the rest of the bell (topic
+    grouping)."""
+    from ..workspaces.store import list_my_workspaces
+    from .notifications import _review_items, _share_items
+
+    items = service.reply_items(session.org_id, session.user_id) + _share_items(
+        session.org_id, session.user_id)
+    if session.role == "admin":
+        items += _review_items(session.org_id, None, "Company", "/admin/feedback")
+    for space in list_my_workspaces(session.org_id, session.user_id):
+        if space.role == "owner":
+            items += _review_items(session.org_id, space.id, space.name,
+                                   f"/workspaces/{space.id}/feedback")
+    return {"items": items}
 
 
 @router.get("/ask-friend/slack")

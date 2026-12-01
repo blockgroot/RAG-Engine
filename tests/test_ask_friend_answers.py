@@ -292,7 +292,38 @@ def test_colleague_reply_keeps_only_their_messages_in_order(monkeypatch):
         {"user": "U_PRIYA", "ts": "104.0", "text": "edited", "subtype": "message_changed"},
         {"bot_id": "B1", "user": "U_PRIYA", "ts": "105.0", "text": "bot"},
     ])
+    monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
     assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi signs,\n\nthen the CFO."
+
+
+def test_colleague_reply_includes_thread_replies(monkeypatch):
+    """A reply in a thread under the note, or under a later message, is read too."""
+    monkeypatch.setattr(answers, "messages_after", lambda token, channel, oldest: [
+        {"user": "U_ME", "ts": "102.0", "text": "any idea?", "reply_count": 1},
+    ])
+    threads = {
+        "100.0": [{"user": "U_ME", "ts": "100.0", "text": "the note"},
+                  {"user": "U_PRIYA", "ts": "101.0", "text": "Ravi signs,", "thread_ts": "100.0"}],
+        "102.0": [{"user": "U_ME", "ts": "102.0", "text": "any idea?"},
+                  {"user": "U_PRIYA", "ts": "103.0", "text": "then the CFO.", "thread_ts": "102.0"}],
+    }
+    asked = []
+    monkeypatch.setattr(answers, "thread_messages",
+                        lambda token, channel, ts: asked.append(ts) or threads.get(ts, []))
+    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi signs,\n\nthen the CFO."
+    assert asked == ["100.0", "102.0"]
+
+
+def test_a_missing_thread_does_not_stop_the_read(monkeypatch):
+    from app.core.exceptions import SourceError
+
+    monkeypatch.setattr(answers, "messages_after",
+                        lambda token, channel, oldest: [{"user": "U_PRIYA", "ts": "101.0", "text": "Ravi."}])
+
+    def gone(token, channel, ts):
+        raise SourceError("thread_not_found")
+    monkeypatch.setattr(answers, "thread_messages", gone)
+    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi."
 
 
 def test_prepare_fills_the_box_from_the_slack_reply(client, world, monkeypatch):
@@ -302,9 +333,21 @@ def test_prepare_fills_the_box_from_the_slack_reply(client, world, monkeypatch):
     monkeypatch.setattr(slack_link, "user_token", lambda org, user: ("xoxp", "T1", "U_ME"))
     monkeypatch.setattr(answers, "messages_after",
                         lambda token, channel, oldest: [{"user": "U_PRIYA", "ts": "101.0", "text": "Ravi."}])
+    monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
     r = client.post("/ask-friend/answer/prepare", cookies=world["asker_c"],
                     json={"conversation_id": world["cid"], "turn_index": 0})
     assert r.json() == {"text": "Ravi.", "question": QUESTION, "to_name": "Priya"}
+
+
+def test_prepare_reads_slack_even_when_no_reply_was_noticed(client, world, monkeypatch):
+    """A reply sent before the app could see DMs is never recorded, but it is in the DM."""
+    monkeypatch.setattr(slack_link, "user_token", lambda org, user: ("xoxp", "T1", "U_ME"))
+    monkeypatch.setattr(answers, "messages_after",
+                        lambda token, channel, oldest: [{"user": "U_PRIYA", "ts": "101.0", "text": "Ravi."}])
+    monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
+    r = client.post("/ask-friend/answer/prepare", cookies=world["asker_c"],
+                    json={"conversation_id": world["cid"], "turn_index": 0})
+    assert r.json()["text"] == "Ravi."
 
 
 def test_bell_tells_the_colleague_and_the_admin(client, world):
@@ -314,3 +357,73 @@ def test_bell_tells_the_colleague_and_the_admin(client, world):
     client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
     admin = client.get("/notifications", cookies=world["asker_c"]).json()["items"]
     assert any(i["kind"] == "answer" and i["href"] == "/admin/feedback#answers" for i in admin)
+
+
+def test_the_minute_poll_carries_share_asks_and_reviews(client, world):
+    """An admin or colleague with Handbook already open sees them without reloading."""
+    aid = _suggest(client, world)
+    mine = client.get("/ask-friend/replies", cookies=world["friend_c"]).json()["items"]
+    assert [i["href"] for i in mine] == [f"/answers/{aid}"]
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    admin = client.get("/ask-friend/replies", cookies=world["asker_c"]).json()["items"]
+    assert any(i["kind"] == "answer" and i["href"] == "/admin/feedback#answers" for i in admin)
+    assert client.get("/ask-friend/replies", cookies=world["friend_c"]).json()["items"] == []
+
+
+# -- offered to the colleague the moment they reply -------------------------------------
+
+@pytest.fixture
+def slack_reads(monkeypatch):
+    """The DM as Slack would return it; the test appends the colleague's lines."""
+    dm = [{"user": "U_PRIYA", "ts": "101.0", "text": "Ravi signs."}]
+    monkeypatch.setattr(answers, "messages_after", lambda token, channel, oldest: list(dm))
+    monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
+    monkeypatch.setattr(slack_link, "user_token", lambda org, user: ("xoxp", "T1", "U_ME"))
+    asked = []
+    monkeypatch.setattr(answers, "_ask_on_slack", lambda answer, name: asked.append(answer.id))
+    return {"dm": dm, "asked": asked}
+
+
+def test_a_reply_offers_the_colleague_at_once(client, world, slack_reads):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    offered = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
+    row = answers.get(world["org"], offered)
+    assert row.status == "awaiting_friend" and row.from_reply and row.answer == "Ravi signs."
+    assert slack_reads["asked"] == [offered]                               # the bot DMs Share / Don't share
+    view = client.get(f"/ask-friend/answers/{offered}", cookies=world["friend_c"]).json()
+    assert view["mine_to_decide"] and view["audience"] == "everyone in the company"
+    # They add a line before deciding: what they share is the whole reply.
+    slack_reads["dm"].append({"user": "U_PRIYA", "ts": "102.0", "text": "Above 20 lakh, the CFO too."})
+    client.post(f"/ask-friend/answers/{offered}/decide", json={"share": True}, cookies=world["friend_c"])
+    row = answers.get(world["org"], offered)
+    assert row.status == "awaiting_review" and row.answer == "Ravi signs.\n\nAbove 20 lakh, the CFO too."
+    assert _handbook_docs(world["org"]) == []                              # still waits for the admin
+    client.post(f"/admin/answers/{offered}/approve", json={}, cookies=world["asker_c"])
+    assert [d[0] for d in _handbook_docs(world["org"])] == [offered]
+
+
+def test_an_offer_is_made_once_and_the_asker_then_sees_it(client, world, slack_reads):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    assert len(slack_reads["asked"]) == 1
+    r = client.post("/ask-friend/answer", cookies=world["asker_c"],
+                    json={"conversation_id": world["cid"], "turn_index": 0, "answer": "x"})
+    assert r.status_code == 409
+
+
+def test_no_reply_text_no_offer(world, slack_reads):
+    slack_reads["dm"].clear()
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    assert "answer_id" not in turn_meta(world["cid"])["ask_friend_sent"] and slack_reads["asked"] == []
+
+
+def test_a_space_offer_names_the_space(world, slack_reads):
+    from app.workspaces.store import create_workspace
+
+    ws = create_workspace(world["org"], "Finance", world["admin"].id)
+    cid = _sent_turn(world["org"], world["admin"].id, world["friend"], workspace_id=ws)
+    answers.offer_from_reply(world["org"], cid, world["admin"].id, 0, "xoxp")
+    row = answers.get(world["org"], turn_meta(cid)["ask_friend_sent"]["answer_id"])
+    assert row.workspace_id == ws
+    text = answers.share_blocks(row, "Sana")[0]["text"]["text"]
+    assert "everyone in the Finance space" in text and "The space's owner reviews it" in text

@@ -1447,6 +1447,9 @@ CREATE TABLE IF NOT EXISTS ask_friend_answers (
 -- The question's embedding: a new suggestion is compared question to question with
 -- the approved ones in its scope (the approver may replace a close one).
 ALTER TABLE ask_friend_answers ADD COLUMN IF NOT EXISTS question_embedding halfvec(1024);
+-- Offered to the colleague the moment they replied (not suggested by the asker): their
+-- Share re-reads the reply, so lines they added after the offer are included.
+ALTER TABLE ask_friend_answers ADD COLUMN IF NOT EXISTS from_reply BOOLEAN NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS idx_ask_friend_answers_waiting
     ON ask_friend_answers (org_id, status) WHERE status IN ('awaiting_friend', 'awaiting_review');
 

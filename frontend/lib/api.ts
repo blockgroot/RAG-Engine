@@ -173,6 +173,8 @@ export interface AskFriendAnswer {
   status: "awaiting_friend" | "awaiting_review" | "approved" | "declined" | "rejected" | "removed" | "expired";
   friend_name: string;
   asker_name?: string;
+  /** Who would get it: "everyone in the company" or "everyone in the X space". */
+  audience?: string;
   mine_to_decide?: boolean;
   edited?: boolean;
   updated_at?: string;

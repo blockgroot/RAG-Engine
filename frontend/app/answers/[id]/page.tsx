@@ -57,7 +57,7 @@ export default function AnswerPage() {
           eyebrow="Ask a friend"
           title="Save an answer for everyone"
           description={answer?.mine_to_decide
-            ? `${answer.asker_name} asked Handbook this and you answered. Share your answer so Handbook can answer the next person who asks? An admin reviews it before anyone sees it.`
+            ? `${answer.asker_name} asked Handbook this and you answered. Share your answer with ${answer.audience ?? "everyone"}, so Handbook can answer the next person who asks? It is reviewed before anyone sees it.`
             : "A colleague's answer to a question Handbook couldn't answer."}
         />
         {error && <p className="act-card-error" role="alert">{error}</p>}

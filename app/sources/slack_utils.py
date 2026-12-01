@@ -164,6 +164,12 @@ def messages_after(token: str, channel: str, oldest: str, *, limit: int = 100) -
                      {"channel": channel, "oldest": oldest, "limit": limit}).get("messages") or [])
 
 
+def thread_messages(token: str, channel: str, thread_ts: str, *, limit: int = 100) -> list[dict]:
+    """Up to ``limit`` messages of one thread, its parent first. Raises ``SourceError``."""
+    return list(_get(token, "conversations.replies",
+                     {"channel": channel, "ts": thread_ts, "limit": limit}).get("messages") or [])
+
+
 def post_blocks(token: str, channel: str, text: str, blocks: list[dict]) -> str | None:
     """Post a message with Block Kit buttons; ``text`` is the notification fallback.
     The message ``ts``, or None. Never raises."""

@@ -4,7 +4,9 @@ Slack cannot send only one DM: once a person signs in (``slack_link``), every DM
 message of theirs reaches ``/slack/events``. This keeps ONE kind, a message from
 the colleague, in a DM a note went into, after that note, within
 ``REPLY_WATCH_DAYS``, and records only that it came, when, and a link. Everything
-else is dropped on arrival: no text is stored or logged, ever.
+else is dropped on arrival: nothing else is stored or logged, ever. The reply's
+text is read once more only to offer the colleague to share it (``answers``), and
+kept only until they decide.
 """
 
 from __future__ import annotations
@@ -61,4 +63,8 @@ def record_replies(org_id: str, event: dict, watches: list[AskFriendWatch]) -> i
                                    user_id=watch.user_id, turn_index=watch.turn_index, link=link):
             recorded += 1
             logger.info("askfriend: a colleague replied (turn %s)", watch.turn_index)
+            if mine:  # offer the colleague, now, to share it with the chat's scope
+                from .answers import offer_from_reply
+
+                offer_from_reply(org_id, watch.conversation_id, watch.user_id, watch.turn_index, mine[0])
     return recorded

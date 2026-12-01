@@ -183,7 +183,7 @@ def _share_items(org_id: str, user_id: str) -> list[dict]:
         return []
     return [{
         "kind": "answer", "severity": "medium", "provider": "", "scope": "Ask a friend",
-        "title": f"{a['asker_name']} wants to save your answer for everyone",
+        "title": f"Share your answer to {a['asker_name']}'s question with {a['audience']}?",
         "detail": a["question"] if len(a["question"]) <= 140 else a["question"][:139] + "\u2026",
         "action": "Review", "href": f"/answers/{a['id']}",
     } for a in asks]

@@ -1,9 +1,10 @@
 """A colleague's Ask a friend answer, saved for everyone in the chat's scope.
 
-Nothing is automatic: the asker suggests the answer (the colleague's own words,
-which the asker may trim), the colleague agrees to share it (their reply was a
-private DM), and the admin (company chat) or the space's owner (space chat)
-approves it. Only then is it indexed, as one ``handbook`` document that every
+Nothing is indexed without two yeses. The moment the colleague replies on Slack
+they are offered Share / Don't share (``offer_from_reply``); the asker can also
+suggest it themselves (email, or a reply the offer missed). The colleague agrees
+(their reply was a private DM), and the admin (company chat) or the space's owner
+(space chat) approves it. Only then is it indexed, as one ``handbook`` document that every
 tool's search admits beside its own (``vectorstore`` pins). Each step is one
 conditional UPDATE on ``ask_friend_answers``, so people act days apart and a
 double click never indexes twice. Declined, rejected and removed rows lose
@@ -21,11 +22,13 @@ from fastapi import HTTPException
 
 from ..auth.credentials import get_live_connection_token
 from ..auth.session import SessionClaims
-from ..core.exceptions import ProviderError
+from ..core.exceptions import ProviderError, SourceError
 from ..db import get_connection
 from ..memory.conversations import get_conversation_turns, set_ask_friend_status
 from ..security.rate_limit import limit_ask_friend
-from ..sources.slack_utils import lookup_user_id, messages_after, open_dm, post_blocks
+from ..sources.slack_utils import (
+    lookup_user_id, messages_after, open_dm, post_blocks, thread_messages,
+)
 from . import slack_link
 from .replies import _REPLY_SUBTYPES
 
@@ -38,13 +41,15 @@ FRIEND_DAYS = 14
 MAX_ANSWER_CHARS = 4000
 #: The colleague's messages read from the DM to fill the box (one page, bounded).
 MAX_REPLY_MESSAGES = 20
+#: Threads read besides the DM itself: the note's, and ones under later messages.
+MAX_REPLY_THREADS = 5
 
 #: Slack buttons on the bot's ask to the colleague (``api.slack_act`` routes them here).
 SHARE, DECLINE = "afa_share", "afa_decline"
 
 _COLS = ("a.id::text, a.org_id::text, a.workspace_id::text, a.conversation_id::text, a.turn_index, "
          "a.asker_id::text, a.friend_id::text, a.friend_name, a.question, a.answer, a.status, "
-         "a.friend_slack, a.similar_to::text, a.edited, a.created_at, a.updated_at")
+         "a.friend_slack, a.similar_to::text, a.edited, a.created_at, a.updated_at, a.from_reply")
 _LIVE_ASK = f"a.created_at > now() - make_interval(days => {FRIEND_DAYS})"
 
 
@@ -66,6 +71,7 @@ class Answer:
     edited: bool
     created_at: datetime
     updated_at: datetime
+    from_reply: bool = False
 
 
 def _rows(sql: str, params: tuple) -> list[Answer]:
@@ -128,13 +134,21 @@ def _record(session: SessionClaims, body: dict) -> tuple[dict, object]:
 
 
 def colleague_reply(token: str, dm: str, friend_slack: str, after: str) -> str:
-    """The colleague's messages in the note's DM after the note, oldest first, joined.
-    Read with the ASKER's token only when they ask to save it; never stored unless
-    they then suggest it."""
+    """The colleague's messages after the note, in the DM and in threads (the note's
+    own, and ones under later messages), oldest first, joined. Read with the ASKER's
+    token only when they ask to save it; never stored unless they then suggest it."""
     channel = dm.partition(":")[2]
+    found = {m.get("ts"): m for m in messages_after(token, channel, after)}
+    threads = [after] + [ts for ts, m in found.items() if m.get("reply_count")]
+    for thread_ts in threads[:MAX_REPLY_THREADS]:
+        try:
+            found.update({m.get("ts"): m for m in thread_messages(token, channel, str(thread_ts))})
+        except SourceError:
+            continue  # the note's own time was a fallback, or the thread is gone
     messages = [
-        m for m in messages_after(token, channel, after)
+        m for m in found.values()
         if m.get("user") == friend_slack and m.get("subtype") in _REPLY_SUBTYPES and not m.get("bot_id")
+        and float(m.get("ts") or 0) > float(after or 0)
     ]
     messages.sort(key=lambda m: float(m.get("ts") or 0))
     text = "\n\n".join(str(m.get("text") or "").strip() for m in messages[:MAX_REPLY_MESSAGES])
@@ -147,7 +161,8 @@ def prepare(session: SessionClaims, body: dict) -> dict:
     record, turn = _record(session, body)
     text = ""
     mine = slack_link.user_token(session.org_id, session.user_id)
-    if record.get("replied_at") and record.get("dm") and record.get("to_slack") and mine:
+    # Not only once a reply was noticed: one sent before the app could see DMs is still there.
+    if record.get("dm") and record.get("to_slack") and mine:
         try:
             text = colleague_reply(mine[0], record["dm"], record["to_slack"], str(record.get("after") or 0))
         except ProviderError:
@@ -182,35 +197,94 @@ def _similar(org_id: str, workspace_id: str | None, vector) -> str | None:
     return row[0] if row and row[1] >= ReuseSettings.from_env().threshold else None
 
 
+def _create(org_id: str, workspace_id: str | None, conversation_id: str, turn_index: int,
+            asker_id: str, record: dict, question: str, text: str, *, from_reply: bool) -> Answer | None:
+    """One suggestion per turn (None when the turn already has one); the turn
+    remembers it, and the colleague is asked on Slack."""
+    from ..vectorstore.pgvector_store import _to_db_vector
+
+    raw = _embedding(question)
+    vector = _to_db_vector(raw) if raw is not None else None
+    created = _rows(
+        "INSERT INTO ask_friend_answers AS a (org_id, workspace_id, conversation_id, turn_index, asker_id, "
+        "friend_id, friend_name, question, answer, friend_slack, similar_to, question_embedding, from_reply) "
+        "SELECT %s, %s, %s, %s, %s, u.id, %s, %s, %s, %s, %s::uuid, %s, %s FROM users u "
+        "WHERE u.id = %s::uuid AND u.org_id = %s "
+        f"ON CONFLICT (conversation_id, turn_index) DO NOTHING RETURNING {_COLS}",
+        (org_id, workspace_id, conversation_id, turn_index, asker_id,
+         record.get("to_name") or "Your colleague", question, text, record.get("to_slack"),
+         _similar(org_id, workspace_id, vector), vector, from_reply, record["to_user_id"], org_id),
+    )
+    if not created:
+        return None
+    answer = created[0]
+    set_ask_friend_status(conversation_id=conversation_id, org_id=org_id, user_id=asker_id,
+                          turn_index=turn_index, status=record.get("status") or "sent", answer_id=answer.id)
+    _ask_on_slack(answer, _name(org_id, asker_id))
+    return answer
+
+
 def suggest(session: SessionClaims, body: dict) -> dict:
     record, turn = _record(session, body)
     text = body.get("answer").strip() if isinstance(body.get("answer"), str) else ""
     if not text or len(text) > MAX_ANSWER_CHARS:
         raise HTTPException(status_code=422, detail="answer_invalid")
-    workspace_id = body.get("workspace_id") or None
     limit_ask_friend(session.user_id)
-    from ..vectorstore.pgvector_store import _to_db_vector
-
-    raw = _embedding(turn.question)
-    vector = _to_db_vector(raw) if raw is not None else None
-    created = _rows(
-        "INSERT INTO ask_friend_answers AS a (org_id, workspace_id, conversation_id, turn_index, asker_id, "
-        "friend_id, friend_name, question, answer, friend_slack, similar_to, question_embedding) "
-        "SELECT %s, %s, %s, %s, %s, u.id, %s, %s, %s, %s, %s::uuid, %s FROM users u "
-        "WHERE u.id = %s::uuid AND u.org_id = %s "
-        f"ON CONFLICT (conversation_id, turn_index) DO NOTHING RETURNING {_COLS}",
-        (session.org_id, workspace_id, str(body["conversation_id"]), turn.turn_index, session.user_id,
-         record.get("to_name") or "Your colleague", turn.question, text, record.get("to_slack"),
-         _similar(session.org_id, workspace_id, vector), vector, record["to_user_id"], session.org_id),
-    )
-    if not created:
+    answer = _create(session.org_id, body.get("workspace_id") or None, str(body["conversation_id"]),
+                     turn.turn_index, session.user_id, record, turn.question, text, from_reply=False)
+    if answer is None:
         raise HTTPException(status_code=409, detail="already_suggested")
-    answer = created[0]
-    set_ask_friend_status(conversation_id=answer.conversation_id, org_id=session.org_id,
-                          user_id=session.user_id, turn_index=answer.turn_index,
-                          status=record["status"], answer_id=answer.id)
-    _ask_on_slack(answer, _name(session.org_id, session.user_id))
     return {"answer": {"id": answer.id, "status": answer.status}}
+
+
+def _turn(org_id: str, conversation_id: str, turn_index: int) -> tuple[str, str | None, dict] | None:
+    """(question, the chat's space, its Ask a friend record) for a background caller."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT t.question, c.workspace_id::text, t.meta->'ask_friend_sent' FROM conversation_turns t "
+            "JOIN conversations c ON c.id = t.conversation_id WHERE t.conversation_id = %s::uuid "
+            "AND t.org_id = %s AND t.turn_index = %s", (conversation_id, org_id, turn_index),
+        ).fetchone()
+    return (row[0], row[1], row[2] or {}) if row else None
+
+
+def offer_from_reply(org_id: str, conversation_id: str, asker_id: str, turn_index: int, token: str) -> None:
+    """The colleague just replied on Slack: offer them Share / Don't share at once,
+    with their reply read from the DM (the asker's token, as for the permalink).
+    Held only until they decide (``FRIEND_DAYS``). Never raises: a missed offer
+    leaves the asker's own "Save the answer for everyone"."""
+    try:
+        found = _turn(org_id, conversation_id, turn_index)
+        if found is None:
+            return
+        question, workspace_id, record = found
+        if not (record.get("dm") and record.get("to_slack") and record.get("to_user_id")):
+            return
+        text = colleague_reply(token, record["dm"], record["to_slack"], str(record.get("after") or 0))
+        if text:
+            _create(org_id, workspace_id, conversation_id, turn_index, asker_id, record, question, text,
+                    from_reply=True)
+    except Exception:  # noqa: BLE001 - runs after Slack was acked; the asker can still suggest it
+        logger.warning("askfriend: could not offer the colleague to share", exc_info=True)
+
+
+def _refresh(answer: Answer) -> None:
+    """Before an offered answer moves on: re-read the reply, so lines the colleague
+    added after the offer are what they share. Keeps the stored text on any doubt."""
+    if not answer.from_reply:
+        return
+    try:
+        found = _turn(answer.org_id, answer.conversation_id, answer.turn_index)
+        mine = slack_link.user_token(answer.org_id, answer.asker_id)
+        record = found[2] if found else {}
+        if not (mine and record.get("dm") and record.get("to_slack")):
+            return
+        text = colleague_reply(mine[0], record["dm"], record["to_slack"], str(record.get("after") or 0))
+        if text:
+            _rows("UPDATE ask_friend_answers a SET answer = %s WHERE a.id = %s::uuid "
+                  f"AND a.status = 'awaiting_friend' RETURNING {_COLS}", (text, answer.id))
+    except Exception:  # noqa: BLE001 - the text they were shown still stands
+        logger.warning("askfriend: could not re-read the reply before sharing", exc_info=True)
 
 
 # -- 2. the colleague agrees ---------------------------------------------------------------
@@ -249,7 +323,7 @@ def _ask_on_slack(answer: Answer, asker_name: str) -> None:
                   f"RETURNING {_COLS}", (slack_id, answer.id))
         channel = open_dm(token, slack_id)
         if channel:
-            post_blocks(token, channel, f"{asker_name} wants to add your answer to Handbook",
+            post_blocks(token, channel, f"Share your answer to {asker_name}'s question?",
                         share_blocks(answer, asker_name))
     except Exception:  # noqa: BLE001 - the web path still works
         logger.warning("askfriend: could not ask the colleague on Slack", exc_info=True)
@@ -263,11 +337,22 @@ def _quote(text: str) -> str:
     return "\n".join(f"> {line}" for line in _escape(text).splitlines() or [""])
 
 
+def audience(org_id: str, workspace_id: str | None) -> str:
+    """Who would get the answer: the chat's scope, in words."""
+    if not workspace_id:
+        return "everyone in the company"
+    from ..workspaces.store import get_workspace_name
+
+    name = get_workspace_name(org_id, workspace_id)
+    return f"everyone in the {name} space" if name else "everyone in this space"
+
+
 def share_blocks(answer: Answer, asker_name: str) -> list[dict]:
     """The bot's ask: the question, the colleague's answer as it would be saved, two buttons."""
+    reviewer = "the space's owner" if answer.workspace_id else "an admin"
     intro = (f"*{_escape(asker_name)}* asked Handbook “{_escape(answer.question)}” and you answered. "
-             "They'd like to save your answer so Handbook can answer the next person who asks. "
-             "An admin reviews it before anyone sees it.")
+             f"Share your answer with {audience(answer.org_id, answer.workspace_id)}, so Handbook can "
+             f"answer the next person who asks? {reviewer.capitalize()} reviews it before anyone sees it.")
     return [
         {"type": "section", "text": {"type": "mrkdwn", "text": intro}},
         {"type": "section", "text": {"type": "mrkdwn", "text": _quote(answer.answer)[:2900]}},
@@ -290,6 +375,7 @@ def friend_view(session: SessionClaims, answer_id: str) -> dict:
         status = "expired"
     return {"id": answer.id, "question": answer.question, "answer": answer.answer, "status": status,
             "asker_name": _name(session.org_id, answer.asker_id), "friend_name": answer.friend_name,
+            "audience": audience(session.org_id, answer.workspace_id),
             "mine_to_decide": session.user_id == answer.friend_id and status == "awaiting_friend"}
 
 
@@ -308,6 +394,10 @@ def friend_decides(org_id: str, answer_id: str, share: bool, *, user_id: str | N
         who, value = "a.friend_slack = %s", slack_user
     else:
         return None
+    current = get(org_id, answer_id)
+    if share and current and current.status == "awaiting_friend" and value in (
+            current.friend_id, current.friend_slack):
+        _refresh(current)
     return _move(org_id, answer_id, "awaiting_friend", "awaiting_review" if share else "declined",
                  where=f"AND {who} AND {_LIVE_ASK}", params=(value,))
 
@@ -325,13 +415,15 @@ def waiting_on_me(org_id: str, user_id: str) -> list[dict]:
     """The colleague's bell: asks still waiting for their answer."""
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT a.id::text, a.question, COALESCE(NULLIF(trim(u.display_name), ''), u.email) "
+            "SELECT a.id::text, a.question, COALESCE(NULLIF(trim(u.display_name), ''), u.email), "
+            "a.workspace_id::text "
             "FROM ask_friend_answers a JOIN users u ON u.id = a.asker_id "
             f"WHERE a.org_id = %s AND a.friend_id = %s::uuid AND a.status = 'awaiting_friend' AND {_LIVE_ASK} "
             "ORDER BY a.created_at DESC LIMIT 20",
             (org_id, user_id),
         ).fetchall()
-    return [{"id": r[0], "question": r[1], "asker_name": r[2]} for r in rows]
+    return [{"id": r[0], "question": r[1], "asker_name": r[2], "audience": audience(org_id, r[3])}
+            for r in rows]
 
 
 # -- 3. the admin or the space's owner approves -------------------------------------------

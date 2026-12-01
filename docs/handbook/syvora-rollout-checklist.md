@@ -265,6 +265,7 @@ A space can be created for any team that needs its own private area, such as HR.
 - [ ] **4.** In Slack, **Basic Information → App Credentials**: copy **Client ID**, **Client Secret** and **Signing Secret** (press **Show** for each secret) into the matching boxes in Handbook → **Save**. The Slack app card shows **Ready**.
 - [ ] **5.** In Slack, **Event Subscriptions → Retry** next to the Request URL. It shows **Verified**.
 - [ ] **6.** Save the three values in Syvora's password manager as "Handbook – Slack app".
+- [ ] **7.** App created before 1 Dec 2026? In Slack, add the user scope `im:history` (**OAuth & Permissions → User Token Scopes**) and the user event `message.im` (**Event Subscriptions → Subscribe to events on behalf of users**), save, and reinstall if Slack asks. Without them Ask a friend never tells the asker a colleague replied. A new app from step 1 already has both.
 
 **If something goes wrong**
 
@@ -274,6 +275,7 @@ A space can be created for any team that needs its own private area, such as HR.
 | Retry still fails | Check the Slack app card in Handbook says **Ready**, then retry. |
 | Syvora's workspace isn't offered when installing | The app installs only in the workspace it was created in. Create it again in Syvora's workspace. |
 | A secret was exposed | Regenerate it in Slack the same day, save it in Handbook with **Change keys**, and press **Reconnect** on the Slack card. |
+| Ask a friend never says a colleague replied | Do step 7. |
 
 ---
 
