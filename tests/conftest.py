@@ -231,6 +231,13 @@ def redis_url():
 
 
 @pytest.fixture(autouse=True)
+def _no_small_talk_model(monkeypatch):
+    """A refused test question keeps its refusal: the small-talk check would
+    otherwise call a real model (`rag.small_talk`; its own tests use the real one)."""
+    monkeypatch.setattr("app.rag.small_talk.conversation_reply", lambda message, tools, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_rate_limits(monkeypatch):
     """Each test starts with full rate-limit buckets, in memory.
 

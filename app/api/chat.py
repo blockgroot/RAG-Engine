@@ -966,6 +966,46 @@ DEEP_SUGGESTION = (
 )
 
 
+def _small_talk(result, decision, org_id: str, workspace_id: str | None, question: str, chart_mode: bool):
+    """The result answered as conversation ("hi", "what can you do?"), or None.
+    Only a message the gate refused, outside Chart mode, and never one withheld
+    for access: those keep their refusal (``rag.small_talk``)."""
+    score = getattr(result, "top_score", None)
+    if (getattr(result, "grounded", True) or getattr(result, "access_restricted", False)
+            or getattr(result, "live_withheld", False) or chart_mode
+            or getattr(decision, "reason", None) in NOT_CHART_GAPS
+            or (score is not None and score >= RagSettings.from_env().similarity_threshold)):
+        return None
+    from ..agent.routing import _connected_providers
+    from ..rag.access_notice import _PROVIDER_LABELS
+    from ..rag.small_talk import conversation_reply
+
+    try:
+        tools = sorted(_PROVIDER_LABELS.get(p, p) for p in _connected_providers(org_id, workspace_id))
+    except Exception:  # noqa: BLE001 - the tool names only help the reply
+        tools = []
+    reply = conversation_reply(question, tools)
+    if reply is None:
+        return None
+    names = {f.name for f in dataclasses.fields(result)}
+    change = {"answer": reply, "source": "chat", "citations": [], "cited": []}
+    return dataclasses.replace(result, **{k: v for k, v in change.items() if k in names})
+
+
+def _save_small_talk(org_id: str, conversation_id: str | None, question: str,
+                     refused: str, reply: str) -> None:
+    """The pipeline saved the refusal; the chat keeps the reply instead."""
+    if not conversation_id:
+        return
+    _drop_refusal_turn(org_id, conversation_id, question, refused)
+    try:
+        from ..memory import build_conversation_store
+
+        build_conversation_store().append_turn(conversation_id, question, reply)
+    except Exception:  # noqa: BLE001 - the reply is still shown; losing the save is not fatal
+        logger.warning("could not save the small-talk turn", exc_info=True)
+
+
 def _shown_answer(result, deep_hint: bool) -> str:
     return DEEP_SUGGESTION if deep_hint and not result.grounded else result.answer
 
@@ -1130,6 +1170,8 @@ def _done_event(conversation_id: str | None, question: str, payload: dict) -> st
             isinstance(c, dict) and c.get("provider") == "handbook" for c in cited):
         # Answered from saved colleague answers only: credit them, not the routed tool.
         payload = {**payload, "source": "handbook", "agent": "handbook"}
+    if payload.get("source") == "chat":   # small talk: Handbook itself, no tool
+        payload = {**payload, "agent": "chat"}
     if conversation_id:
         try:
             turn_index = conversation_store.set_last_turn_meta(
@@ -1760,9 +1802,13 @@ def _stream_answer_body(
 
     if decision.reason == "count-chart":
         result = dataclasses.replace(result, answer=_counted_answer(result))
+    small_talk = _small_talk(result, decision, org_id, workspace_id, question, chart_mode)
+    if small_talk is not None:
+        _save_small_talk(org_id, conversation_id, question, result.answer, small_talk.answer)
+        result = small_talk
     # A connected retry was answered by the pipeline, which already saved its
     # own turn. Saving again would put the question in the history twice.
-    if not retry_tools:
+    if not retry_tools and small_talk is None:
         _keep_standalone_turn(
             decision.agent_key, conversation_id, question, result.answer,
             getattr(result, "cited", None),
@@ -1775,7 +1821,7 @@ def _stream_answer_body(
     # document (access, not missing docs), a live read withheld as not found or
     # inaccessible, and a Chart-mode reply that is not a missing chart.
     ask_friend = False  # offered exactly where a gap is recorded
-    if (not result.grounded and not result.access_restricted
+    if (small_talk is None and not result.grounded and not result.access_restricted
             and not getattr(result, "live_withheld", False)
             and decision.reason not in NOT_CHART_GAPS):
         ask_friend = True
@@ -1791,7 +1837,7 @@ def _stream_answer_body(
             gate_score=result.top_score,
         )
 
-    deep_hint = not deep_mode and not chart_mode and _deep_would_help(result)
+    deep_hint = small_talk is None and not deep_mode and not chart_mode and _deep_would_help(result)
     shown = _shown_answer(result, deep_hint)
     delay = _stream_word_delay_seconds()
     for chunk in _word_chunks(shown):

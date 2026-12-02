@@ -15,6 +15,8 @@ export const LABELS: Record<string, string> = {
   attachment: "Attached file",
   // A colleague's answer saved through Ask a friend, approved and indexed.
   handbook: "Colleague answer",
+  // Small talk ("hi", "what can you do?"): Handbook itself, no tool.
+  chat: "Handbook",
   none: "No answer found",
 };
 
@@ -33,6 +35,7 @@ const COLORS: Record<string, string> = {
   insights: "var(--provenance-insights, var(--chart-1))",
   attachment: "var(--provenance-attachment, var(--accent))",
   handbook: "var(--accent-strong, var(--accent))",
+  chat: "var(--accent)",
   none: "var(--provenance-none)",
 };
 

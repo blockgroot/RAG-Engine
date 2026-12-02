@@ -180,6 +180,11 @@ GitHub; employees get answers from *their* data.
   failure the numbers are written as text under the caption. Under it, "Open interactive
   chart" re-asks the QUESTION in the web app (never the numbers), as the clicker; a channel's
   link opens its space and names the channel. The leading bot mention is not part of a question.
+- A message the gate refused is checked ONCE by the model for conversation ("hi", "what can
+  you do?"; `rag.small_talk`, chat and Slack): the model's own short reply, from a prompt
+  holding only what Handbook is and the scope's tool names (never content; links stripped),
+  labelled "Handbook", no gap, no Ask a friend. A fact of any kind, or any doubt, keeps the
+  refusal. No word list and no canned text.
 - Audit and moderation judge the answer with the markers removed.
 - A link in an answer survives only if it appeared verbatim in the text the model
   was shown (`security/links.py`).

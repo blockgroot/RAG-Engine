@@ -379,6 +379,13 @@ def _answer(
     if conversation is not None and chart_spec is None and not getattr(response, "grounded", True):
         # The tool could not answer, but the thread may: never drop what was read.
         response = _thread_and_the_rest(question, org_id, conversation, response)
+    if chart_spec is None and not getattr(response, "grounded", True):
+        # "hi", "thanks", "what can you do?": a short reply, not a refusal or a gap.
+        from .chat import _small_talk
+
+        talk = _small_talk(response, decision, org_id, workspace_id, question, False)
+        if talk is not None:
+            return SlackAnswer(_to_slack_mrkdwn(talk.answer))
     # Same gap log as the web chat. `getattr`: a missing field costs the gap log,
     # never the answer; absent counts as grounded.
     if not getattr(response, "grounded", True) and not getattr(

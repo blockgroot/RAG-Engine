@@ -337,6 +337,9 @@ scored by the safety model; the answer fact-checker is off (§11).
   company's key, which of its models the menu offers, its limits), People, Colleague answers (PR
   #79), Actions, and Updates (self-hosted). Unanswered topics open from the bell ("What we couldn't
   answer", `/admin/feedback`, not in the sidebar).
+- **Small talk** (2 Dec 2026): "hi", "thanks", "what can you do?" get a short reply from the model
+  (labelled "Handbook") instead of "No answer found", Ask a friend and a gap. Checked only after the
+  gate refused; a fact or any doubt keeps the refusal. Web chat and Slack.
 - **Ask a friend** (web chat): under "No answer found", a button opens a panel with a drafted
   note to check and edit, a colleague picker, and Slack or email; after sending, "Sent to <name>
   via Slack ✓", then "<name> replied on Slack · View in Slack", then "<name> was asked whether to share

@@ -63,6 +63,7 @@ def _built_prompts() -> dict[str, str]:
         "live_decision": prompts.build_live_decision_prompt("q?", ATTACK, "idk", web=True),
         "memory_extract": __import__("app.memory.personal", fromlist=["x"]).build_extract_prompt(ATTACK, ()),
         "doctables_text": __import__("app.doctables.text_adapter", fromlist=["x"]).build_prompt("t", ATTACK),
+        "small_talk": __import__("app.rag.small_talk", fromlist=["x"]).build_prompt(ATTACK, ["Slack"]),
         "ask_friend_reply_pick": __import__("app.askfriend.reply_pick", fromlist=["x"]).build_prompt(
             ATTACK, [{"text": ATTACK}]),
         # Agent mode reads as a tool loop: its prompt carries the policy, and
