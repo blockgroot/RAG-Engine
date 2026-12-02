@@ -334,10 +334,11 @@ def test_day_is_a_period(org):
     """Four commits on two days were ONE bucket at week AND at month, which
     draws as a flat line and reads as "nothing recorded" -- the shape was the
     bucket's fault, not the data's."""
-    now = datetime.now(timezone.utc)
-    for offset in (1, 1, 1, 2):
+    # Mid last month: "1 and 2 days ago" straddled a month boundary on the 1st-2nd.
+    anchor = datetime.now(timezone.utc).replace(day=1) - timedelta(days=14)
+    for offset in (0, 0, 0, 1):
         _fact(org, provider="slack", kind="doc_changed",
-              subject="#general", when=now - timedelta(days=offset))
+              subject="#general", when=anchor - timedelta(days=offset))
 
     monthly = store.run_metric("slack_threads", org_id=org, workspace_id=None,
                                period="month", days=90)

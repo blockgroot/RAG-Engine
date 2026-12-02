@@ -265,13 +265,13 @@ def test_window_starts_at_the_last_run_so_reports_tile_without_gaps():
     assert runner.window_start(_scheduler(last_run_at=last)) == last
 
 
-def test_first_run_window_matches_the_cadence():
-    weekly = runner.window_start(_scheduler(last_run_at=None, frequency="weekly"))
-    monthly = runner.window_start(_scheduler(last_run_at=None, frequency="monthly"))
-
+def test_first_run_window_is_the_first_run_lookback():
+    """A first report covers FIRST_RUN_LOOKBACK (90 days), whatever the cadence:
+    one week "reported nothing happened" on busy repos (runner.FIRST_RUN_NOTE)."""
     now = datetime.now(timezone.utc)
-    assert timedelta(days=6) < now - weekly < timedelta(days=8)
-    assert timedelta(days=29) < now - monthly < timedelta(days=31)
+    for frequency in ("daily", "weekly", "monthly"):
+        start = runner.window_start(_scheduler(last_run_at=None, frequency=frequency))
+        assert abs((now - start) - runner.FIRST_RUN_LOOKBACK) < timedelta(minutes=1)
 
 
 def test_the_rows_space_reaches_the_fetcher(monkeypatch, wiring):

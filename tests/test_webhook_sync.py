@@ -116,7 +116,9 @@ def test_a_mention_and_a_dm_are_still_answered(slack_client, recorded):
         {"type": "app_mention", "channel": "C1", "user": "U1", "text": "<@B> leave policy?"},
         {"type": "message", "channel_type": "im", "channel": "D1", "user": "U1", "text": "leave policy?"},
     ):
-        raw, headers = _slack_signed(_slack_event(event))
+        # Slack names the bot's installation for a DM with the bot; only that DM is a question.
+        body = {**_slack_event(event), "authorizations": [{"is_bot": True, "user_id": "UBOT"}]}
+        raw, headers = _slack_signed(body)
         slack_client.post("/slack/events", content=raw, headers=headers)
     assert len(answered) == 2
     assert flagged == []

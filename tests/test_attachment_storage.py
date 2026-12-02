@@ -64,6 +64,12 @@ class FakeBlobStore:
         self.deleted.append(key)
         return self.objects.pop(key, None) is not None
 
+    def remove_object(self, key: str) -> bool:
+        """Gone now or already: True (the store's "deleted or not found")."""
+        self.deleted.append(key)
+        self.objects.pop(key, None)
+        return True
+
 
 @pytest.fixture
 def blob(monkeypatch):

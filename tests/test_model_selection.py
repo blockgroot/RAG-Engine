@@ -195,6 +195,8 @@ def test_scheduler_reports_always_use_the_configured_model(monkeypatch):
     monkeypatch.setattr(
         runner.reports, "save_report", lambda **kw: type("R", (), {"id": "r"})()
     )
+    # No report delivered yet (the runner asks before writing; the ids here are fakes).
+    monkeypatch.setattr(runner.reports, "delivered_window_end", lambda *a, **k: None)
     monkeypatch.setattr(
         runner, "send_scheduler_report_email_safe", lambda *a, **k: False
     )

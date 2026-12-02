@@ -773,7 +773,9 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
 
   // Before the early returns below: a hook must run on every render.
   const typedPlaceholder = useTypedPlaceholder(
-    (deepMode && deepQuestions.length > 0 ? deepQuestions : suggestedQuestions).slice(0, 6),
+    // A placeholder is one line: a long starter is cut with "…" rather than wrapping half out of view.
+    (deepMode && deepQuestions.length > 0 ? deepQuestions : suggestedQuestions).slice(0, 6)
+      .map((q) => (q.length > 52 ? `${q.slice(0, 51).trimEnd()}…` : q)),
     !actMode && !chartMode && messages.length === 0 && !input,
     "Ask a question…",
   );

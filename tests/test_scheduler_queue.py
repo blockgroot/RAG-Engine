@@ -84,8 +84,8 @@ def test_create_lists_and_deletes_only_the_owners_scheduler(scheduler_org):
 def test_create_rejects_unsupported_provider_and_frequency(scheduler_org):
     org_id, user_id, connection_id = scheduler_org
     with pytest.raises(SchedulerError):
-        sched_store.create_scheduler(
-            org_id, user_id, connection_id, "notion", "weekly", "x"
+        sched_store.create_scheduler(   # Notion and Drive are supported now; this tool is not
+            org_id, user_id, connection_id, "dropbox", "weekly", "x"
         )
     with pytest.raises(SchedulerError):
         sched_store.create_scheduler(

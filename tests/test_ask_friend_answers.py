@@ -592,6 +592,9 @@ def test_an_answer_from_saved_answers_only_credits_them():
         return _json.loads(sse.split("data: ", 1)[1])
 
     assert done([{"provider": "handbook"}])["agent"] == "handbook"
+    sse = _done_event(None, "q", {"grounded": True, "source": "notion", "agent": "notion",
+                                  "connected_providers": ["google", "notion"], "cited": [{"provider": "handbook"}]})
+    assert _json.loads(sse.split("data: ", 1)[1])["connected_providers"] is None   # not "Drive + Notion"
     assert done([{"provider": "handbook"}, {"provider": "notion"}])["agent"] == "notion"
 
 

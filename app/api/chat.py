@@ -13,6 +13,7 @@ import queue
 import re
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import AsyncIterator, Iterator
@@ -216,6 +217,20 @@ def _agent_graph():
     return build_agent_graph(_agent_getters())
 
 
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        return False
+    return True
+
+
+def _known_conversation(conversation_id: str) -> None:
+    """A malformed id (``/conversations/null``) is a 404, like one that isn't theirs."""
+    if not _is_uuid(conversation_id):
+        raise HTTPException(status_code=404, detail="No such conversation")
+
+
 def _conversation_belongs_to_scope(
     conversation_id: str, org_id: str, workspace_id: str | None, user_id: str
 ) -> bool:
@@ -223,7 +238,10 @@ def _conversation_belongs_to_scope(
 
     The owner check makes a conversation personal. A NULL ``user_id`` (rows from
     before the column) stays resumable in scope: no owner can be invented.
+    A malformed id belongs to nothing (404 for the caller, never a database error).
     """
+    if not _is_uuid(conversation_id):
+        return False
     with get_connection() as conn:
         row = conn.execute(
             "SELECT 1 FROM conversations WHERE id = %s AND org_id = %s "
@@ -836,6 +854,7 @@ def get_conversation_route(
 
     404 on nothing: not theirs and gone must look the same.
     """
+    _known_conversation(conversation_id)
     turns = conversation_store.get_conversation_turns(
         conversation_id=conversation_id,
         org_id=session.org_id,
@@ -868,6 +887,7 @@ def delete_conversation_route(
     session: SessionClaims = Depends(get_session),
 ):
     """Delete a chat now; turns and attachments cascade."""
+    _known_conversation(conversation_id)
     if not conversation_store.delete_conversation(
         conversation_id=conversation_id,
         org_id=session.org_id,
@@ -886,6 +906,7 @@ def update_conversation_route(
     session: SessionClaims = Depends(get_session),
 ):
     """Rename (``title``; blank resets to the first question) or pin (``pinned``)."""
+    _known_conversation(conversation_id)
     kwargs: dict = {}
     if "title" in body:
         if body["title"] is not None and not isinstance(body["title"], str):
@@ -968,13 +989,12 @@ DEEP_SUGGESTION = (
 
 def _small_talk(result, decision, org_id: str, workspace_id: str | None, question: str, chart_mode: bool):
     """The result answered as conversation ("hi", "what can you do?"), or None.
-    Only a message the gate refused, outside Chart mode, and never one withheld
-    for access: those keep their refusal (``rag.small_talk``)."""
-    score = getattr(result, "top_score", None)
+    Only a refusal (at the gate, or by the answer prompt: "hi" can clear the gate
+    against a loosely similar page), outside Chart mode, never one withheld for
+    access: those keep their refusal (``rag.small_talk``)."""
     if (getattr(result, "grounded", True) or getattr(result, "access_restricted", False)
             or getattr(result, "live_withheld", False) or chart_mode
-            or getattr(decision, "reason", None) in NOT_CHART_GAPS
-            or (score is not None and score >= RagSettings.from_env().similarity_threshold)):
+            or getattr(decision, "reason", None) in NOT_CHART_GAPS):
         return None
     from ..agent.routing import _connected_providers
     from ..rag.access_notice import _PROVIDER_LABELS
@@ -1169,7 +1189,7 @@ def _done_event(conversation_id: str | None, question: str, payload: dict) -> st
     if payload.get("grounded") and cited and all(
             isinstance(c, dict) and c.get("provider") == "handbook" for c in cited):
         # Answered from saved colleague answers only: credit them, not the routed tool.
-        payload = {**payload, "source": "handbook", "agent": "handbook"}
+        payload = {**payload, "source": "handbook", "agent": "handbook", "connected_providers": None}
     if payload.get("source") == "chat":   # small talk: Handbook itself, no tool
         payload = {**payload, "agent": "chat"}
     if conversation_id:

@@ -290,7 +290,7 @@ function ConnectionsPageInner() {
   const linkedCount = connections.length;
   const needsAttention = PROVIDERS.filter((p) => {
     const c = connections.find((x) => x.provider === p);
-    if (!c) return true;
+    if (!c) return false;   // not connected is a choice, not a problem
     if (p === "google" && !c.source_config?.folder_id) return true;
     if (p === "slack" && !c.source_config?.channel_ids?.length) return true;
     return Boolean(changesById[c.id]?.has_changes);

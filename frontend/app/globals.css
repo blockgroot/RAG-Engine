@@ -823,6 +823,7 @@ tr:hover td { background: color-mix(in srgb, var(--accent-soft) 45%, transparent
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   box-shadow: 0 0 0 3px var(--accent-glow), var(--shadow-lift);
 }
+.chat-composer-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-composer-input {
   flex: 1;
   min-width: 0;
@@ -1380,7 +1381,7 @@ a.cite-ref:hover sup, a.cite-ref:focus-visible sup { text-decoration: underline;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.answer-source-app { color: var(--ink-muted); }
+.answer-source-app { color: var(--ink-muted); white-space: nowrap; flex-shrink: 0; }
 .answer-source-app::before { content: "·"; margin: 0 0.35rem; }
 .answer-sources a:hover .answer-source-title { color: var(--accent-strong); text-decoration: underline; }
 
@@ -6068,6 +6069,7 @@ a.people-card:hover { color: inherit; }
 .talk-grid3 h2 { font-size: 1rem; margin-bottom: 0.35rem; }
 .talk-nav {
   display: flex;
+  flex-wrap: wrap;   /* a dot per slide: on a phone "All slides" ran off screen */
   align-items: center;
   gap: 0.75rem;
   max-width: 72rem;
@@ -6086,6 +6088,7 @@ a.people-card:hover { color: inherit; }
 .talk-ghost { margin-left: auto; }
 .talk-dots {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.35rem;
   list-style: none;
   margin: 0;
@@ -10452,7 +10455,7 @@ button.ask-scope:hover { text-decoration: underline; text-underline-offset: 3px;
 }
 .room-faces i:first-child { margin-left: 0; }
 .room-faces span { margin-left: 0.5rem; font-size: 0.82rem; font-weight: 650; color: var(--ink-muted); }
-.room-nav { display: flex; gap: 0.25rem; padding: 0.55rem 1.4rem 0.75rem; border-top: 1px solid #edf2f0; overflow-x: auto; }
+.room-nav { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.55rem 1.4rem 0.75rem; border-top: 1px solid #edf2f0; }  /* wraps: a scrolled-off tab was never found */
 .room-nav a {
   padding: 0.38rem 0.85rem; border-radius: 999px; font-size: 0.8rem; font-weight: 650;
   color: var(--ink-muted); text-decoration: none; white-space: nowrap; transition: background 0.2s, color 0.2s;

@@ -8,14 +8,17 @@ hosted leaves them unset, so there the own app is required.
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 from dataclasses import dataclass, replace
 
 from ..config.settings import GoogleSettings, SlackSettings
-from ..core.exceptions import ConfigurationError
+from ..core.exceptions import ConfigurationError, EncryptionError
 from ..db.connection import get_connection
 from ..security import decrypt, encrypt
+
+logger = logging.getLogger(__name__)
 
 OWN_APP_PROVIDERS = ("google", "slack")
 
@@ -167,18 +170,35 @@ def slack_settings(org_id: str | None) -> SlackSettings:
     return settings
 
 
+def _app_settings(org_id: str, provider: str):
+    return google_settings(org_id) if provider == "google" else slack_settings(org_id)
+
+
 def has_app(org_id: str, provider: str) -> bool:
-    """Whether this company can sign in to ``provider`` at all."""
-    settings = google_settings(org_id) if provider == "google" else slack_settings(org_id)
+    """Whether this company can sign in to ``provider`` at all. An app whose secret
+    cannot be decrypted (the encryption key changed) cannot sign anyone in."""
+    try:
+        settings = _app_settings(org_id, provider)
+    except EncryptionError:
+        logger.warning("org app secret unreadable (org %s, %s)", org_id, provider)
+        return False
     return bool(settings.client_id and settings.client_secret)
 
 
 def missing_app_reason(org_id: str, provider: str) -> str | None:
-    """Why a ``provider`` connection cannot work: its company has no app.
+    """Why a ``provider`` connection cannot work: its company has no app, or one
+    that can no longer be read. A list that asks never fails on it.
 
     A row is flagged only when its token is next used, so lists showed it healthy.
     """
-    if provider not in OWN_APP_PROVIDERS or has_app(org_id, provider):
+    if provider not in OWN_APP_PROVIDERS:
+        return None
+    try:
+        settings = _app_settings(org_id, provider)
+    except EncryptionError:
+        return (f"Your company's {_NAMES[provider]} app can't be read (the server's encryption "
+                "key changed). Enter it again under Sources, then reconnect.")
+    if settings.client_id and settings.client_secret:
         return None
     return f"Set up your company's own {_NAMES[provider]} app under Sources, then reconnect."
 

@@ -231,6 +231,18 @@ def redis_url():
 
 
 @pytest.fixture(autouse=True)
+def _no_leftover_call_cap():
+    """A test that runs a question in this thread (Slack's handler) sets the
+    per-question model-call cap and never clears it; later tests then shared one
+    question's 40 calls. Production sets it per request context or thread."""
+    from app.llm.openai_provider import _CALLS
+
+    token = _CALLS.set(None)
+    yield
+    _CALLS.reset(token)
+
+
+@pytest.fixture(autouse=True)
 def _no_small_talk_model(monkeypatch):
     """A refused test question keeps its refusal: the small-talk check would
     otherwise call a real model (`rag.small_talk`; its own tests use the real one)."""
