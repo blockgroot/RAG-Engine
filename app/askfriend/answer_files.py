@@ -75,12 +75,13 @@ def indexed_text(files: list[dict] | None) -> str:
 
 
 def for_review(files: list[dict] | None) -> list[dict]:
-    """The approver's and colleague's view: names, size read, a preview, or why not."""
+    """The approver's and colleague's view: names, size read, the text read (bounded at
+    read time, ``MAX_FILE_CHARS``), or why not."""
     return [{
         "name": f.get("name"),
         "chars": len(f.get("text") or ""),
         "truncated": bool(f.get("truncated")),
-        "preview": (f.get("text") or "")[:2000],
+        "preview": f.get("text") or "",
         "error": f.get("error"),
         "read": "text" in f or "error" in f,
     } for f in files or []]

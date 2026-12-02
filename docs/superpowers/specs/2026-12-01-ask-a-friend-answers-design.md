@@ -57,8 +57,10 @@ still has one suggestion.
    - always by a bell item linking to `/answers/<id>`, which shows the text with the same
      two buttons (email-only colleagues, or no bot in their Slack).
    "Don't share" deletes the stored text.
-4. The approver sees it at the top of "What we couldn't answer" (`/admin/feedback`, or
-   `/workspaces/<id>/feedback`), with a bell item while any wait. **Approve** (text
+4. The approver sees it on its own page, **Colleague answers** (`/admin/answers`, in the
+   admin menu; a space's at `/workspaces/<id>/answers`, linked from the space page for its
+   owner), with a bell item while any wait. The same page lists every live answer (with
+   its files' full text) to remove later. **Approve** (text
    editable) or **Reject**. If an approved answer in the same scope is already very
    close (cosine ≥ 0.85, the reuse threshold), the card says so and Approve can
    replace it.

@@ -356,7 +356,7 @@ def test_bell_tells_the_colleague_and_the_admin(client, world):
     assert any(i["kind"] == "answer" and i["href"] == f"/answers/{aid}" for i in mine)
     client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
     admin = client.get("/notifications", cookies=world["asker_c"]).json()["items"]
-    assert any(i["kind"] == "answer" and i["href"] == "/admin/feedback#answers" for i in admin)
+    assert any(i["kind"] == "answer" and i["href"] == "/admin/answers" for i in admin)
 
 
 def test_the_minute_poll_carries_share_asks_and_reviews(client, world):
@@ -366,7 +366,7 @@ def test_the_minute_poll_carries_share_asks_and_reviews(client, world):
     assert [i["href"] for i in mine] == [f"/answers/{aid}"]
     client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
     admin = client.get("/ask-friend/replies", cookies=world["asker_c"]).json()["items"]
-    assert any(i["kind"] == "answer" and i["href"] == "/admin/feedback#answers" for i in admin)
+    assert any(i["kind"] == "answer" and i["href"] == "/admin/answers" for i in admin)
     assert client.get("/ask-friend/replies", cookies=world["friend_c"]).json()["items"] == []
 
 

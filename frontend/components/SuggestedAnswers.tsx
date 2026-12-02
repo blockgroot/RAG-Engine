@@ -1,11 +1,11 @@
 "use client";
 
 /**
- * Colleagues' answers to questions Handbook couldn't answer, suggested through
- * Ask a friend, for whoever approves this scope: the company's (admin) or a
- * space's (owner). The colleague already agreed to share. Approve indexes it
- * (the text may be edited first); Reject drops it; a live one can be removed.
- * Shown only when there is something here. The bell links with `#answers`.
+ * Colleagues' answers to questions Handbook couldn't answer, saved through Ask a
+ * friend, for whoever approves this scope: the company's (admin, /admin/answers) or
+ * a space's (owner, /workspaces/<id>/answers). The colleague already agreed to share.
+ * Add to Handbook indexes it (the text may be edited, the files left out); Reject
+ * drops it; a live one can be removed. Every file's text is viewable here.
  */
 
 import { useEffect, useState } from "react";
@@ -53,16 +53,11 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
   function load() {
     api.reviewAnswers(workspaceId)
       .then((r) => setAnswers(r.answers))
-      .catch(() => setAnswers([]));
+      .catch(() => { setAnswers([]); setError("Couldn't load the answers. Reload the page, or check you own this space."); });
   }
 
   useEffect(load, [workspaceId]);
 
-  useEffect(() => {
-    if (answers?.length && window.location.hash === "#answers") {
-      document.getElementById("answers")?.scrollIntoView({ block: "start" });
-    }
-  }, [answers]);
 
   async function act(id: string, run: () => Promise<unknown>) {
     setBusy(id);
@@ -81,16 +76,28 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
     }
   }
 
-  if (!answers?.length) return null;
+  if (answers === null) return <p className="muted">Loading…</p>;
+  if (error && !answers.length) return <p className="act-card-error" role="alert">{error}</p>;
+  if (!answers.length) {
+    return (
+      <div className="gap-clear">
+        <div>
+          <b>No colleague answers yet</b>
+          <p className="muted">
+            When Handbook can&rsquo;t answer, people ask a colleague. If the colleague agrees to share
+            their answer, it waits here for you to add it to Handbook.
+          </p>
+        </div>
+      </div>
+    );
+  }
   const waiting = answers.filter((a) => a.status === "awaiting_review");
   const live = answers.filter((a) => a.status === "approved");
 
   return (
-    <section className="room-section gap-section" id="answers" aria-labelledby="answers-title">
-      <h2 className="gap-label" id="answers-title">Answers from colleagues</h2>
-      <p className="gap-rule muted">
-        When Handbook couldn&rsquo;t answer, someone asked a colleague, and the colleague agreed to
-        share their answer. Approve it and Handbook answers the next person who asks, citing them.
+    <section className="room-section gap-section" aria-label="Colleague answers">
+      <p className="hero-facts gap-summary">
+        <b>{waiting.length}</b> waiting for you<span aria-hidden>·</span><b>{live.length}</b> in Handbook
       </p>
       {error && <p className="act-card-error" role="alert">{error}</p>}
       <ul className="gap-list">
@@ -124,12 +131,12 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
                 <div className="gap-actions">
                   <button type="button" className="button button-sm" disabled={busy === a.id || empty}
                           onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text, files: withFiles }, workspaceId))}>
-                    Approve
+                    Add to Handbook
                   </button>
                   {a.similar && (
                     <button type="button" className="button button-secondary button-sm" disabled={busy === a.id || empty}
                             onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text, replace: true, files: withFiles }, workspaceId))}>
-                      Approve and replace the old one
+                      Add and replace the old one
                     </button>
                   )}
                   <button type="button" className="button button-secondary button-sm" disabled={busy === a.id}

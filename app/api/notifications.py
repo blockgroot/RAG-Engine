@@ -85,8 +85,9 @@ def _items_in(org_id: str, workspace_id: str | None, scope: str, href: str,
                     "href": href,
                 }
             )
+    answers_href = feedback_href.replace("/feedback", "/answers")
     return items + _flagged_items(org_id, workspace_id, scope, href) + _review_items(
-        org_id, workspace_id, scope, feedback_href
+        org_id, workspace_id, scope, answers_href
     ) + _gap_items(org_id, workspace_id, scope, feedback_href)
 
 
@@ -203,7 +204,7 @@ def _review_items(org_id: str, workspace_id: str | None, scope: str, href: str) 
         "kind": "answer", "severity": "medium", "provider": "", "scope": scope,
         "title": f"{waiting} suggested answer{'s' if waiting > 1 else ''} to review",
         "detail": "A colleague's answer to a question Handbook couldn't answer. Approve it and Handbook answers it next time.",
-        "action": "Review", "href": f"{href}#answers",
+        "action": "Review", "href": href,
     }]
 
 

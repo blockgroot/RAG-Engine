@@ -58,11 +58,11 @@ def ask_friend_replies(session: SessionClaims = Depends(get_session)) -> dict:
     items = service.reply_items(session.org_id, session.user_id) + _share_items(
         session.org_id, session.user_id)
     if session.role == "admin":
-        items += _review_items(session.org_id, None, "Company", "/admin/feedback")
+        items += _review_items(session.org_id, None, "Company", "/admin/answers")
     for space in list_my_workspaces(session.org_id, session.user_id):
         if space.role == "owner":
             items += _review_items(session.org_id, space.id, space.name,
-                                   f"/workspaces/{space.id}/feedback")
+                                   f"/workspaces/{space.id}/answers")
     return {"items": items}
 
 

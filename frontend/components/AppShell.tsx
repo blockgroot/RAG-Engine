@@ -100,6 +100,16 @@ function IconUpdates() {
   );
 }
 
+function IconAnswers() {
+  // A speech bubble with a tick: a colleague's answer, approved.
+  return (
+    <RailIcon>
+      <path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16h-6.5L6 19.5V16H7a2.5 2.5 0 0 1-2.5-2.5z" {...SOFT} {...LINE} />
+      <path d="m9 10.2 2 2 4-4" {...LINE} />
+    </RailIcon>
+  );
+}
+
 function IconPeople() {
   return (
     <RailIcon>
@@ -345,6 +355,20 @@ export function AppShell({
                   <span className="rail-link-copy">
                     <span className="rail-link-title">People</span>
                     <span className="rail-link-hint">Grow the team</span>
+                  </span>
+                </Link>
+                <Link
+                  href="/admin/answers"
+                  className="rail-link"
+                  data-active={pathname.startsWith("/admin/answers") ? "true" : "false"}
+                  aria-current={pathname.startsWith("/admin/answers") ? "page" : undefined}
+                >
+                  <span className="rail-ico">
+                    <IconAnswers />
+                  </span>
+                  <span className="rail-link-copy">
+                    <span className="rail-link-title">Colleague answers</span>
+                    <span className="rail-link-hint">Saved from Ask a friend</span>
                   </span>
                 </Link>
                 {/* Always shown to admins: this is where they turn Act on. */}
