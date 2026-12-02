@@ -50,6 +50,9 @@ BENCH = Path(os.getenv("BENCH_DIR", "evaluation/reports/bench1"))
 # a different company from that run's answer model, so no model grades itself.
 BASE = os.getenv("BENCH_REVIEW_BASE", "https://generativelanguage.googleapis.com/v1beta/openai").rstrip("/")
 MODEL = os.getenv("BENCH_REVIEW_MODEL", "gemini-3.1-flash-lite")
+#: Request fields a reviewer refuses, e.g. "response_format,temperature" for Claude
+#: (it accepts only json_schema, and newer models reject temperature).
+DROP = {p.strip() for p in os.getenv("BENCH_REVIEW_DROP", "").split(",") if p.strip()}
 MAX_CONTEXT_CHARS = 400_000  # ~120k tokens; marked when cut
 
 PROMPT = """You are reviewing one answer from a company-knowledge assistant. Be strict and literal.
@@ -174,6 +177,7 @@ def _render(messages: list[dict] | None) -> str:
 def _call(http: httpx.Client, prompt: str) -> dict:
     body = {"model": MODEL, "temperature": 0, "response_format": {"type": "json_object"},
             "messages": [{"role": "user", "content": prompt}]}
+    body = {k: v for k, v in body.items() if k not in DROP}
     for attempt in range(30):
         try:
             r = http.post(f"{BASE}/chat/completions", json=body)
@@ -183,6 +187,8 @@ def _call(http: httpx.Client, prompt: str) -> dict:
         if r.status_code == 200:
             text = r.json()["choices"][0]["message"]["content"] or ""
             text = re.sub(r"^```(?:json)?|```$", "", text.strip()).strip()
+            if not text.startswith("{") and "{" in text:   # a line of prose around the JSON
+                text = text[text.index("{"): text.rindex("}") + 1]
             try:
                 return {"verdict": json.loads(text), "usage": r.json().get("usage")}
             except json.JSONDecodeError:

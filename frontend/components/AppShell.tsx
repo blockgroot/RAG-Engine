@@ -220,10 +220,8 @@ export function AppShell({
           <span className="rail-glow rail-glow-a" />
           <span className="rail-glow rail-glow-b" />
         </div>
-        {/* The bell rides the BRAND row, not the foot. Two reasons: a status
-            indicator belongs where the eye starts, not below the navigation
-            it is telling you to use; and the foot is the account area, where
-            a connection warning reads as an account warning. */}
+        {/* The bell sits on the brand row, not the foot: the foot is the account
+            area, where a connection warning would read as an account warning. */}
         <div className="rail-top">
           <Link href={homeHref} className="brand">
             <BrandMark />
@@ -242,15 +240,8 @@ export function AppShell({
             </p>
             {(setupDone || me?.role === "member") && (
               <>
-                {/* Ask STARTS a chat. With the rail's "+ New" gone it is the
-                    one control for that, and Recent Chats below is how you
-                    get back to an existing one.
-
-                    The onClick is required, not belt-and-braces: navigating
-                    from `/chat?c=abc` to `/chat` changes the query but does
-                    not remount the page, and the param effect only fires when
-                    a `c` is PRESENT — so without this the address bar would
-                    lose the id while the old transcript stayed on screen. */}
+                {/* Ask starts a new chat. The onClick is needed: `/chat?c=abc` → `/chat`
+                    does not remount the page, so the old transcript would stay. */}
                 <Link
                   href="/chat"
                   className="rail-link"
@@ -301,11 +292,7 @@ export function AppShell({
               </span>
             </Link>
 
-            {/* Below the destinations, not inside them. Sitting between "Ask"
-                and "Spaces" it split one list of PLACES TO GO in half with a
-                list of things already done, which is most of why the rail read
-                as cluttered — three kinds of thing in one undifferentiated
-                stack. */}
+            {/* Below the destinations, so recent chats don't split the list of places to go. */}
             {(setupDone || me?.role === "member") && <RailChats />}
 
             {showAdmin && (

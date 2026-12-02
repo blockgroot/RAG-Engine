@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -103,7 +103,7 @@ def get(org_id: str, answer_id: str) -> Answer | None:
 
 def _move(org_id: str, answer_id: str, frm: str, to: str, *, where: str = "", params: tuple = (),
           answer: str | None = None, edited: bool = False, decided_by: str | None = None) -> Answer | None:
-    """``frm`` → ``to``, only if it is still ``frm``. Text goes when it ends unshared."""
+    """``frm`` → ``to``, only if it is still ``frm``. Text and files go when it ends unshared."""
     if not _is_id(answer_id):
         return None
     text = "''" if to in ("declined", "rejected", "removed") else ("%s" if answer is not None else "a.answer")
@@ -312,8 +312,8 @@ def _refresh(answer: Answer) -> None:
                  [{"id": f.get("id"), "name": f.get("name"),
                    "error": "The asker's Slack is disconnected, so the file couldn't be read."} for f in files])
     _rows("UPDATE ask_friend_answers a SET answer = %s, files = %s::jsonb WHERE a.id = %s::uuid "
-          f"AND a.status = 'awaiting_friend' RETURNING {_COLS}",
-          (text, json.dumps(files) if files else None, answer.id))
+          f"AND a.org_id = %s AND a.status = 'awaiting_friend' RETURNING {_COLS}",
+          (text, json.dumps(files) if files else None, answer.id, answer.org_id))
 
 
 # -- 2. the colleague agrees ---------------------------------------------------------------
@@ -344,15 +344,16 @@ def _ask_on_slack(answer: Answer, asker_name: str) -> None:
         slack_id = answer.friend_slack
         if not slack_id:
             with get_connection() as conn:
-                row = conn.execute("SELECT email FROM users WHERE id = %s::uuid", (answer.friend_id,)).fetchone()
+                row = conn.execute("SELECT email FROM users WHERE id = %s::uuid AND org_id = %s",
+                                   (answer.friend_id, answer.org_id)).fetchone()
             slack_id = lookup_user_id(token, row[0]) if row else None
             if not slack_id:
                 return
             _rows("UPDATE ask_friend_answers a SET friend_slack = %s WHERE a.id = %s::uuid "
-                  f"RETURNING {_COLS}", (slack_id, answer.id))
+                  f"AND a.org_id = %s RETURNING {_COLS}", (slack_id, answer.id, answer.org_id))
         channel = open_dm(token, slack_id)
         if channel:
-            post_blocks(token, channel, f"Share your answer to {asker_name}'s question?",
+            post_blocks(token, channel, f"{asker_name} would like to save your answer in Handbook",
                         share_blocks(answer, asker_name))
     except Exception:  # noqa: BLE001 - the web path still works
         logger.warning("askfriend: could not ask the colleague on Slack", exc_info=True)
@@ -380,8 +381,8 @@ def share_blocks(answer: Answer, asker_name: str) -> list[dict]:
     """The bot's ask: the question, the colleague's answer as it would be saved, two buttons."""
     reviewer = "the space's owner" if answer.workspace_id else "an admin"
     intro = (f"*{_escape(asker_name)}* asked Handbook “{_escape(answer.question)}” and you answered. "
-             f"Share your answer with {audience(answer.org_id, answer.workspace_id)}, so Handbook can "
-             f"answer the next person who asks? {reviewer.capitalize()} reviews it before anyone sees it.")
+             f"If you share it, Handbook keeps your answer for {audience(answer.org_id, answer.workspace_id)}, "
+             f"so the next person who asks gets it straight away. {reviewer.capitalize()} reviews it first.")
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": intro}}]
     if answer.answer:
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": _quote(answer.answer)[:2900]}})
@@ -500,11 +501,11 @@ def review_count(org_id: str, workspace_id: str | None) -> int:
 
 
 def document_for(answer: Answer):
-    """What is indexed: the question, the colleague's words, who and when."""
+    """What is indexed: the question, the answer and its files, nothing else. Once
+    approved it is the company's answer: no "answered by … through Ask a friend" line,
+    and no editor name for the answer to cite (who answered stays on the review page)."""
     from ..sources.base import SourceDocument
 
-    when = f"{answer.updated_at.day} {answer.updated_at:%b %Y}"
-    note = " (edited by an admin)" if answer.edited else ""
     return SourceDocument(
         external_id=answer.id,
         title=answer.question,
@@ -512,10 +513,8 @@ def document_for(answer: Answer):
             f"Question: {answer.question}",
             f"Answer: {answer.answer}" if answer.answer else "",
             answer_files.indexed_text(answer.files),
-            f"Answered by {answer.friend_name} through Ask a friend, {when}{note}.",
         ) if p),
         last_modified=answer.updated_at,
-        last_editor=answer.friend_name,
     )
 
 
@@ -542,17 +541,17 @@ def approve(session: SessionClaims, workspace_id: str | None, answer_id: str, bo
                      answer=text if edited else None, edited=edited, decided_by=session.user_id)
     if approved is None:
         raise HTTPException(status_code=409, detail="not_open")
-    if not keep_files and approved.files:   # the approver left the files out: they go
-        approved = _rows("UPDATE ask_friend_answers a SET files = NULL WHERE a.id = %s::uuid "
-                         f"RETURNING {_COLS}", (approved.id,))[0]
     from ..ingestion.pipeline import index_document
 
     try:
-        index_document(document_for(approved), session.org_id, provider=PROVIDER,
-                       workspace_id=workspace_id)
-    except Exception as exc:  # noqa: BLE001 - back to the queue, nothing half-done
+        index_document(document_for(approved if keep_files else replace(approved, files=None)),
+                       session.org_id, provider=PROVIDER, workspace_id=workspace_id)
+    except Exception as exc:  # noqa: BLE001 - back to the queue with its files, nothing half-done
         _move(session.org_id, answer_id, "approved", "awaiting_review")
         raise HTTPException(status_code=502, detail="index_failed") from exc
+    if not keep_files and approved.files:   # left out by the approver: dropped once indexed
+        _rows("UPDATE ask_friend_answers a SET files = NULL WHERE a.id = %s::uuid "
+              f"AND a.org_id = %s RETURNING {_COLS}", (approved.id, session.org_id))
     replaced = body.get("replace") is True and approved.similar_to
     if replaced:
         _remove(session, workspace_id, approved.similar_to)

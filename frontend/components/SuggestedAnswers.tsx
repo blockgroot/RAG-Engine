@@ -1,11 +1,9 @@
 "use client";
 
 /**
- * Colleagues' answers to questions Handbook couldn't answer, saved through Ask a
- * friend, for whoever approves this scope: the company's (admin, /admin/answers) or
- * a space's (owner, /workspaces/<id>/answers). The colleague already agreed to share.
- * Add to Handbook indexes it (the text may be edited, the files left out); Reject
- * drops it; a live one can be removed. Every file's text is viewable here.
+ * Colleague answers the colleague already agreed to share, for the scope's approver
+ * (admin: /admin/answers; space owner: /workspaces/<id>/answers). Add indexes the
+ * (editable) text and, unless left out, the files; Reject drops it; a live one can be removed.
  */
 
 import { useEffect, useState } from "react";

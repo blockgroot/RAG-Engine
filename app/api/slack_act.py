@@ -5,9 +5,9 @@ quoted words are in the message (``slack_request``). ``act <request>`` skips
 the check. Either way it is a draft until the asker approves.
 
 * DM: drafts as the person (their ``Viewer``); the card is a DM message.
-* Channel: reads only that channel, as the room (public-only plus the
-channel), so no private document enters the room; the card is ephemeral
-and a post can only reply in the same thread.
+* Channel: drafts from every tool as the ROOM (``surface_viewer``: only what
+every member can open), so no private document enters the room; the card is
+ephemeral and a post can only reply in the same thread.
 
 Each surface has its own admin switch. Approve works only for the asker and
 the payload shown.

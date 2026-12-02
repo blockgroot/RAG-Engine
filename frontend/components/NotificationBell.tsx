@@ -15,7 +15,7 @@ const BRANDS: Record<string, BrandName> = {
   github: "github",
 };
 
-/** An item with no tool behind it (a question gap, a new version). */
+/** An item with no tool behind it (a question gap, a new version, a colleague's answer). */
 function KindIcon({ kind }: { kind: Notification["kind"] }) {
   const d =
     kind === "update"
@@ -49,14 +49,13 @@ function readDismissed(): Set<string> {
   }
 }
 
-/** How often a colleague's reply is looked for while the tab is visible. */
 /** Polled each minute (`/ask-friend/replies`): replies, share asks, answers to approve. */
 const ASK_FRIEND_KINDS = new Set<Notification["kind"]>(["reply", "answer"]);
 const REPLY_POLL_MS = 60_000;
 
 export function NotificationBell() {
   const [rest, setRest] = useState<Notification[]>([]);
-  /** Ask a friend replies, refreshed on their own (light) poll. */
+  /** Ask a friend lines (replies, answers), refreshed on their own light poll. */
   const [replies, setReplies] = useState<Notification[]>([]);
   const all = [...replies, ...rest];
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
@@ -136,7 +135,7 @@ export function NotificationBell() {
     };
   }, []);
 
-  // A colleague's reply shows up within a minute while the tab is open, and at
+  // Ask a friend lines show up within a minute while the tab is open, and at
   // once on coming back to it. Paused while hidden.
   useEffect(() => {
     let live = true;

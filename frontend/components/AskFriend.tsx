@@ -416,7 +416,7 @@ function SaveAnswer({
         <strong>Save {sent.to_name}&apos;s answer</strong>
         <span>
           So Handbook can answer the next person who asks. Use their words; you can
-          trim them. {sent.to_name} is asked to agree, then an admin reviews it.
+          trim them. {sent.to_name} is asked to agree, then it is reviewed (by an admin, or the space&apos;s owner).
         </span>
       </div>
       <textarea className="input ask-friend-message" value={text} rows={5} maxLength={4000}

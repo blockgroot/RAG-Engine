@@ -24,7 +24,7 @@ def build_dataset_adapters(settings: DocTablesSettings | None = None) -> list[Da
 def build_upload_text_adapter(llm, settings: DocTablesSettings | None = None) -> DatasetAdapter:
     """The text adapter for a read made while someone waits in Chart mode (an
     uploaded file, a named page): the interactive model, not gated on
-    ``text_enabled``, and the looser figures check (``wants_for_chart``)."""
+    ``text_enabled``, and the looser figures check (``MIN_CHART_NUMBERS``)."""
     from .text_adapter import TextAdapter
 
     settings = settings or DocTablesSettings.from_env()

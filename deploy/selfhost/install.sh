@@ -37,10 +37,17 @@ EOF
 fi
 
 # Everything below runs with the .env you filled in.
+# What sending email needs depends on EMAIL_SENDER (smtp when empty). An SMTP
+# username and password are optional: some relays need no sign-in.
+case "$(get_env EMAIL_SENDER)" in
+  ""|smtp)  email_keys="EMAIL_SMTP_HOST EMAIL_SMTP_FROM" ;;
+  sendgrid) email_keys="EMAIL_SENDGRID_API_KEY EMAIL_SMTP_FROM" ;;
+  resend)   email_keys="EMAIL_RESEND_API_KEY EMAIL_SMTP_FROM" ;;
+  *) fail "EMAIL_SENDER in .env must be smtp (or empty), sendgrid or resend." ;;
+esac
 missing=()
 for key in HANDBOOK_VERSION HANDBOOK_DOMAIN HANDBOOK_COMPANY HANDBOOK_ADMIN_EMAIL \
-           LLM_API_KEY EMBEDDING_API_KEY EMAIL_SMTP_HOST EMAIL_SMTP_USERNAME \
-           EMAIL_SMTP_PASSWORD EMAIL_SMTP_FROM POSTGRES_PASSWORD AUTH_JWT_SECRET \
+           LLM_API_KEY EMBEDDING_API_KEY $email_keys POSTGRES_PASSWORD AUTH_JWT_SECRET \
            AUTH_ENCRYPTION_KEYS; do
   [ -n "$(get_env "$key")" ] || missing+=("$key")
 done

@@ -119,7 +119,7 @@ def test_suggest_agree_approve_indexes_it_and_every_tool_finds_it(client, world)
     vector = _Embedder().embed([QUESTION])[0]
     hits = build_vector_store().query(world["org"], vector, top_k=3, source_provider="notion")
     assert hits and hits[0].source_provider == "handbook" and "Ravi" in hits[0].content
-    assert "Answered by Priya" in hits[0].content
+    assert "Priya" not in hits[0].content and "Ask a friend" not in hits[0].content   # answered directly
 
 
 def test_admin_edit_is_kept_and_marked(client, world):
@@ -426,7 +426,8 @@ def test_a_space_offer_names_the_space(world, slack_reads):
     row = answers.get(world["org"], turn_meta(cid)["ask_friend_sent"]["answer_id"])
     assert row.workspace_id == ws
     text = answers.share_blocks(row, "Sana")[0]["text"]["text"]
-    assert "everyone in the Finance space" in text and "The space's owner reviews it" in text
+    assert "everyone in the Finance space" in text and "The space's owner reviews it first" in text
+    assert "?" not in text.split("”")[-1]          # one choice: the buttons, not a question too
 
 
 # -- files in the reply ------------------------------------------------------------------

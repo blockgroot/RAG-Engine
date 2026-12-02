@@ -34,10 +34,12 @@ Slack and GitHub apps are created from templates in `apps/`. `install.sh` writes
 5. In Slack's app settings, open **Event Subscriptions** and press **Retry** next to the Request URL. It should show **Verified**.
 6. In Handbook: **Sources → Slack → Connect**, then pick the channels to sync. If Slack asks which workspace, choose the one you created the app in: the app can only be installed there.
 7. To ask the bot in a channel, invite it there (`/invite @Handbook`). The bot answers only people whose **Slack email belongs to a Handbook account**; anyone else is told to ask an admin for an invite (**People → Invite someone**, with the email they use in Slack).
+   - In a channel, the bot answers from what **every member** of that channel can open, in every connected tool, and says so under the reply when something was left out.
+   - In a DM it answers as the person. DMs are open to the whole company only when Slack is connected company-wide in **Sources**; with Slack connected only in spaces, only those spaces' members can DM it.
 
 Slack calls Handbook at its public address for events and buttons, so the bot works only when Handbook is reachable from the internet.
 
-**Slack app created before Ask a friend's reply notifications (1 Dec 2026)?** Add them to the app you already have:
+**Slack app created from an install package of version 0.4.1 or earlier?** Ask a friend needs more of it. Add these to the app you already have:
 1. In Slack's app settings, **OAuth & Permissions → User Token Scopes**: add `im:history` and `files:read` (and `chat:write`, `im:write`, `users:read`, `users:read.email` if missing).
 2. **Event Subscriptions → Subscribe to events on behalf of users**: add `message.im` → **Save Changes**.
 3. If Slack shows a banner asking to reinstall the app, press it. Nobody reconnects Slack in Handbook; people sign in for Ask a friend the first time they send by Slack.
@@ -49,6 +51,8 @@ Slack calls Handbook at its public address for events and buttons, so the bot wo
 - The interactivity address, for Agent mode's approval buttons and Ask a friend's **Share** / **Don't share**.
 - DMs to the bot turned on.
 - **Token rotation off.** Leave it off: Handbook keeps the bot's token, which does not expire.
+
+**Ask a friend with Slack.** When Handbook cannot answer, a person can send a note about their chat to one colleague. By Slack, the note goes as a DM from the person's own account: the first time, they press **Connect Slack** and sign in to your workspace (the one connected in Sources). When the colleague replies, the bell tells the asker, and the bot offers the colleague **Share** / **Don't share**. A shared answer, with any files in the reply, waits on **Colleague answers** (sidebar) until an admin (or, for a space, its owner) approves it; Handbook then uses it to answer the next person who asks. Notes sent by email work without Slack, but their replies are not tracked.
 
 ---
 
@@ -167,11 +171,13 @@ Notion has no app template.
 
 **Live updates (optional, recommended)**
 4. In the integration's **Webhooks** tab, add the subscription URL `https://<domain>/api/webhooks/notion` and select the page and database events.
-5. Notion sends a verification token to Handbook, which writes it to its log:
+5. Notion sends a verification token to Handbook, which keeps it encrypted (it is never written to the log). Show it with:
    ```sh
-   docker compose logs api | grep "notion webhook: verification token"
+   docker compose exec api python scripts/notion_webhook_token.py
    ```
-6. Paste the token into Notion's **Verify** form, and also into `.env` as `NOTION_WEBHOOK_VERIFICATION_TOKEN`. Then run `docker compose up -d`.
+6. Paste the token into Notion's **Verify** form. Nothing else is needed: Handbook checks every event against it.
+
+The first token received is kept. To register the subscription again, clear it first with `docker compose exec api python scripts/notion_webhook_token.py --reset`. If you set `NOTION_WEBHOOK_VERIFICATION_TOKEN` in `.env`, that value is used instead of the stored one.
 
 Without live updates, Notion is synced on a schedule.
 
@@ -210,7 +216,11 @@ Agent mode lets people ask Handbook to do things in a tool, such as post a Slack
 - **Slack, Google and GitHub:** Agent mode uses the apps above, through the second address you added to each. Nothing more to set up.
 - **Notion and Linear:** Agent mode signs people in through Notion's and Linear's own hosted servers. No extra app is needed.
 
-Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first, then tool by tool.
+Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first, then tool by tool. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. Asking for an action from Slack (`agent …` in a DM or a channel) has its own switches on the same page.
+
+## Your company's own Google and Slack app (optional)
+
+**Sources** also lets an admin enter a Google or Slack app there instead of in `.env`. A self-hosted install does not need this: the apps in `.env` are enough. If you do enter one, it replaces the `.env` app for your company, and every connection to that tool must be connected again (a sign-in belongs to the app that issued it). A Slack app entered there uses its own events and interactivity addresses, which **Sources** shows.
 
 ## If something does not connect
 

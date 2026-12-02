@@ -205,7 +205,7 @@ class OpenAICompatProvider(LLMProvider):
             self._extra_body = _LEARNED_EXTRAS.get(
                 _learned_key(base_url, model, self._extra_body), self._extra_body)
         #: May ``extra_body`` be DROPPED if the endpoint rejects it? True only for
-        #: per-vendor workarounds (NVIDIA's field 400s on most of its models).
+        #: per-vendor reasoning-off fields (``routed._PRESET_EXTRA_OPTIONAL``).
         #: False for OpenRouter: its extras carry ``data_collection: "deny"``, so
         #: the request must FAIL rather than reach a training provider.
         self._extra_body_optional = bool(extra_body_optional)

@@ -1,11 +1,12 @@
-# Product Status — November 13, 2026
+# Product Status — December 2, 2026
 
 > **The canonical source of truth for what Handbook does today.** Product behavior verified
 > against `5901c13` (PR #44, 1 Oct 2026). Charts (§4, §5, §12) updated against `783da74`
 > (13 Oct 2026), after open-ended charts (PR #45) and the chart fixes (PR #50–#52) merged.
 > Brought up to date with `main` at `b4e129c` (13 Nov 2026): everything that was on a branch in
 > §12 has merged; those features are now in §2–§9, labelled **Merged** where no live walkthrough
-> is recorded.
+> is recorded. Checked again against `main` at `a97991c` (PR #78, 1 Dec 2026) and the open branch
+> `feat/ask-friend-thread-replies` (PR #79) on 2 Dec 2026; what is only on that branch says so.
 > Design reasoning lives in `CLAUDE.md`; decision history in git.
 >
 > **Keep it fresh:** whoever ships, verifies or blocks a feature updates this file in the same
@@ -58,12 +59,13 @@ rights, §11) or on an open pull request (§12).
 | Ask | Grounded answers with sources, honest refusals, follow-ups, whole-space summaries, web search for outside topics, choice of AI model | Live |
 | Chat | Private chat history in the left rail, linkable chats, rename, pin, delete | Live (rename and pin: Merged 12 Nov) |
 | Files | Upload PDF, Word, Excel, CSV, TSV, text, Markdown, JSON files into a chat; stored in Cloudinary, or in Postgres without it; their tables and figures can be charted | Live |
-| Charts | Chart mode: charts from tool activity, from tables and paragraph figures inside documents, and from uploaded files; ECharts on the web, PNG in Slack | Live |
+| Charts | Chart mode: charts from tool activity, from tables and paragraph figures inside documents, and from uploaded files; ECharts on the web, PNG in Slack; GitHub charts count only repos the viewer may read | Live |
 | Second Brain | Knowledge graph across tools, live re-reads of current state, personal memory | Live |
 | Spaces | Private areas with their own members and tools | Live |
 | Slack | Ask the bot in channels and DMs; charts as images with a link to the interactive chart | Live |
 | Reports | Scheduled reports by email | Live |
 | Feedback | Thumbs with reasons; automatic documentation-gap list for admins | Live |
+| Ask a friend | Send an unanswered question, with an AI-drafted note, to one colleague; save their reply for everyone after review | Merged (PR #75, #78); reply offers, files and the Colleague answers page on PR #79, not merged |
 | Access | Company and space isolation; per-document access for Drive, Slack, Linear; per-repo for GitHub; charts follow access | Live / staging-verified (§6) |
 | Freshness | Instant updates from Slack, Linear, Notion and Drive, plus an hourly re-check | Live |
 | Security | Prompt-injection defense, link provenance, safety model, encrypted tokens, magic-link sign-in | Live |
@@ -79,19 +81,19 @@ rights, §11) or on an open pull request (§12).
 | Grounded Q&A | Retrieves the most relevant passages (vector + keyword search, re-ranking a pool of 40) and answers only from them | Live | Golden-set evaluation in CI; unit suite | Very broad questions in company-wide Ask use ranked passages, not every document |
 | Relevance gate + strict prompt | Refuses before calling the AI when nothing is close enough; the prompt refuses when passages don't answer | Live | `tests/test_grounding.py`, golden set | Threshold 0.35, calibrated on a small sample |
 | Routing | Picks which tool answers by comparing the question to each tool's content; a named tool or repo wins | Live | `tests/test_agent_routing.py` | A misroute costs a refusal, never a wrong answer |
-| Follow-ups and memory of the conversation | Rewrites "what about dental?" into a full question; summarises long chats | Live | `tests/test_conversation*.py` | — |
+| Follow-ups and memory of the conversation | Rewrites "what about dental?" into a full question; older turns folded into a running summary (background model); reuse, reshape and two earlier turns under access checks (§12). Chats are named by their first question or a rename, never by the model | Live (follow-up work: Merged 20–23 Nov) | `tests/test_conversation*.py`, `tests/test_reuse.py`, `tests/test_reshape.py`, `tests/test_answer_turns.py` | — |
 | Whole-space summaries | "Summarise everything discussed here" reads the whole channel or space | Live | `tests/test_whole_scope_read.py` | Capped at 120 passages / 60k characters; oldest dropped first |
 | Web search | For external topics only, clearly labelled; sends only words the user typed | Live | `tests/test_websearch.py`, `tests/test_outbound_query.py` | DuckDuckGo; one search per question |
 | Model choice / company's own model | Claude Haiku 5.5 only, the default (19 Nov; Sonnet was offered 11–18 Nov); admins paste the company's key (14 provider presets), and every chat model that key lists appears in the chat menu, searchable (20 Nov); Admin › Model lists them all, searchable and scrolling, and the admin turns on which the menu offers (a key with over 20 starts with none on; kept across a refresh); the menu shows Handbook, then Company, one line per model (30 Nov); background work runs on the aux model | Live | `tests/test_model_selection.py`, `tests/test_llm_adapters.py`, `tests/test_company_models.py` | — |
 | Chat history | Recent chats in the rail, `?c=` links, rename, pin, delete; each chat private to its owner | Live (rename and pin: Merged 12 Nov) | `tests/test_conversation_history.py`; UI checked by hand (30 Sep) | No automated browser test |
 | File uploads | Files join retrieval for the chat they're in | Live | `tests/test_attachment*.py` | No images; no reusable file library |
-| Charts | The AI fills in a request; code checks it and SQL adds up stored rows. The AI never produces a number | Live | `tests/test_insights_*.py`, `tests/test_doctables*.py`, `npm run check:charts` | GitHub charts are space-level; figures are charted only when a sentence states them (§4) |
+| Charts | The AI fills in a request; code checks it and SQL adds up stored rows. The AI never produces a number | Live | `tests/test_insights_*.py`, `tests/test_doctables*.py`, `npm run check:charts` | Figures are charted only when a sentence states them (§4) |
 | Spaces | Private sub-workspaces; members see only their space's content | Live | `tests/test_workspaces.py`, `tests/test_isolation.py` | — |
-| Ask in Slack | Channel answers in a thread from that channel only; DMs answer as the person; charts as PNG images | Live | `tests/test_slack_bot.py`, `tests/test_slack_chart_upload.py` | No thumbs in Slack (gaps are still logged); Slack charts are static images |
+| Ask in Slack | Channel answers in a thread, reading every tool as the channel's room (only what every member can open; merged 18 Nov, PR #70); DMs answer as the person; charts as PNG images | Live | `tests/test_slack_bot.py`, `tests/test_slack_chart_upload.py` | No thumbs in Slack (gaps are still logged); Slack charts are static images |
 | Scheduled reports | Daily/weekly/monthly, saved in-app, email notification; the list shows each schedule's latest (five schedules, then Show all) and a report page steps through every run with Previous / Next and a date list (30 Nov) | Live | `tests/test_scheduler_*.py`, `tests/test_api_schedulers.py`; emails verified live (30 Sep) | Reports describe current content, not diffs |
 | Feedback and gaps | Thumbs with reasons; refusals logged automatically; grouped by meaning into topics; company topics open from a bell alert (`/admin/feedback`, not in the sidebar), a space's on its page for its owner | Live 15 Oct | `tests/test_feedback.py`, `tests/test_gap_topics.py` | Grouping: embeddings pick candidates (similarity 0.40+), the background model decides; checked on a made-up set, not yet on real questions |
-| Ask a friend | On "No answer found", Handbook drafts a note about the chat; you check or edit it and send it with your question to one colleague in your space, by a Slack DM from your own account (one-time "Connect Slack") or email (Reply-To you). When they reply on Slack, the bell says so with a link to the reply, and the colleague is offered at once to share their answer with the company (or the chat's space): Share on the bot's Slack DM or the web (files in the reply go too: read once they share, reviewed, indexed on approval), then the admin or space owner approves, and Handbook then answers it, citing them. Private content needs a tick; a failed send can be retried or moved to email | Built 23 Nov; replies and saved answers 1 Dec (branch `feat/ask-friend-replies`) | `tests/test_ask_friend_*.py` | Email replies not tracked; replies watched 7 days; web chat only; 20 a day per person; needs the Slack app's `im:history` user scope and `message.im` user event (everyone signs in to Slack again) |
-| Notification bell | Expired or unscoped connections, topics 3+ people couldn't get answered (or 2+ marked wrong) in 14 days, documents the guard leaves out (opening the page itself), and self-hosted releases, shown to whoever can fix them; dismiss one or clear all (12 Nov) | Live (gap alerts: 15 Oct) | `tests/test_notifications.py`, `tests/test_gap_topics.py` | A dismissal is kept per browser |
+| Ask a friend | On "No answer found", Handbook drafts a note; you edit it and send it with your question to one colleague, by Slack DM from your own account or email (Reply-To you). A Slack reply shows in the bell; with the colleague's yes and the admin's or space owner's approval, the answer is saved and Handbook answers it directly (§12) | Merged 23 Nov (PR #75) and 1 Dec (PR #78); offer on reply, files and Colleague answers page on PR #79, not merged | `tests/test_ask_friend_*.py` | Web chat only; email replies not tracked; replies watched 7 days; offers expire after 14 days; 20 a day per person; Slack app needs user scopes `im:history`, `files:read` and user event `message.im` |
+| Notification bell | Expired or unscoped connections, topics 3+ people couldn't get answered (or 2+ marked wrong) in 14 days, documents the guard leaves out (opening the page itself), Ask a friend ("<colleague> replied" with a link to the reply, checked every minute; a colleague asked to save their answer; suggested answers to review), and self-hosted releases, shown to whoever can fix them; dismiss one or clear all (12 Nov) | Live (gap alerts: 15 Oct) | `tests/test_notifications.py`, `tests/test_gap_topics.py` | A dismissal is kept per browser |
 | Knowledge graph | Who worked on what across tools; one answer can span tools | Live | `tests/test_graph_*.py` | — |
 | Live tool reads | Re-reads a Linear issue, Drive file or Notion page when the question is about current state | Live | `tests/test_live_tools.py`; Notion and Drive verified on staging | Slack reader kept off (Slack's rate tier) |
 | Personal memory | Remembers a few facts a person states; Undo; manage on `/account` | Live | `tests/test_personal_memory.py` | Web chat only; no memory-free private chat mode |
@@ -142,7 +144,8 @@ rights, §11) or on an open pull request (§12).
   - **Tool activity** (`activity_facts`): 12 measures (Notion and Drive changes; GitHub commits,
     pull requests, reviews, lead time; Linear issues, states, cycle time; Slack conversations;
     Forms sentiment) plus any simple field a tool returns, discovered per space. GitHub is read
-    fresh when a chart asks for it. GitHub charts are still space-level, not per person.
+    fresh when a chart asks for it, and a GitHub chart counts only repositories the viewer may
+    read (`access.visible_repo_names`, merged 18 Nov).
   - **Tables in documents** (`doc_tables`, `doc_table_rows`): Notion tables and inline
     databases, Docs, Sheets, Excel, CSV and Word tables, saved as rows at sync with no AI. A
     workbook is read tab by tab; tabs with the same header are one table with a `Tab` column.
@@ -207,9 +210,9 @@ rights, §11) or on an open pull request (§12).
 |---|---|---|---|---|---|
 | **Notion** | Pages shared with the integration, including nested blocks | OAuth (public integration) | **Per space only.** Everyone in the space can get answers from every shared page | Notion's API exposes no page sharing (§11) | Live; push verified on staging 1 Oct |
 | **Google Drive** | Docs, PDFs, Word files, Google Sheets, Excel and CSV in one chosen folder | Google OAuth (`drive.readonly`, `documents.readonly`) through the company's own Google app | **Per file**, from Drive's own sharing: people, whole domain, anyone-with-link. Unreadable sharing falls back to the connected account only. Removals apply on the next sync | Groups need an admin (§11) | Per-file sharing verified live 30 Sep; push verified on staging 1 Oct |
-| **Slack** | Threads in channels an admin picks; the bot in channels and DMs | Slack OAuth (bot scopes incl. `chat:write`) through the company's own Slack app | **Per channel**: public channels open to the space; private channels only to members. A channel reply searches every tool, using only what every member of that channel can open | Short one-liners under 15 characters are not indexed | Private-channel access and push verified on staging 1 Oct |
+| **Slack** | Threads in channels an admin picks; the bot in channels and DMs | Slack OAuth (bot scopes incl. `chat:write`) through the company's own Slack app; Ask a friend adds a per-person user sign-in (`slack_user`: `im:history`, `files:read` and others) | **Per channel**: public channels open to the space; private channels only to members. A channel reply searches every tool, using only what every member of that channel can open | Short one-liners under 15 characters are not indexed | Private-channel access and push verified on staging 1 Oct |
 | **Linear** | Issues with status, assignee, team, priority, labels, comments | Linear OAuth (`read` scope) | **Per team**: public teams open to the space; private and restricted teams only to members, workspace admins and anyone an issue was shared with | Private teams untestable without the Business plan (§11) | Public teams and push verified on staging 1 Oct |
-| **GitHub** | Commits, pull requests, reviews, branches, READMEs, read live; nothing stored | GitHub App installation | **Per repository**: public repos open to the space; private repos only for people whose linked GitHub account can open them | Members must link GitHub; charts built from GitHub activity are still space-level | Verified in production 1 Oct |
+| **GitHub** | Commits, pull requests, reviews, branches, READMEs, read live; nothing stored | GitHub App installation | **Per repository**: public repos open to the space; private repos only for people whose linked GitHub account can open them | Members must link GitHub; a GitHub chart counts only repos the viewer may read | Verified in production 1 Oct |
 | **Google Forms** | Sentiment of chosen surveys, never searchable | Same Google connection, extra scope | Admins and space owners only; groups under 5 responses hidden | Never run on a real form; the survey picker was removed from Sources (11 Nov) | Automated tests only |
 
 **How access is enforced.** Every document stores who may read it, captured from the tool at
@@ -250,7 +253,8 @@ reconnect, because a token belongs to the app that issued it. A company's Slack 
   is uploaded as a PNG (needs `files:write`; without it the numbers are written as text) with an
   **Open interactive chart** link that re-asks the question in the web app under the clicker's
   own access. A DM charts what the person can open, trying their other spaces if needed; a
-  channel charts that channel only, and its link opens the channel's space.
+  channel charts any tool as its room (only what every member can open), and its link opens the
+  channel's space. An answer that left out something only some members can open says so under it.
 - **Hourly re-check** of every tool, driven by an external tick, catches anything a webhook
   missed.
 
@@ -329,9 +333,13 @@ scored by the safety model; the answer fact-checker is off (§11).
   GitHub account", or "ask me in a direct message", depending on the reason.
 - **Account page:** sign-in email (change with confirmation), linked GitHub account, personal
   memory.
-- **Admins:** Sources (connect, choose folders and channels, who-can-see notes), feedback and
-  gaps (Feedback in the sidebar: unanswered questions, refused charts, figure reading), the
-  needs-attention bell, model settings, people.
+- **Admins:** Sources (connect, choose folders and channels, who-can-see notes), Model (the
+  company's key, which of its models the menu offers, its limits), People, Colleague answers (PR
+  #79), Actions, and Updates (self-hosted). Unanswered topics open from the bell ("What we couldn't
+  answer", `/admin/feedback`, not in the sidebar).
+- **Ask a friend** (web chat): under "No answer found", a button opens a panel with a drafted
+  note to check and edit, a colleague picker, and Slack or email; after sending, "Sent to <name>
+  via Slack ✓", then "<name> replied on Slack · View in Slack", and "Save the answer for everyone".
 - **Public site** (6 Nov 2026, Live once deployed; checked locally in a browser): the home page
   shows the product as it is (mode figures, admin controls, a section on each company's own
   Google and Slack app), and a **Deployment** page (`/deployment`, in the site nav) explains
@@ -428,7 +436,6 @@ access; automatic hourly sync; instant updates from Slack, Linear, Notion and Dr
 | Linear instant updates for private teams | Unknown | Linear's docs do not say whether an app webhook covers private teams | External (undocumented) | Settle on a Business-plan workspace; until then those changes arrive through the hourly re-check |
 | Linear instant updates for existing tenants | Needs action | An OAuth-app webhook is created only when a workspace authorizes after it is enabled | External | Each tenant reconnects Linear once |
 | GitHub private repos | Live (verified in production 1 Oct) | Each member must link their GitHub account; unlinked members get public repos only | Product rule | Members link GitHub |
-| GitHub in charts | Limitation | Charts built from GitHub activity are space-level, not per person | Not built | Filter GitHub facts by the asker's visible repos |
 | Interactive charts in Slack | Not possible | Slack messages cannot run scripts, so a chart is a PNG plus a link to the web app | External (Slack platform) | — |
 | Figures in paragraphs | Limitation | A figure is charted only when a sentence states it with its label; implied or computed figures are skipped | Decided | — |
 | Google Forms sentiment | Built, not verified | Never run on a real form; switching it on makes every tenant reconnect Google | Verification | A live walkthrough before enabling `GOOGLE_FORMS_ENABLED` |
@@ -439,45 +446,54 @@ access; automatic hourly sync; instant updates from Slack, Linear, Notion and Dr
 
 ## 12. Recently Merged and In Progress
 
-Open pull requests (13 Nov): a benchmark of encrypted chunk text with keyword search (PR #63) and
-a design note on tenant direct access (PR #62); neither changes the product. The items below were
-in progress on 13 Oct and are now on `main`; the shorter entries for each are in §2–§9.
+Open pull requests (2 Dec): Ask a friend's reply offers, files and Colleague answers page (PR
+#79, below); "Your own model, and the company's AI limits" (PR #69; its company limits and models
+menu reached `main` through later commits); a benchmark of encrypted chunk text with keyword search
+(PR #63, draft) and a design note on tenant direct access (PR #62, draft). Everything else below is
+on `main`; the shorter entries for each are in §2–§9.
 
-**Follow-ups without a new search** (In progress, PR #73 and its follow-up, 20 Nov 2026). Web
-chat only. (1) A follow-up close to the last question reuses the last turn's passages only after
-re-checking that the asker can still open them and that they were not re-synced since. (2) A
-follow-up that only changes the FORM of the last answer ("shorter", "as a table", "in Hindi") is
-rewritten from that answer, with its citations, instead of searched again; the question check
-decides it (its quoted words must be in the question), and only while every cited document is
-still readable and unchanged. (3) The answer sees the last two turns (`MEMORY_ANSWER_TURNS`),
-never as evidence, an earlier answer only while its sources are readable: in a 24-chat comparison
-on staging data it stopped repeating itself on "what else?" (4 of 4) with no answer worse and
-none ungrounded. Covered by `tests/test_reuse.py`, `tests/test_reshape.py` and
-`tests/test_answer_turns.py`; not yet walked through on staging.
+**Ask a friend** (web chat only; `tests/test_ask_friend_*.py`)
 
-**Production-readiness fixes** (branch `fix/production-readiness`, 19 Nov 2026, **In progress**).
-From an audit against production AI-system practice. Model calls: no SDK retries (a 429 is the
-quota), a cap on every reply including tool turns, a cut-off chat answer says so, every request
-paced. Agent mode: a write whose connection broke after sending is "unknown" (never re-approved
-into a duplicate); stuck "Sending…" cards settle; confirm re-checks space membership; deleting a
-space expires its drafts. Token refresh: a network error no longer forces a reconnect; one
-refresh per connection at a time. Jobs: a restart requeues only jobs whose process stopped
-beating (`alive_at`), never a live instance's; a space digest stops when its owner leaves; an
-edit resumes a stopped scheduler. Infra: statement and pool timeouts, `GET /ready`, a lock on
-schema apply, bounded shutdown, a non-root image, logs that actually reach the log with a request
-id. Web search and the Lettuce audit are masked; Slack questions capped at 4000 characters; a
-dropped stream no longer freezes the chat; browser security headers; `scripts/delete_company.py`.
-Follow-up (20 Nov): at most 40 model requests per question and no prompt over 600k characters;
-answer streams send keepalives and the browser gives up after 60 s of silence; a reaped job stops
-itself; request bodies capped (2 MB) and a foreign `Origin` logged (`ORIGIN_CHECK=report`, then
-`enforce`); boot checks the session and encryption secrets; a report already emailed is not sent
-again; `scripts/export_company.py`. Stored upload files are deleted whenever their row goes (chat,
-user or company delete included), retried from `storage_deletions`; a Slack question lost in a
-restart is answered again (within 30 min, 3 tries); the Notion webhook token is stored encrypted
-and read with `scripts/notion_webhook_token.py`, never logged.
-Covered by `tests/test_production_readiness_*.py` plus updated `test_jobs.py`,
-`test_scheduler_queue.py` and `test_token_refresh.py` (staging database).
+| Step | What happens | Where |
+|---|---|---|
+| Draft | From a refused turn, the asker's model drafts a first-person note (charged to them); the asker edits it (≤ 4,000 chars); code adds the question | `main` (PR #75) |
+| Send | To ONE member of the chat's scope: Slack DM from the asker's own account (one-time "Connect Slack", `slack_user`), or email with Reply-To the asker. Private content needs a tick; once per turn; an unknown send is resent only on confirm | `main` (PR #75, #78) |
+| Reply | Slack `message.im` user event, no polling; only the colleague's reply, within 7 days, kept as time + link; bell "<name> replied" | `main` (PR #78) |
+| Save | "Save the answer for everyone" → colleague agrees (`/answers/<id>`, bot DM) → admin or space owner approves (may edit, may replace a close answer) → indexed as provider `handbook` (question, answer, files' text; no "answered by"), searched beside every tool; removable. Declined/rejected text deleted; offers expire after 14 days | `main` (PR #78) |
+| Offer on reply, files, review page | Share / Don't share offered the moment the colleague replies (thread replies count); reply files (≤ 3, 10 MB) named until Share, then read for the approver; **Colleague answers** page (`/admin/answers`, `/workspaces/<id>/answers`) replaces the review on "What we couldn't answer" | PR #79, not merged |
 
+**Slack channels read as the room** (PR #70, merged 18 Nov). A channel reply, chart or Agent draft
+reads every tool, limited to what every member can open; a private repo only when every member's
+linked login can open it; GitHub charts count only repos the viewer may read. A partial answer says
+what was left out, naming the tool only.
+
+**Company models menu** (20–30 Nov). A company's own key lists the provider's chat models; the
+admin turns on which the menu offers (at most 20; a list of 20 or fewer starts all on); the menu
+shows Handbook's section, then the company's, searchable past 8. Answers on the company key are
+limited only by the token limits its admin sets.
+
+**Follow-ups without a new search** (Merged, PR #73, #74, #76, #77, 20–23 Nov; web chat; not yet
+walked through on staging; `tests/test_reuse.py`, `test_reshape.py`, `test_answer_turns.py`)
+
+| Change | Rule |
+|---|---|
+| Reuse | A close follow-up reuses the last passages only if the asker can still open them and they were not re-synced |
+| Reshape | "Shorter", "as a table", "in Hindi" rewrites the last answer with its citations, under the same check |
+| Answer sees two turns | `MEMORY_ANSWER_TURNS` (2), never evidence; an earlier answer only while its sources are readable. On 24 staging chats it stopped repeating itself on "what else?" (4 of 4), none worse |
+| Rewriter guards | Names what a reference points to; never a figure from an earlier answer, never an added detail |
+
+**Production-readiness fixes** (PR #72, merged 19 Nov; follow-ups 20 Nov;
+`tests/test_production_readiness_*.py`, staging database)
+
+| Area | What changed |
+|---|---|
+| Model calls | No SDK retries; a cap on every reply; a cut-off answer says so; every request paced; ≤ 40 model requests a question; no prompt over 600k characters |
+| Agent mode | A write whose line broke is "unknown", never re-approved; stuck cards settle; confirm re-checks membership |
+| Jobs | Requeue only work whose process stopped beating (`alive_at`); a reaped job stops itself; a report is never emailed twice; growing tables trimmed hourly (`jobs/retention.py`) |
+| Tokens | A network error never forces a reconnect; one refresh per connection at a time |
+| Infra | Statement and pool timeouts, `GET /ready`, schema lock, bounded shutdown, non-root image, request ids in logs, 2 MB body cap, `ORIGIN_CHECK`, boot checks secrets |
+| Data | Upload files deleted with their row (retried from `storage_deletions`); a Slack question lost in a restart answered again (30 min, 3 tries); Notion webhook token stored encrypted; `scripts/delete_company.py`, `scripts/export_company.py` |
+| Stream | Keepalives; the browser gives up after 60 s of silence; a dropped stream never freezes the chat |
 **Each company's own Google and Slack app** (PR #64, 3 Nov 2026). Set up under **Sources**; see
 §6. Self-hosted installs keep using `.env`. Covered by `tests/test_own_connector_apps.py`; not yet
 walked through with real Google and Slack apps.
@@ -558,7 +574,7 @@ graded by Claude Opus, the 61 broad questions: 69% -> 75% correct, right documen
 
 ## 13. Testing & Verification
 
-- **Automated suite:** 218 test modules and about 2,700 test functions (13 Nov), before
+- **Automated suite:** 245 test modules and about 3,000 test functions (2 Dec, PR #79 branch), before
   parametrized cases expand the collection. CI runs `pytest -m "not network and not live_llm"`. The fast
   golden-set tier ran green on PR #44 before merge.
 - **Evaluation:** golden-set path-firing in CI; nightly RAGAS scoring; Agent mode scenarios and
@@ -576,7 +592,7 @@ graded by Claude Opus, the 61 broad questions: 69% -> 75% correct, right documen
 ## 14. Current Product Snapshot
 
 - **Implemented:** grounded Ask with routing, follow-ups, summaries, Deep analysis and web
-  search; chat history with rename and pin; uploads; charts (activity, document tables, paragraph
+  search; chat history with rename and pin; Ask a friend; uploads; charts (activity, document tables, paragraph
   figures, uploads); sheet rows in Ask; spaces; Slack bot; scheduled reports; feedback and gaps;
   Second Brain; per-document access for Drive, Slack and Linear, per-repo for GitHub; instant
   updates for four tools; layered prompt-injection defense; Agent mode through MCP; each
@@ -585,7 +601,9 @@ graded by Claude Opus, the 61 broad questions: 69% -> 75% correct, right documen
 - **Working in production:** all of the above except what follows.
 - **Merged, awaiting a production test:** Linear access rules for private teams; the items
   labelled **Merged** above.
-- **Partially supported:** Notion access is per space, not per page; GitHub charts are space-level.
+- **Partially supported:** Notion access is per space, not per page.
+- **On an open pull request:** Ask a friend's offer on reply, files in the reply and the Colleague
+  answers page (PR #79).
 - **Blocked or waiting on an external party:** Notion per-page access (API), Google Groups (admin),
   Linear private teams (Business plan), answer fact-checker (paid host).
 - **Deferred:** tuning Agent mode for smaller models, until it is measured.

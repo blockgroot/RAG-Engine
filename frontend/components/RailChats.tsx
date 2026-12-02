@@ -329,12 +329,8 @@ export function RailChats() {
           header, in the place you are already looking when you want one —
           this rail had a third button for that same action, beside an "Ask"
           row that also did it. The rail's job is getting BACK to a chat. */}
-      {/* The whole header row is the collapse control, not just the arrow:
-          a 12px chevron is a small target in a narrow rail, and the title and
-          count are the obvious things to click when you want the section out
-          of the way. The arrow is what SAYS it collapses -- it points down
-          when open and right when shut, so the shape alone tells you which
-          state you are in without reading the list. */}
+      {/* The whole header row collapses the list: a 12px chevron alone is too
+          small a target. The arrow points down when open, right when shut. */}
       <div className="rail-chats-head">
         <button
           type="button"

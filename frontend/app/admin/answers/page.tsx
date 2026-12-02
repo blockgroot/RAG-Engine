@@ -20,7 +20,7 @@ export default function AnswersPage() {
         <PageHeader
           eyebrow="Company"
           title="Colleague answers"
-          description="Answers colleagues shared when Handbook couldn't answer a question, with any files they attached. Add one and Handbook answers the next person who asks, citing the colleague. Remove it any time."
+          description="Answers colleagues shared when Handbook couldn't answer a question, with any files they attached. Add one and Handbook answers the next person who asks directly. Remove it any time."
         />
         <SuggestedAnswers />
       </main>

@@ -136,7 +136,7 @@ export interface AskFriendInput {
   question: string;
   recipientUserId: string;
   workspaceId?: string | null;
-  /** The bubble clicked: Deep analysis re-asks the same question. */
+  /** The refused turn; the send is recorded on it (once per turn). */
   turnIndex?: number | null;
 }
 
@@ -942,7 +942,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ conversation_id: conversationId, turn_index: turnIndex }),
     }),
-  /** The bell's reply lines alone (polled each minute). */
+  /** The bell's Ask a friend lines alone (polled each minute). */
   askFriendReplies: () => request<{ items: Notification[] }>("/ask-friend/replies"),
   askFriendSlack: () => request<{ connected: boolean }>("/ask-friend/slack"),
   askFriendSlackDisconnect: () =>
@@ -1197,9 +1197,8 @@ export const api = {
   getUpdateProgress: () => request<UpdateProgress>("/admin/updates/progress"),
   listModelPresets: () =>
     request<{ presets: ModelPreset[] }>("/admin/llm-model/presets"),
-  /** The chat models a key can use: one request that also checks the key.
-   *  A blank key means the saved one. ``listed: false``: type the model ID. */
-  /** Saves every model the key lists. `type_ids` (nothing saved): the provider has no list. */
+  /** Checks the key and saves every chat model it lists (a blank key means the
+   *  saved one). `type_ids` (nothing saved): the provider has no list. */
   saveOrgModel: (preset: string, apiKey: string, models: string[] = []) =>
     request<{ model: OrgModel | null; type_ids?: string }>("/admin/llm-model", {
       method: "PUT",

@@ -18,7 +18,7 @@ This guide takes you from an empty server to signing in to Handbook. After that,
 | --- | --- |
 | An API key for an AI model: Claude ([console.anthropic.com](https://console.anthropic.com)), OpenAI, Google Gemini, or any OpenAI-compatible service, including a model on your own server | Answers, charts and Agent mode. Handbook is tuned and tested with Claude; charts and Agent mode need a strong model. |
 | An API key for search: Jina ([jina.ai](https://jina.ai)), OpenAI, or another OpenAI-compatible embedding service | Search. See "Choosing an embedding model" below. |
-| An SMTP server for sending email | Sign-in links are sent by email |
+| An SMTP server for sending email (or a SendGrid or Resend account, where outgoing SMTP is blocked) | Sign-in links, invites, scheduled reports and Ask a friend notes are sent by email |
 | A username and token for our image registry | We send them with your license. You put them in `.env`. |
 
 ## 1. Get the install package
@@ -62,7 +62,7 @@ It creates `.env`, readable only by you, with its four secrets already generated
 | Your Handbook | The domain, your company's name, and your work email (you become the first admin) |
 | AI model | The API key; for a provider other than Claude, also its name and the model |
 | Search | The API key; for a service other than Jina, also its address and model |
-| Email | Your SMTP server's host, username, password and from address |
+| Email | Your SMTP server's host, username, password and from address (or `EMAIL_SENDER` and its API key) |
 | Our image registry | The username and token we sent you |
 
 Leave the tool sections empty for now; you fill them in when you connect each tool ([CONNECTORS.md](CONNECTORS.md)).
@@ -118,9 +118,10 @@ If `api` keeps restarting, its log names the problem:
 docker compose logs api
 ```
 
-Handbook checks its settings when it starts and stops with a message when something is wrong. Two examples:
+Handbook checks its settings when it starts and stops with a message when something is wrong. Some examples:
 - `LLM check: FAILED ...` means the AI model's key or model name is wrong.
 - `Embedding check: FAILED ...` means the embedding model does not fit (see below).
+- A line naming `AUTH_JWT_SECRET` or `AUTH_ENCRYPTION_KEYS` means a generated secret was changed or removed. Put back the value from your copy of `.env`.
 
 ## 4. Sign in
 
@@ -173,20 +174,25 @@ Changing the database's vector size is not a self-service step yet. Contact us *
 
 ## Limits on AI use
 
-Handbook limits how much each person and the company can use Claude Sonnet 5.5 and Claude Haiku 5.5, the two models people can pick in the chat when the key is a Claude key. The limits are on by default and are set in `.env`:
+With a Claude key, people answer with Claude Haiku 5.5: it is the default, and the only model in the chat's model menu. Handbook limits how much each person and the company can use it. The limits are on by default and are set in `.env`:
 
 | Setting | Default | What it limits |
 | --- | --- | --- |
-| `AI_PERSON_DOLLARS_PER_DAY` | `0.50` | Dollars a day per person, whichever of the two models answers |
+| `AI_PERSON_DOLLARS_PER_DAY` | `0.50` | Dollars a day per person, whichever model answers |
 | `AI_COMPANY_DOLLARS_PER_DAY` | `3.30` | Dollars a day for the whole company |
-| `AI_TOKEN_LIMITS` | 60,000 input and 8,000 output tokens a minute per person; 400,000 and 40,000 for the company; for each model | Tokens a minute, per model |
+| `AI_TOKEN_LIMITS` | 60,000 input and 8,000 output tokens a minute per person; 400,000 and 40,000 for the company; for Claude Haiku 5.5 and Claude Sonnet 5.5 | Tokens a minute, per model |
+| `AI_PRICES` | Claude Haiku 5.5: $0.10 / $0.50; Claude Sonnet 5.5: $2 / $10 (per million input / output tokens) | What each model costs, to count the dollars |
 
-`AI_TOKEN_LIMITS` is written per model, separated by commas: `model=person_in:person_out:company_in:company_out`, for example `claude-sonnet-5-5=60000:8000:400000:40000`.
+`AI_TOKEN_LIMITS` is written per model, separated by commas: `model=person_in:person_out:company_in:company_out`, for example `claude-haiku-5-5=60000:8000:400000:40000`. `AI_PRICES` is written the same way: `model=input:output`, in dollars per million tokens.
 
-A question is refused once one of these runs out, and allowed again as it refills. Set a dollar limit to `0` to turn it off. Raise them to fit your own plan with your AI provider, then run `docker compose up -d`. Background work is not counted, and a model other than these two has no limit.
+A question is refused once one of these runs out, and allowed again as it refills. The ring beside the model menu shows how much of the day's budget is left. Set a dollar limit to `0` to turn it off. Raise them to fit your own plan with your AI provider, then run `docker compose up -d`.
+
+Background work is not counted. A model missing from `AI_PRICES` is not counted in dollars, and one missing from `AI_TOKEN_LIMITS` has no token limit: if you set `LLM_MODEL` to another model, add it to both.
+
+**A company model.** An admin can also add a model on the company's own key under **Model** (sidebar). The admin picks which of that key's models appear in the chat menu (at most 20), and sets that key's own limits on the same page. Answers on it are never counted against the limits above.
 
 ## Current limitations
 
 - **Chat file uploads** are kept in Handbook's own database, so they stay on your server and are included in backups. Only the text read from each file is kept, not the original file. To store files with Cloudinary instead, fill in the `CLOUDINARY_*` settings.
 - **Only GitHub.com** is supported, not GitHub Enterprise Server.
-- **Slack, Notion and Linear send live updates over the internet,** so Handbook must be reachable at its public address. Without that, your tools are still synced on a schedule, but the Slack bot cannot answer questions.
+- **Slack, Notion and Linear send live updates over the internet,** so Handbook must be reachable at its public address. Without that, your tools are still synced on a schedule, but the Slack bot cannot answer questions, Agent mode's Slack buttons do nothing, and Ask a friend cannot tell people that a colleague replied.

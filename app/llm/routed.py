@@ -187,10 +187,11 @@ class RoutedLLMProvider(LLMProvider):
 
     # -- dispatch ---------------------------------------------------------
     def _client_for(self, model_id: str) -> LLMProvider:
-        """Build (once) the OpenRouter client for one model id.
+        """Build (once) the client for one model id, on its catalogued backend.
 
-        Falls back to the default provider when OpenRouter is not configured, so
-        a stray ``model`` cannot take chat down; the label stays truthful.
+        A backend with no key falls back to the default provider, so a stray
+        ``model`` cannot take chat down; the label stays truthful. An id we do
+        not catalogue is the org's own model (``_org_client``).
         """
         org_id = selected_org()
         choice = catalog.get(model_id)

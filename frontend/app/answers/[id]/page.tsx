@@ -12,10 +12,10 @@ import { useMe } from "@/lib/useMe";
 
 const STATUS: Record<AskFriendAnswer["status"], string> = {
   awaiting_friend: "Waiting for the colleague to agree.",
-  awaiting_review: "Shared. Waiting for an admin to review it.",
+  awaiting_review: "Shared. Waiting for review.",
   approved: "Live. Handbook now answers this question from it.",
   declined: "Not shared.",
-  rejected: "An admin decided not to add it.",
+  rejected: "The reviewer decided not to add it.",
   removed: "Removed from Handbook.",
   expired: "Expired: nobody agreed in time.",
 };
@@ -58,7 +58,7 @@ export default function AnswerPage() {
           eyebrow="Ask a friend"
           title="Save an answer for everyone"
           description={answer?.mine_to_decide
-            ? `${answer.asker_name} asked Handbook this and you answered. Share your answer with ${answer.audience ?? "everyone"}, so Handbook can answer the next person who asks? It is reviewed before anyone sees it.`
+            ? `${answer.asker_name} asked Handbook this and you answered. If you share it, Handbook keeps your answer for ${answer.audience ?? "everyone"}, so the next person who asks gets it straight away. It's reviewed first.`
             : "A colleague's answer to a question Handbook couldn't answer."}
         />
         {error && <p className="act-card-error" role="alert">{error}</p>}

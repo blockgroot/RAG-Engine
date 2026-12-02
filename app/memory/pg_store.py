@@ -143,7 +143,7 @@ class PgConversationStore(ConversationStore):
                 (summary, folded_through, conversation_id),
             )
 
-    # -- Phase 8: last-turn retrieval, for the cheap retrieval-reuse check ----
+    # -- last-turn retrieval, for the cheap retrieval-reuse check ----
 
     def set_last_retrieval(
         self, conversation_id: str, org_id: str, chunks: list[RetrievedChunkRecord]

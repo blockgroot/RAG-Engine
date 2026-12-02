@@ -192,7 +192,7 @@ class RateLimitSettings:
     # in together, not for sweeping an address book.
     emails_per_minute: float = 20.0
     email_burst: int = 10
-    # Ask a friend: notes a person may send a day (each one DMs or emails a colleague).
+    # Ask a friend: notes and answer suggestions a person may make a day.
     ask_friend_per_day: int = 20
     # Every API call, per person (per IP when signed out). Loose on purpose: a
     # page load sends many calls at once, and this exists only to stop scripts.

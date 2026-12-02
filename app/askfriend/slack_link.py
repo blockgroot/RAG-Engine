@@ -30,7 +30,8 @@ logger = logging.getLogger(__name__)
 #: ``user_connections.provider`` and the state's provider (never ``"slack"``, so a
 #: sign-in state can never finish a source connect, or the reverse).
 PROVIDER = "slack_user"
-#: Post as the asker, find the colleague, open the DM, and see the reply land.
+#: Post as the asker, find the colleague, open the DM, see the reply land, and
+#: download the reply's files once the colleague shares them.
 USER_SCOPES = "chat:write,im:write,im:history,files:read,users:read,users:read.email"
 
 _AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize"

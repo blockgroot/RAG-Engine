@@ -66,7 +66,8 @@ still has one suggestion.
    replace it.
 5. Approved → indexed at once as one document, provider `handbook`, in the chat's scope
    (`workspace_id` of the chat, `NULL` = company-wide), public within that scope. Title =
-   the question; body = question, answer, "Answered by <name>, <date>".
+   the question; body = question, answer and the files' text. No "answered by" line: once
+   approved it is answered directly (who answered stays on the review page).
 
 ## Who may do what (sessions)
 

@@ -12,6 +12,8 @@
   out; what each model call really used is charged afterwards, at the provider.
 * Anything that sends an email (login link, email change): its own small
   bucket, per IP or person (``limit_email``).
+* Ask a friend notes and answer suggestions: a person's few a day
+  (``limit_ask_friend``).
 
 And places, for answers being written at once (``take_place``): a person's
 own few, and everyone's shared cap. Shared across servers in Redis.
@@ -170,7 +172,8 @@ def limit_email(key: str) -> None:
 
 
 def limit_ask_friend(user_id: str) -> None:
-    """Ask a friend: a person's notes a day, so it cannot be used to spam colleagues."""
+    """Ask a friend: a person's notes and answer suggestions a day, so it cannot
+    be used to spam colleagues."""
     settings = RateLimitSettings.from_env()
     per_day = settings.ask_friend_per_day
     _raise_if_refused(

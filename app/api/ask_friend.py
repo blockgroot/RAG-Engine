@@ -4,7 +4,7 @@ colleague's answer for everyone (suggest, the colleague agrees, the admin or the
 space's owner approves).
 
 Thin: identity comes from the session (``deps.get_session``); the rules live in
-``app.askfriend.service``.
+``app.askfriend.service`` and ``app.askfriend.answers``.
 """
 
 from __future__ import annotations
@@ -173,7 +173,8 @@ def slack_decide(payload: dict, act: dict) -> None:
     if moved is None:
         text = "This was already decided, or the ask has expired."
     elif share:
-        text = "✅ Thanks. Your answer goes to an admin to review before anyone sees it."
+        reviewer = "the space's owner" if moved.workspace_id else "an admin"
+        text = f"✅ Thanks. Your answer goes to {reviewer} to review before anyone sees it."
     else:
         text = "OK, your answer won't be shared."
     _respond(payload.get("response_url"), text)

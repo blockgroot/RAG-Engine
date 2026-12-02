@@ -49,8 +49,8 @@ RULES: tuple[tuple[str, str], ...] = (
     ("feedback_and_gaps", "created_at < now() - interval '90 days'"),
     ("gap_topics", "created_at < now() - interval '90 days' AND NOT EXISTS "
                    "(SELECT 1 FROM feedback_and_gaps f WHERE f.topic_id = gap_topics.id)"),
-    # Ask a friend answers that ended unshared (their text is already gone), and asks
-    # the colleague never answered. Approved ones are the company's data and stay.
+    # Ask a friend answers that ended unshared (their text is already gone).
+    # Approved ones are the company's data and stay.
     ("ask_friend_answers", "status IN ('declined', 'rejected', 'removed') "
                            "AND updated_at < now() - interval '90 days'"),
     # An offer the colleague never answered holds their reply: gone a day after it lapses.
