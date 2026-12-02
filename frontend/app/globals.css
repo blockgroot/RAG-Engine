@@ -1105,11 +1105,7 @@ a.chat-chart-hint { text-decoration: none; }
 }
 .attach-error { font-size: 0.82rem; color: var(--danger, #b42318); }
 
-/* Model picker. Still a native <select> — free keyboard nav, free mobile
-   behaviour, free accessibility — but stripped of the OS chrome so it reads as
-   a soft chip riding inside the composer pill rather than a form control
-   bolted onto it. The wrapper carries the chevron so it can inherit
-   currentColor; a background-image data URI could not. */
+/* The old native-<select> model picker; unused since ModelPicker (see below). */
 .composer-model-wrap {
   position: relative;
   flex: none;
@@ -12562,7 +12558,7 @@ button.ask-scope:hover { text-decoration: underline; text-underline-offset: 3px;
 .model-list label span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 0.78rem; color: var(--ink); }
 .model-list li[data-off] label span { color: var(--ink-muted); }
 
-/* Model pages: shared pieces from components/ModelSetup (same as the branch). */
+/* Admin › Model: pieces from components/ModelSetup. */
 /* A quiet grey-green, not the bright mint of --accent-soft: these pages are settings. */
 :root { --mk-tint: #eef3f2; --mk-line: #d6e1de; }
 .button.button-ghost {
@@ -12581,7 +12577,7 @@ button.ask-scope:hover { text-decoration: underline; text-underline-offset: 3px;
 .button.button-danger:hover { filter: brightness(0.95); }
 
 /* ---------------------------------------------------------------------------
-   Model pages (Account › Your own model, Admin › Model): components/ModelSetup
+   Admin › Model: components/ModelSetup
    --------------------------------------------------------------------------- */
 .mk-page { gap: 1.25rem; }
 .mk-card,
@@ -12745,7 +12741,7 @@ button.ask-scope:hover { text-decoration: underline; text-underline-offset: 3px;
 
 .mk-choose { display: grid; gap: 0.6rem; }
 .mk-hint.is-warn { color: var(--warn, #b45309); }
-/* "Use my own key everywhere" (Account > Your own model). */
+/* An on/off switch row (unused since Account › Your own model was removed). */
 .mk-toggle { display: flex; align-items: flex-start; gap: 0.85rem; cursor: pointer; }
 /* A native checkbox drawn as an on/off switch (role="switch"). */
 .mk-toggle input {
@@ -12856,3 +12852,5 @@ button.ask-scope:hover { text-decoration: underline; text-underline-offset: 3px;
   margin: 0; padding: 0.7rem 0.9rem; border-radius: 0 10px 10px 0; border-left: 3px solid var(--accent);
   background: #f4f8f6; white-space: pre-wrap; font-size: 0.88rem; line-height: 1.5;
 }
+.answer-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; font-size: 0.84rem; }
+.answer-files summary { cursor: pointer; }

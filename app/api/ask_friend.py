@@ -4,7 +4,7 @@ colleague's answer for everyone (suggest, the colleague agrees, the admin or the
 space's owner approves).
 
 Thin: identity comes from the session (``deps.get_session``); the rules live in
-``app.askfriend.service``.
+``app.askfriend.service`` and ``app.askfriend.answers``.
 """
 
 from __future__ import annotations
@@ -48,9 +48,22 @@ def ask_friend_seen(body: dict = Body(...), session: SessionClaims = Depends(get
 
 @router.get("/ask-friend/replies")
 def ask_friend_replies(session: SessionClaims = Depends(get_session)) -> dict:
-    """The bell's reply lines alone: polled each minute, so it stays one indexed
-    query and never re-runs the rest of the bell (topic grouping)."""
-    return {"items": service.reply_items(session.org_id, session.user_id)}
+    """The bell's Ask a friend lines alone (a colleague replied; a colleague asks to
+    save your answer; answers waiting for your approval): polled each minute, so
+    they stay a few indexed queries and never re-run the rest of the bell (topic
+    grouping)."""
+    from ..workspaces.store import list_my_workspaces
+    from .notifications import _review_items, _share_items
+
+    items = service.reply_items(session.org_id, session.user_id) + _share_items(
+        session.org_id, session.user_id)
+    if session.role == "admin":
+        items += _review_items(session.org_id, None, "Company", "/admin/answers")
+    for space in list_my_workspaces(session.org_id, session.user_id):
+        if space.role == "owner":
+            items += _review_items(session.org_id, space.id, space.name,
+                                   f"/workspaces/{space.id}/answers")
+    return {"items": items}
 
 
 @router.get("/ask-friend/slack")
@@ -160,7 +173,8 @@ def slack_decide(payload: dict, act: dict) -> None:
     if moved is None:
         text = "This was already decided, or the ask has expired."
     elif share:
-        text = "✅ Thanks. Your answer goes to an admin to review before anyone sees it."
+        reviewer = "the space's owner" if moved.workspace_id else "an admin"
+        text = f"✅ Thanks. Your answer goes to {reviewer} to review before anyone sees it."
     else:
         text = "OK, your answer won't be shared."
     _respond(payload.get("response_url"), text)

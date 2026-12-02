@@ -29,11 +29,13 @@ The customer-facing rollout checklist (for example [syvora-rollout-checklist.md]
 - [ ] `OWNER_NOTIFICATION_EMAIL` is the Handbook team's address, so organization requests reach us.
 - [ ] `MASK_IDENTIFIERS` is not `false`, and the injection guard is on (`GUARD_MODE` is not `off`, the default). The guard runs on its own account when `GUARD_API_KEY` and `GUARD_BASE_URL` are both set (`GUARD_SAFEGUARD_MODEL` names the model there); with neither, it uses `GROQ_API_KEY`.
 - [ ] Background work runs on the Gemini model, on its own quota: `LLM_AUX_API_KEY` with `LLM_AUX_BASE_URL` or `LLM_AUX_ADAPTER`, and `LLM_AUX_MODEL`. Base URL and key are both set or neither.
-- [ ] `CLAUDE_API_KEY` is set (or `LLM_ADAPTER=anthropic` with `LLM_API_KEY`), so the picker offers Claude Sonnet 5.5 and Claude Haiku 5.5.
+- [ ] `CLAUDE_API_KEY` is set (or `LLM_ADAPTER=anthropic` with `LLM_API_KEY`), so the picker offers Claude Haiku 5.5, the only Handbook model (`app/llm/catalog.py`). A company that brings its own key (Admin › Model) answers on that key and never spends these budgets.
 - [ ] `RATE_LIMIT_ENABLED` is not `false`.
 - [ ] `LLM_MAX_RPM` matches the Anthropic account's requests-per-minute tier (the default 15 is a free-tier value).
 - [ ] `AI_COMPANY_DOLLARS_PER_DAY` and `AI_PERSON_DOLLARS_PER_DAY` are set to the budget agreed with the company (defaults $3.30 and $0.50 are trial values).
-- [ ] `AI_TOKEN_LIMITS` fits within the Anthropic account's tokens-per-minute limit for each model.
+- [ ] `AI_TOKEN_LIMITS` fits within the Anthropic account's tokens-per-minute limit for each model (the default lists `claude-haiku-5-5` at 60k/8k per person, 400k/40k per company).
+- [ ] `REQUEST_MAX_MODEL_CALLS` (default 40) is left as is unless a measured question needs more.
+- [ ] Ask a friend: the company's Slack app has user scopes `im:history`, `files:read` and user event `message.im` (rollout checklist, Part 7; `files:read` joins the template with PR #79). `RATE_LIMIT_ASK_FRIEND_PER_DAY` (20) caps sends.
 - [ ] `CHAT_MAX_CONCURRENT` (default 20) is no higher than the Anthropic and Jina plans serve at once.
 - [ ] `AUTH_ENCRYPTION_KEYS` is in the team's password manager. Without it, every saved tool connection is unreadable after a database restore.
 
@@ -49,7 +51,7 @@ The customer-facing rollout checklist (for example [syvora-rollout-checklist.md]
 | How often | Task |
 | --- | --- |
 | Weekly | Check Render's logs show no repeated `ERROR` lines (each line carries a request id; a user's `X-Request-ID` finds their request) |
-| Monthly | Check Supabase backups exist and the database size fits the plan |
+| Monthly | Check Supabase backups exist and the database size fits the plan (the hourly upkeep trims tables that only grow, `app/jobs/retention.py`; company data is never trimmed) |
 | Monthly | Check Anthropic and Jina usage against their plans, and Render logs for repeated "Too many requests" refusals |
 | Every 60 days | Make at least one commit; GitHub turns off scheduled workflows after 60 days without activity |
 | Each release | Write `release-notes/<version>.md`, deploy Cloud, then push the tag `v<version>` (`.github/workflows/release.yml`). Cloud admins see "What's new" beside the chat modes for 7 days, and open tabs show a "new version is ready" pill. Cloud sends no release email and has no Updates page. |

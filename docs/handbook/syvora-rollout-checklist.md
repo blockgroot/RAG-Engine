@@ -1,6 +1,6 @@
 # Handbook Rollout Checklist: Syvora
 
-*Version 1.0, 13 November 2026. For Syvora management, the Syvora Admin and the Handbook team.*
+*Version 1.1, 2 December 2026. For Syvora management, the Syvora Admin and the Handbook team.*
 
 This checklist takes Handbook to every Syvora employee, end to end: infrastructure, email, organization and access, Google and Slack apps, content, connecting tools, ingestion and employee onboarding. Each part holds its steps, its checks, and what to do when something goes wrong.
 
@@ -102,7 +102,8 @@ Limits keep any one person, script or company from exhausting the shared service
 | Sign-in and email-change emails | 20 per minute |
 | Answers being written at once | 2 per person; 20 across the service |
 | Agent mode writes | 100 per person per hour |
-| AI tokens per minute, for each model (Sonnet and Haiku) | Per person: 60k input, 8k output. Per company: 400k input, 40k output |
+| AI tokens per minute, for the answering model (Claude Haiku 5.5) | Per person: 60k input, 8k output. Per company: 400k input, 40k output |
+| Ask a friend sends | 20 per person per day |
 | AI spend per day, whichever model answers | $0.50 per person; $3.30 per company |
 
 Every answer is counted in tokens against the model that answers, and in dollars against the daily budget. A question is refused once any of these runs out, and allowed again as it refills. Background work is not counted. The Handbook team sets Syvora's limits and watches usage.
@@ -124,6 +125,7 @@ Every answer is counted in tokens against the model that answers, and in dollars
 - **Invitation**, to a new person when an admin or space owner invites them.
 - **Email-change confirmation**, to the new address when a person changes their sign-in email.
 - **Report ready**, to report recipients each time a scheduled report runs.
+- **Ask a friend note**, to the colleague an employee picked, when they choose email instead of Slack. Its Reply-To is the employee, so the answer goes straight back to them.
 
 Email delivery is set up and run by the Handbook team.
 
@@ -179,7 +181,8 @@ A space can be created for any team that needs its own private area, such as HR.
 ### 5.4 Settings
 
 - [ ] **Actions** (Agent mode): the company switch is **off** (D10).
-- [ ] **Model**: shows "Using Handbook's built-in models" (no company model connected). The chat's model picker shows Claude Haiku 5.5 as the default, and no Sonnet.
+- [ ] **Model** ("Company model and limits"): no company key is connected, so everyone uses Handbook's model. The chat's model menu shows Claude Haiku 5.5 as the default, and no Sonnet.
+- [ ] **Colleague answers** (in the admin menu once the Ask a friend update, PR #79, is released; until then the bell's "suggested answers to review" item opens them): the admin knows that answers saved through Ask a friend wait here for approval (company chats; a space's owner approves its space's from the space page). Nothing is added to Handbook until the colleague agrees and an admin approves.
 - [ ] Scheduled reports: any member can set one up when they need it.
 
 **Turning on Agent mode later**
@@ -210,6 +213,7 @@ A space can be created for any team that needs its own private area, such as HR.
 | How often | Task |
 | --- | --- |
 | Monthly | Review who is an admin and who owns each space |
+| Weekly | Approve or reject answers waiting under **Colleague answers**; remove saved answers that went out of date |
 | Each release | Read the "What's new" notice that admins see beside the chat modes for 7 days after a release; tell employees about changes that affect them |
 
 ---
@@ -265,6 +269,7 @@ A space can be created for any team that needs its own private area, such as HR.
 - [ ] **4.** In Slack, **Basic Information → App Credentials**: copy **Client ID**, **Client Secret** and **Signing Secret** (press **Show** for each secret) into the matching boxes in Handbook → **Save**. The Slack app card shows **Ready**.
 - [ ] **5.** In Slack, **Event Subscriptions → Retry** next to the Request URL. It shows **Verified**.
 - [ ] **6.** Save the three values in Syvora's password manager as "Handbook – Slack app".
+- [ ] **7.** Check the app has what Ask a friend needs: the user scopes `im:history` and `files:read` (**OAuth & Permissions → User Token Scopes**) and the user event `message.im` (**Event Subscriptions → Subscribe to events on behalf of users**). Add any missing, save, reinstall if asked. Without them Ask a friend can't see replies or their files. Apps from step 1 after 1 Dec 2026 have all but `files:read` (added to the template with PR #79).
 
 **If something goes wrong**
 
@@ -274,6 +279,7 @@ A space can be created for any team that needs its own private area, such as HR.
 | Retry still fails | Check the Slack app card in Handbook says **Ready**, then retry. |
 | Syvora's workspace isn't offered when installing | The app installs only in the workspace it was created in. Create it again in Syvora's workspace. |
 | A secret was exposed | Regenerate it in Slack the same day, save it in Handbook with **Change keys**, and press **Reconnect** on the Slack card. |
+| Ask a friend never says a colleague replied | Do step 7. |
 
 ---
 
@@ -434,6 +440,7 @@ The Syvora Admin checks the bell regularly for tools that stopped syncing.
 - [ ] Members with private GitHub repositories link GitHub under **Account → Link GitHub**.
 - [ ] Each member asks real work questions, in the web app and in Slack, and rates the answers (11.2).
 - [ ] The Syvora Admin reviews the feedback and the unanswered topics in the notification bell, and asks document owners to fix the missing pages.
+- [ ] One member tries **Ask a friend** on a question Handbook can't answer: **Connect Slack** once, check the drafted note, send it to a colleague, and see "replied on Slack" when they answer. If the answer should be kept, they press **Save the answer for everyone**; the colleague agrees and the admin approves it under **Colleague answers**.
 - [ ] When the first group is working well, the Syvora Admin invites every employee under **People** and emails them the steps in 11.2.
 
 ### 11.2 What each employee does
@@ -443,12 +450,13 @@ The Syvora Admin checks the bell regularly for tools that stopped syncing.
 3. If you work on private GitHub repositories, link GitHub under **Account → Link GitHub**.
 4. In Slack, mention `@Handbook` in a channel it is in, or send it a direct message.
 5. Rate answers with thumbs up or down. Topics Handbook could not answer reach the admins.
-6. Do not upload Restricted files (8.1) to a chat.
-7. For any question or problem, email `hbook1809@gmail.com`.
+6. When Handbook says "No answer found", press **Ask a friend** to send your question to one colleague, by Slack (from your own account, after **Connect Slack** once) or by email. Check the drafted note before sending: it goes out in your name.
+7. Do not upload Restricted files (8.1) to a chat.
+8. For any question or problem, email `hbook1809@gmail.com`.
 
 ### 11.3 Feedback and help
 
 | How often | Task | Owner |
 | --- | --- | --- |
 | Ongoing | Answer questions and problems sent to the support email (2.1) | Handbook team |
-| Weekly | Review feedback and unanswered topics; send fixes to document owners | Syvora Admin |
+| Weekly | Review feedback and unanswered topics; send fixes to document owners; approve or reject **Colleague answers** | Syvora Admin |

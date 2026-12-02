@@ -119,7 +119,7 @@ def test_suggest_agree_approve_indexes_it_and_every_tool_finds_it(client, world)
     vector = _Embedder().embed([QUESTION])[0]
     hits = build_vector_store().query(world["org"], vector, top_k=3, source_provider="notion")
     assert hits and hits[0].source_provider == "handbook" and "Ravi" in hits[0].content
-    assert "Answered by Priya" in hits[0].content
+    assert "Priya" not in hits[0].content and "Ask a friend" not in hits[0].content   # answered directly
 
 
 def test_admin_edit_is_kept_and_marked(client, world):
@@ -292,7 +292,38 @@ def test_colleague_reply_keeps_only_their_messages_in_order(monkeypatch):
         {"user": "U_PRIYA", "ts": "104.0", "text": "edited", "subtype": "message_changed"},
         {"bot_id": "B1", "user": "U_PRIYA", "ts": "105.0", "text": "bot"},
     ])
+    monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
     assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi signs,\n\nthen the CFO."
+
+
+def test_colleague_reply_includes_thread_replies(monkeypatch):
+    """A reply in a thread under the note, or under a later message, is read too."""
+    monkeypatch.setattr(answers, "messages_after", lambda token, channel, oldest: [
+        {"user": "U_ME", "ts": "102.0", "text": "any idea?", "reply_count": 1},
+    ])
+    threads = {
+        "100.0": [{"user": "U_ME", "ts": "100.0", "text": "the note"},
+                  {"user": "U_PRIYA", "ts": "101.0", "text": "Ravi signs,", "thread_ts": "100.0"}],
+        "102.0": [{"user": "U_ME", "ts": "102.0", "text": "any idea?"},
+                  {"user": "U_PRIYA", "ts": "103.0", "text": "then the CFO.", "thread_ts": "102.0"}],
+    }
+    asked = []
+    monkeypatch.setattr(answers, "thread_messages",
+                        lambda token, channel, ts: asked.append(ts) or threads.get(ts, []))
+    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi signs,\n\nthen the CFO."
+    assert asked == ["100.0", "102.0"]
+
+
+def test_a_missing_thread_does_not_stop_the_read(monkeypatch):
+    from app.core.exceptions import SourceError
+
+    monkeypatch.setattr(answers, "messages_after",
+                        lambda token, channel, oldest: [{"user": "U_PRIYA", "ts": "101.0", "text": "Ravi."}])
+
+    def gone(token, channel, ts):
+        raise SourceError("thread_not_found")
+    monkeypatch.setattr(answers, "thread_messages", gone)
+    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi."
 
 
 def test_prepare_fills_the_box_from_the_slack_reply(client, world, monkeypatch):
@@ -302,9 +333,21 @@ def test_prepare_fills_the_box_from_the_slack_reply(client, world, monkeypatch):
     monkeypatch.setattr(slack_link, "user_token", lambda org, user: ("xoxp", "T1", "U_ME"))
     monkeypatch.setattr(answers, "messages_after",
                         lambda token, channel, oldest: [{"user": "U_PRIYA", "ts": "101.0", "text": "Ravi."}])
+    monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
     r = client.post("/ask-friend/answer/prepare", cookies=world["asker_c"],
                     json={"conversation_id": world["cid"], "turn_index": 0})
-    assert r.json() == {"text": "Ravi.", "question": QUESTION, "to_name": "Priya"}
+    assert r.json() == {"text": "Ravi.", "question": QUESTION, "to_name": "Priya", "files": []}
+
+
+def test_prepare_reads_slack_even_when_no_reply_was_noticed(client, world, monkeypatch):
+    """A reply sent before the app could see DMs is never recorded, but it is in the DM."""
+    monkeypatch.setattr(slack_link, "user_token", lambda org, user: ("xoxp", "T1", "U_ME"))
+    monkeypatch.setattr(answers, "messages_after",
+                        lambda token, channel, oldest: [{"user": "U_PRIYA", "ts": "101.0", "text": "Ravi."}])
+    monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
+    r = client.post("/ask-friend/answer/prepare", cookies=world["asker_c"],
+                    json={"conversation_id": world["cid"], "turn_index": 0})
+    assert r.json()["text"] == "Ravi."
 
 
 def test_bell_tells_the_colleague_and_the_admin(client, world):
@@ -313,4 +356,172 @@ def test_bell_tells_the_colleague_and_the_admin(client, world):
     assert any(i["kind"] == "answer" and i["href"] == f"/answers/{aid}" for i in mine)
     client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
     admin = client.get("/notifications", cookies=world["asker_c"]).json()["items"]
-    assert any(i["kind"] == "answer" and i["href"] == "/admin/feedback#answers" for i in admin)
+    assert any(i["kind"] == "answer" and i["href"] == "/admin/answers" for i in admin)
+
+
+def test_the_minute_poll_carries_share_asks_and_reviews(client, world):
+    """An admin or colleague with Handbook already open sees them without reloading."""
+    aid = _suggest(client, world)
+    mine = client.get("/ask-friend/replies", cookies=world["friend_c"]).json()["items"]
+    assert [i["href"] for i in mine] == [f"/answers/{aid}"]
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    admin = client.get("/ask-friend/replies", cookies=world["asker_c"]).json()["items"]
+    assert any(i["kind"] == "answer" and i["href"] == "/admin/answers" for i in admin)
+    assert client.get("/ask-friend/replies", cookies=world["friend_c"]).json()["items"] == []
+
+
+# -- offered to the colleague the moment they reply -------------------------------------
+
+@pytest.fixture
+def slack_reads(monkeypatch):
+    """The DM as Slack would return it; the test appends the colleague's lines."""
+    dm = [{"user": "U_PRIYA", "ts": "101.0", "text": "Ravi signs."}]
+    monkeypatch.setattr(answers, "messages_after", lambda token, channel, oldest: list(dm))
+    monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
+    monkeypatch.setattr(slack_link, "user_token", lambda org, user: ("xoxp", "T1", "U_ME"))
+    asked = []
+    monkeypatch.setattr(answers, "_ask_on_slack", lambda answer, name: asked.append(answer.id))
+    return {"dm": dm, "asked": asked}
+
+
+def test_a_reply_offers_the_colleague_at_once(client, world, slack_reads):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    offered = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
+    row = answers.get(world["org"], offered)
+    assert row.status == "awaiting_friend" and row.from_reply and row.answer == "Ravi signs."
+    assert slack_reads["asked"] == [offered]                               # the bot DMs Share / Don't share
+    view = client.get(f"/ask-friend/answers/{offered}", cookies=world["friend_c"]).json()
+    assert view["mine_to_decide"] and view["audience"] == "everyone in the company"
+    # They add a line before deciding: what they share is the whole reply.
+    slack_reads["dm"].append({"user": "U_PRIYA", "ts": "102.0", "text": "Above 20 lakh, the CFO too."})
+    client.post(f"/ask-friend/answers/{offered}/decide", json={"share": True}, cookies=world["friend_c"])
+    row = answers.get(world["org"], offered)
+    assert row.status == "awaiting_review" and row.answer == "Ravi signs.\n\nAbove 20 lakh, the CFO too."
+    assert _handbook_docs(world["org"]) == []                              # still waits for the admin
+    client.post(f"/admin/answers/{offered}/approve", json={}, cookies=world["asker_c"])
+    assert [d[0] for d in _handbook_docs(world["org"])] == [offered]
+
+
+def test_an_offer_is_made_once_and_the_asker_then_sees_it(client, world, slack_reads):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    assert len(slack_reads["asked"]) == 1
+    r = client.post("/ask-friend/answer", cookies=world["asker_c"],
+                    json={"conversation_id": world["cid"], "turn_index": 0, "answer": "x"})
+    assert r.status_code == 409
+
+
+def test_no_reply_text_no_offer(world, slack_reads):
+    slack_reads["dm"].clear()
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    assert "answer_id" not in turn_meta(world["cid"])["ask_friend_sent"] and slack_reads["asked"] == []
+
+
+def test_a_space_offer_names_the_space(world, slack_reads):
+    from app.workspaces.store import create_workspace
+
+    ws = create_workspace(world["org"], "Finance", world["admin"].id)
+    cid = _sent_turn(world["org"], world["admin"].id, world["friend"], workspace_id=ws)
+    answers.offer_from_reply(world["org"], cid, world["admin"].id, 0, "xoxp")
+    row = answers.get(world["org"], turn_meta(cid)["ask_friend_sent"]["answer_id"])
+    assert row.workspace_id == ws
+    text = answers.share_blocks(row, "Sana")[0]["text"]["text"]
+    assert "everyone in the Finance space" in text and "The space's owner reviews it first" in text
+    assert "?" not in text.split("”")[-1]          # one choice: the buttons, not a question too
+
+
+# -- files in the reply ------------------------------------------------------------------
+
+_PDF_REF = {"id": "F1", "name": "vendor-policy.txt", "size": 60,
+            "url_private_download": "https://files.slack.com/files-pri/T1-F1/download/vendor-policy.txt"}
+
+
+def test_file_refs_are_slack_files_only_and_bounded():
+    from app.askfriend import answer_files
+
+    messages = [{"files": [_PDF_REF, {"id": "F2", "name": "x.txt", "url_private": "https://evil.example/x"}]},
+                {"files": [{**_PDF_REF, "id": f"F{i}"} for i in range(3, 8)]}]
+    refs = answer_files.refs_from(messages)
+    assert len(refs) == answer_files.MAX_FILES and all(r["url"].startswith("https://files.slack.com/") for r in refs)
+
+
+def test_reading_files_says_why_one_could_not_be_read(monkeypatch):
+    from app.askfriend import answer_files
+    from app.core.exceptions import SourceError
+
+    def download(token, url, max_bytes):
+        if "broken" in url:
+            raise SourceError("missing_scope")
+        return b"Vendor contracts above 5 lakh: Ravi signs."
+    monkeypatch.setattr(answer_files, "download_file", download)
+    files = answer_files.read("xoxp", [
+        {"id": "1", "name": "policy.txt", "url": "https://files.slack.com/a", "size": 10},
+        {"id": "2", "name": "photo.png", "url": "https://files.slack.com/b", "size": 10},
+        {"id": "3", "name": "notes.txt", "url": "https://files.slack.com/broken", "size": 10},
+    ])
+    assert files[0]["text"] == "Vendor contracts above 5 lakh: Ravi signs."
+    assert "can't read this kind" in files[1]["error"] and "connect Slack again" in files[2]["error"]
+    assert "Ravi signs" in answer_files.indexed_text(files) and "photo" not in answer_files.indexed_text(files)
+
+
+def test_download_refuses_anything_but_slacks_file_host():
+    from app.core.exceptions import SourceError
+    from app.sources.slack_utils import download_file
+
+    with pytest.raises(SourceError):
+        download_file("xoxp", "https://evil.example/file", max_bytes=10)
+
+
+@pytest.fixture
+def file_reply(monkeypatch, slack_reads):
+    """The colleague answered with a file only; Slack hands over its bytes."""
+    from app.askfriend import answer_files
+
+    slack_reads["dm"][:] = [{"user": "U_PRIYA", "ts": "101.0", "text": "", "subtype": "file_share",
+                             "files": [_PDF_REF]}]
+    downloads = []
+    monkeypatch.setattr(answer_files, "download_file",
+                        lambda token, url, max_bytes: downloads.append(token) or
+                        b"Vendor contracts above 5 lakh are signed by Ravi Kumar.")
+    return downloads
+
+
+def test_a_file_only_reply_is_offered_named_read_on_share_and_indexed_on_approval(client, world, file_reply):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    aid = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
+    row = answers.get(world["org"], aid)
+    assert row.answer == "" and [f["name"] for f in row.files] == ["vendor-policy.txt"]
+    assert file_reply == []                                            # not downloaded before Share
+    blocks = answers.share_blocks(row, "Sana")
+    assert any("vendor-policy.txt" in str(b) for b in blocks)
+
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    assert file_reply == ["xoxp"]                                      # read with the asker's token
+    review = client.get("/admin/answers", cookies=world["asker_c"]).json()["answers"][0]
+    assert review["files"][0]["chars"] > 0 and "Ravi Kumar" in review["files"][0]["preview"]
+
+    assert client.post(f"/admin/answers/{aid}/approve", json={}, cookies=world["asker_c"]).json()["status"] == "approved"
+    with get_connection(org_id=world["org"]) as conn:   # chunks are row-secured per company
+        text = " ".join(r[0] for r in conn.execute(
+            "SELECT c.content FROM chunks c JOIN documents d ON d.id = c.document_id "
+            "WHERE d.org_id = %s AND d.source_external_id = %s", (world["org"], aid)).fetchall())
+    assert "Attached file: vendor-policy.txt" in text and "Ravi Kumar" in text
+
+
+def test_the_approver_can_leave_the_files_out(client, world, file_reply):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    aid = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    # A file-only answer with the file left out has nothing to index.
+    r = client.post(f"/admin/answers/{aid}/approve", json={"files": False}, cookies=world["asker_c"])
+    assert r.status_code == 422
+    r = client.post(f"/admin/answers/{aid}/approve", json={"files": False, "answer": "Ravi Kumar signs."},
+                    cookies=world["asker_c"])
+    assert r.json()["status"] == "approved" and answers.get(world["org"], aid).files is None
+
+
+def test_declining_drops_the_files_unread(client, world, file_reply):
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    aid = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": False}, cookies=world["friend_c"])
+    assert answers.get(world["org"], aid).files is None and file_reply == []

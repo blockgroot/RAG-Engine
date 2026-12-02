@@ -58,7 +58,7 @@ _MAX_RATE_LIMIT_WAIT_SECONDS = 45.0
 
 
 def _build_prompt(document_text: str, chunk: str, *, hypothetical_questions: bool = False) -> str:
-    # Phase 16: document/chunk text is untrusted input to this LLM call — the
+    # Document/chunk text is untrusted input to this LLM call — the
     # same injection surface as the grounded prompt, at ingest time.
     shared_header = (
         "The text between the UNTRUSTED markers below is raw document content. "

@@ -1,6 +1,6 @@
 # Handbook: Current Features and Status
 
-*As of 13 November 2026 · code at* `main`
+*As of 2 December 2026 · code at* `main` *(`a97991c`), plus branch* `feat/ask-friend-thread-replies` *(PR #79, open) where a section says so*
 
 Handbook is an AI assistant that answers employees' questions from their company's own tools:
 Notion, Google Drive, Slack, Linear and GitHub. Every answer names its source. When the answer
@@ -44,6 +44,7 @@ tool already lets them see.
 | 29  | Answers worked out from sheet rows                | Row lookup on; worked figures built, switched off                                                                         | `app/doctables/store.py`, `app/insights/table_answers.py`  |
 | 30  | Self-hosted install and Updates                   | Released (0.2.0 to 0.4.1)                                                                                                 | `deploy/selfhost/`, `app/updates/`                         |
 | 31  | Release notes and the new-version pill            | Built, on `main`                                                                                                          | `release-notes/`, `frontend/components/NewVersionPill.tsx` |
+| 32  | Ask a friend                                      | Built, on `main` (PR #75, #78); offer on reply, files and Colleague answers page on PR #79, not merged                  | `app/askfriend/`, `frontend/components/AskFriend.tsx`      |
 
 
 ---
@@ -63,7 +64,10 @@ Two safety layers prevent invented answers:
 
 Ask also handles:
 
-- **Follow-ups.** "What about part-timers?" is rewritten into a full question first.
+- **Follow-ups.** "What about part-timers?" is rewritten into a full question, never copying a
+figure from an earlier answer. The answer sees the last two turns. "Shorter" or "as a table"
+rewrites the last answer, and a near-repeat reuses its passages, both only while the person can
+still open those documents and they are unchanged. Older turns fold into a running summary.
 - **Summaries.** "Summarise everything discussed here" reads the whole channel or space.
 - **Deep analysis.** For questions that span several documents, Deep reads the top documents
 in full instead of short passages. **Extra effort**, a setting under Deep, also reads widely
@@ -142,7 +146,8 @@ and the knowledge graph.
 admins and people an issue was shared with. This is built but not tested live, because private
 teams need Linear's Business plan.
 - **GitHub: Live (verified in production, 1 Oct).** A private repository answers only people whose linked GitHub account can open it. Unlinked members see public repositories only.
-- **Charts: Live :** A chart counts only documents the viewer can open.
+- **Charts: Live :** A chart counts only documents the viewer can open. A GitHub chart counts only
+repositories the viewer may read.
 - **Notion: blocked, per space only.** Notion's API exposes no page sharing.
 
 **Code:** `app/security/visibility.py`, `app/githublive/access.py`, `app/insights/store.py`
@@ -203,10 +208,8 @@ number.** If the request can't be checked, the chart is refused with the reason,
 - **On screen:** drawn with ECharts. Hover shows the items behind a bar; each chart has a table
   view, PNG and CSV download, and can be pinned. The title names the measure and unit, and a line
   under it says what each bar counts.
-- **Access:** a chart counts only documents the asker can open. GitHub is read fresh when a chart
-  asks for it.
-
-**Limitation:** GitHub charts are for the whole space, not filtered to the repos one person can open.
+- **Access:** a chart counts only documents the asker can open, and a GitHub chart only the
+  repositories they may read. GitHub is read fresh when a chart asks for it.
 
 **Code:** `app/insights/` (registry, query, resolve, store), `app/agent/insights_agent.py`,
 `frontend/components/charts/`
@@ -247,8 +250,10 @@ exactly as visible as its document.
 @mention the bot in a channel or send it a direct message, and you get the same answers as in the
 app.
 
-- **Channel replies.** Answers go in a thread and use only that channel's content, so private
-documents never reach a shared room.
+- **Channel replies.** Answers go in a thread. They search every connected tool, but use only what
+every member of the channel can open, plus that channel and the thread itself (read live). If
+something relevant was left out because not every member can open it, the reply says so, naming
+the tool only.
 - **Direct messages.** Answers use everything the person can see and name the source and space.
 - **While searching.** The bot shows "Searching…" and edits it into the answer.
 - **Agent mode.** A message that asks for an action ("agent, post this to #team") gets an
@@ -256,8 +261,8 @@ approval card in Slack (see §25).
 
 - **Charts.** A chart question gets a PNG image of the chart (Slack can't run interactive
 charts), with an **Open interactive chart** link that asks the same question in the web app, under
-the clicker's own access. A DM charts what the person can open; a channel charts only that
-channel, and its link opens the channel's space. Needs the `files:write` scope; without it the
+the clicker's own access. A DM charts what the person can open; a channel charts any tool as
+its room, and its link opens the channel's space. Needs the `files:write` scope; without it the
 numbers are written as text.
 
 Unanswered questions are logged here too, but Slack has no thumbs.
@@ -294,10 +299,15 @@ others. In Chart mode a file's tables and figures can be charted (see §10).
 **Status: Live**
 
 Answers come from Claude Haiku 5.5 (fast and low cost; it builds charts), shown as the default
-in the chat's model menu. Sonnet is not offered for the pilot (19 Nov). Admins can also add the company's own model from a list
-of provider presets; its key is tested before it is saved and stored encrypted. Background work
-(context lines at sync, figures in paragraphs, grouping questions) runs on a separate model that
-nobody picks.
+in the chat's model menu. Sonnet is not offered for the pilot (since 19 Nov).
+
+**The company's own key** (Admin › Model). An admin pastes a provider key; Handbook lists that
+key's chat models and the admin turns on up to 20 for the menu (a list of 20 or fewer starts all
+on). The menu shows Handbook's model, then the company's, searchable past 8. Answers on that key
+use only the token limits the admin sets, never Handbook's budget.
+
+Background work (sync context lines, paragraph figures, follow-up rewrites, the running summary,
+gap grouping) runs on a separate model nobody picks and nobody is charged for.
 
 **Code:** `app/llm/catalog.py`, `app/llm/routed.py`, `app/llm/org_model.py`, `frontend/components/ModelPicker.tsx`
 
@@ -310,7 +320,7 @@ or unhelpful. Every unanswered question is recorded automatically, from both web
 with others that ask the same thing in different words. When 3 different people can't get an
 answer on one topic in 14 days, or 2 mark its answers wrong, the bell tells whoever can fix it:
 the admin for company-wide questions, the space's owner for questions asked in that space.
-The alert opens the topic: how people asked it, whether anything came close, and the answer
+The alert opens the topic on "What we couldn't answer" (not in the sidebar): how people asked it, whether anything came close, and the answer
 marked wrong. "Mark as handled" hides it until it is asked again. Who asked is never shown.
 Charts Handbook couldn't draw are not listed here; they are for us to improve.
 
@@ -332,6 +342,9 @@ tools, owners for their own space.
 - Topics people couldn't get answered (see §15).
 - A document the safety model flagged, when the guard is enforcing: the item opens the page
 itself, so its owner can remove the text.
+- Ask a friend: "<colleague> replied to your question" (opens the reply in Slack; checked every
+minute), "<asker> would like to save your answer…" for the colleague, and "N suggested answers to
+review" for the admin or space owner (see §32).
 - On a self-hosted copy, admins see a new release or what the last update changed.
 
 An item can be dismissed, or all cleared at once. A dismissal is kept in that browser until the
@@ -470,7 +483,8 @@ sent; they can edit the words, ask for changes, or cancel.
 - **Private stays private.** Private content is never sent somewhere public; a wider or unknown
   audience needs a tick on the card.
 - **From Slack.** A message that asks for an action, or starts with `agent`, drafts a card: in a
-  DM as the person, in a channel from that channel only, shown only to the asker.
+  DM as the person; in a channel from every tool as the room (only what every member can open),
+  shown only to the asker and approved in the web app.
 - **Recorded.** Every proposal and outcome is kept. Admins see the switches, never what people
   drafted or sent.
 
@@ -501,6 +515,9 @@ app that issued it.
   company, input and output counted apart; and dollars a day for the person and the company,
   whichever model answers (for the pilot, Haiku only). Defaults: $0.50 a person and $3.30 a
   company a day.
+- **Ceilings per question.** At most 40 model requests per question and no prompt over 600,000
+  characters; every reply has a token cap sized to the whole reply, and an answer cut off at it
+  says so instead of looking complete.
 - **Usage ring.** A ring beside the chat's model menu shows how much of today's AI use is left (a
   share, never dollars), names the company when its budget is the one running low, and says when
   you can ask again once it is used up (`GET /chat/usage`).
@@ -556,6 +573,27 @@ short notice beside the chat modes when a new version is out.
 
 **Code:** `release-notes/`, `frontend/components/NewVersionPill.tsx`, `frontend/components/ReleaseChip.tsx`
 
+## 32. Ask a friend
+
+**Status: Built, on `main` (PR #75, #78); rows marked PR #79 are on branch
+`feat/ask-friend-thread-replies`, not merged**
+
+When the web chat says "No answer found", the person can ask one colleague instead.
+
+| Step | What happens |
+| --- | --- |
+| Draft | Handbook writes a first-person note about the chat (the person's picked model, charged to them); they edit it; their question is added in their own words |
+| Send | To one member of the space (or company): a Slack DM from their own account after a one-time **Connect Slack**, or email with Reply-To them. Anything the colleague can't open needs a tick first |
+| Reply | Slack tells Handbook at once; only "replied, when, link" is kept. The chat and bell show "<name> replied · View in Slack". Watched 7 days; email replies not tracked |
+| Save for everyone | **Save the answer for everyone** → the colleague agrees → an admin (or the space's owner) reviews, may edit, approves. Handbook then answers the next person directly (no "answered by" line). Removable; declined or rejected text is deleted; offers expire after 14 days |
+| PR #79 | The colleague is offered Share / Don't share as soon as they reply (thread replies count); reply files (PDF, Word, Excel, CSV, text; 3, 10 MB each) are read once they share and saved with the answer; review moves to a **Colleague answers** page |
+
+**Limitations:** web chat only; 20 sends a day per person; the Slack app needs user scopes
+`im:history` and `files:read` and the user event `message.im`.
+
+**Code:** `app/askfriend/`, `app/api/ask_friend.py`, `frontend/components/AskFriend.tsx`,
+`frontend/components/SuggestedAnswers.tsx`
+
 ---
 
 ## Blockers at a glance
@@ -570,7 +608,7 @@ group membership needs Google's Admin SDK APIs, which only a Workspace admin can
 
 ## Testing
 
-- **Automated tests.** About 2,700 test functions in 218 modules cover the product, run on every change.
+- **Automated tests.** About 3,000 test functions in 245 modules cover the product, run on every change.
 - **Staging (1 Oct).** Tested by hand: Slack private-channel access, Linear public-team access,  
 chart access, email change, and instant updates from all four tools.
 - **Not yet tried live:** Google Groups, Google Forms, Linear private teams, each company's own

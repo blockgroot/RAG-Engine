@@ -4,13 +4,13 @@ Lists every page the Notion integration has been shared with, converts each to
 clean text, chunks + embeds it, and stores it under a freshly-created org. Prints
 the org_id so you can immediately chat with it via scripts/cli.py.
 
-Per-organization credentials (Phase 9): each real org has its OWN Notion internal
+Per-organization credentials: each real org has its OWN Notion internal
 integration + secret, stored as ``NOTION_TOKEN_<NAME>`` in ``.env``. Point a run
 at one with ``--token <name>``; the integration can only see pages shared with it,
 so the org boundary is enforced by Notion, not just our code. With no ``--token``
-the default ``NOTION_TOKEN`` is used (the single Phase 4 test org).
+the default ``NOTION_TOKEN`` is used.
 
-Setup (see the Phase 4/9 notes / README):
+Setup:
     1. Create a Notion internal integration per org; put each secret in
        ``NOTION_TOKEN_<NAME>`` (e.g. NOTION_TOKEN_ACME=ntn_...).
     2. Share that org's page(s) with that org's integration in Notion.

@@ -39,7 +39,7 @@ Components that violated (1) or (3) for a modest quality gain were rejected. The
 
 | Layer | Selection | Rationale |
 | --- | --- | --- |
-| Language model | Official OpenAI client; any OpenAI-compatible endpoint. Production answers on Claude Sonnet 5.5 or Haiku 5.5 (the picker); background work on a Gemini aux model | Provider and host are swapped by configuration. LiteLLM and LangChain are not required. |
+| Language model | Official OpenAI client; any OpenAI-compatible endpoint. Production answers on Claude Haiku 5.5 (the only pickable model since 19 Nov 2026); background work on a Gemini aux model; a company may bring its own key | Provider and host are swapped by configuration. LiteLLM and LangChain are not required. |
 | Embeddings | BGE-M3 (1024 dimensions) locally by default; remote Jina on the hosted and self-hosted deploys (`jina-embeddings-v3` in the self-hosted package, also 1024) | Strong retrieval quality. Local inference is free of API cost and can retain text on-host. |
 | Reranker | bge-reranker-v2-m3 locally; remote `jina-reranker-v3` with the remote backend | Same family as the embedder in each case. One Jina key covers both. |
 | Database | PostgreSQL 17 with pgvector 0.8+ (`halfvec(1024)`, HNSW) | Vectors, full-text search, identity, jobs, and conversation state share one store. |
@@ -55,7 +55,8 @@ Components that violated (1) or (3) for a modest quality gain were rejected. The
 | --- | --- | --- |
 | Spelling normalisation | SymSpell against organisation vocabulary (edit distance 1) | Corrects typos without an LLM call on every request. |
 | Grounding | Cosine gate of 0.35 plus a strict prompt | Inexpensive noise filter, then a semantic sufficiency check. |
-| Conversation memory | PostgreSQL turns and an incremental summary | Follow-up questions are rewritten into standalone queries. |
+| Conversation memory | PostgreSQL turns and an incremental summary | Follow-up questions are rewritten into standalone queries; the answer sees the last two turns, never as evidence. |
+| Ask a friend | The asker's own Slack user token (or email with Reply-To); Slack's `message.im` user event | An unanswered question reaches one colleague as the asker, and a reply is noticed without polling. An approved answer is indexed as a `handbook` document beside every tool, after the colleague and an admin both agree. |
 | Web fallback | DuckDuckGo via tool-calling; labelled output | No API key. Restricted to named external entities. |
 | Content sources | Notion, Drive, Slack, Linear (indexed); GitHub live; Forms labels only | Sharing from Drive, Slack, Linear and GitHub is applied in the query. Notion is per space. |
 | API and interface | FastAPI and Next.js 15 | Organisation identity is taken only from the signed session cookie. |
@@ -79,7 +80,7 @@ The source adapter fetches a changed page, thread, or issue. Text is preprocesse
 1. Conversational follow-ups are rewritten into a standalone question.
 2. SymSpell normalises the retrieval key only.
 3. The question is embedded once.
-4. Previous-turn chunks are reused if cosine similarity is at least 0.72; otherwise vector search and BM25 are fused with RRF, reranked, and truncated to five chunks (`RAG_TOP_K`). When several documents score close to the best, up to ten passages are read, one per document first (`RAG_WIDE_MAX_HITS`); each kept hit also brings one neighbouring chunk (`RAG_NEIGHBOR_CHUNKS`).
+4. Previous-turn chunks are reused if cosine similarity is at least 0.85 and every reused source is still readable by the asker and unchanged; otherwise vector search and BM25 are fused with RRF, reranked, and truncated to five chunks (`RAG_TOP_K`). When several documents score close to the best, up to ten passages are read, one per document first (`RAG_WIDE_MAX_HITS`); each kept hit also brings one neighbouring chunk (`RAG_NEIGHBOR_CHUNKS`).
 5. Compound questions may be decomposed. At most one recovery expansion is permitted.
 6. The confidence gate requires a best cosine of at least 0.35.
 7. Generation uses one of three modes: explicitly supported, related but not explicit, or no supporting evidence.
@@ -96,9 +97,11 @@ The GitHub path does not retrieve embeddings. An answer is composed from a singl
 
 The implementation uses the official OpenAI Python client. `LLM_ADAPTER` names the provider from a fixed list (Gemini, Groq, OpenAI, Anthropic, OpenRouter and others, or `custom` with `LLM_BASE_URL`), `LLM_MODEL` is the model, and a boot check refuses an unknown adapter or model. Claude is reached through Anthropic's OpenAI-compatible endpoint with the same client.
 
-In production (since 11 Nov 2026) Claude Sonnet 5.5 answers by default and Haiku 5.5 is the other pick; the picker offers those two only (`app/llm/catalog.py::CLAUDE_MODELS`), and every pickable model must be priced. Background work (rewrite, recovery, summarisation, ingest context, classifiers, tables, graph) runs on a Gemini aux model (`LLM_AUX_ADAPTER`, `LLM_AUX_MODEL`), which is never pickable and never charged. Admins can still bring their own provider (`app/llm/org_model.py`).
+In production Claude Haiku 5.5 is the only pickable model and the default (since 19 Nov 2026; Sonnet 5.5 was also offered 11–18 Nov). The picker reads `app/llm/catalog.py::CLAUDE_MODELS`, and every pickable model must be priced. Background work (rewrite, recovery, the running chat summary, ingest context, classifiers, tables, graph) runs on a Gemini aux model (`LLM_AUX_ADAPTER`, `LLM_AUX_MODEL`), which is never pickable and never charged. A company can bring its own key (`app/llm/org_model.py`): the provider's own model list is read with one request, and the admin turns on up to 20 of its models for the menu; those answers are limited only by the token limits the admin sets.
 
-Reasoning is off on every call, or at the lowest effort a model accepts (`app/llm/routed.py`): Anthropic gets thinking disabled, Sonnet 5.5 the form it names, Gemini `reasoning_effort: minimal`. Hidden reasoning spent the token cap and pushed the `MODE:` tag off the front of the reply, which silently skipped the audit.
+The SDK's own retries are off (a 429 is the quota, not a blip); every request is paced inside the provider, every reply has a token cap sized to the whole reply, a reply cut at the cap is said rather than passed off as complete, and a question makes at most 40 model requests.
+
+Reasoning is off on every call, or at the lowest effort a model accepts (`app/llm/routed.py`): Anthropic gets thinking disabled, a model whose error names another "off" form gets that form, Gemini `reasoning_effort: minimal`. Hidden reasoning spent the token cap and pushed the `MODE:` tag off the front of the reply, which silently skipped the audit.
 
 Every provider either factory builds is wrapped in `MaskingLLMProvider` (`app/llm/masking.py`), so identifiers are replaced with placeholders before a call and restored in the reply.
 
@@ -199,10 +202,11 @@ These stages sit before or beside retrieval. None of them replace the gate. Gene
 | --- | --- | --- |
 | SymSpell | Every standalone question | Corrects typos in milliseconds at edit distance 1. Capitalised out-of-vocabulary tokens are left unchanged so named entities are not corrupted. |
 | Decomposition | Heuristic indicates two distinct asks | A single embedding under-represents the second ask. The heuristic avoids splitting coordinated noun phrases such as “full-time and part-time leave”. |
-| Retrieval reuse | Follow-up cosine ≥ 0.72 | Skips hybrid search and reranking for near-verbatim repeats. Reused chunks still pass through the same gate. |
+| Retrieval reuse | Follow-up cosine ≥ 0.85, sources still readable and unchanged | Skips hybrid search and reranking for near-verbatim repeats. Reused chunks still pass through the same gate. |
+| Reshape | The question check reads a follow-up as changing only the form ("shorter", "as a table") | Rewrites the last answer, adding no fact, link or citation, after the same access and freshness check. |
 | Bounded recovery | Gate miss or one generation refusal | At most one expansion, re-retrieval, and the same gate. Recovery never answers the question and runs before web search. |
 
-Reuse is conservative. On this corpus a legitimate same-chunk follow-up can score below an adjacent-topic follow-up (approximately 0.63 versus 0.67). An incorrect reuse produces an incorrect refusal; a missed reuse costs only one retrieval.
+Reuse is conservative. It was 0.72 until it was retuned on Jina v3, where 0.72 reused the full-time passage for "what about part-timers?". On the original corpus a legitimate same-chunk follow-up could score below an adjacent-topic follow-up (approximately 0.63 versus 0.67). An incorrect reuse produces an incorrect refusal; a missed reuse costs only one retrieval.
 
 ---
 
@@ -218,7 +222,7 @@ Reuse is conservative. On this corpus a legitimate same-chunk follow-up can scor
 
 **Web search** is not a general search escape. The model is offered a tool only after internal evidence has failed, and only for a named external entity (for example an insurer or a public product). Internal company questions remain on the fallback. The default provider is DuckDuckGo (`ddgs`). Tavily is the documented production alternative. Web answers carry a visible banner and `source=web`. Exactly one tool round is permitted.
 
-**Conversation memory.** Follow-ups such as “what about part-timers?” are rewritten using the last three turns and a running summary, then processed by the unchanged retrieve–gate–generate path. Summaries fold one turn at a time (`existing summary + that turn`) off the critical path. State is stored in PostgreSQL. A conversation belongs to one person (`conversations.user_id`).
+**Conversation memory.** Follow-ups such as “what about part-timers?” are rewritten using the last three turns and a running summary, then processed by the unchanged retrieve–gate–generate path. The rewrite names what a reference points to but never copies a figure from an earlier answer. The answer prompt also sees the last two turns, fenced and never evidence, and an earlier answer only while its sources are still readable. Summaries fold one turn at a time (`existing summary + that turn`) on the background model, off the critical path. Chats are named by their first question, never by the model. State is stored in PostgreSQL. A conversation belongs to one person (`conversations.user_id`).
 
 There is **no answer cache** (removed 6 Nov 2026). A cache keyed on the scope would serve one person's answer to the next asker, whose access may differ.
 
@@ -295,4 +299,4 @@ Each layer addresses a failure the previous layer cannot:
 - **Gate and prompt** prevent fluent unsupported answers; **labelled web search** covers questions that internal policy will never contain.
 - **pgvector in the application database** keeps isolation, jobs, memory, and vectors in one operational unit.
 
-Current defaults: chunk size 256 with overlap 40; gate 0.35; reuse 0.72; candidate pool 40; RRF k = 60; top five, up to ten on a wide read; BGE-M3 and bge-reranker-v2-m3 locally, Jina remotely; PostgreSQL with pgvector (`halfvec(1024)`, one `chunks` partition per organisation). If implementation and this document diverge, the implementation is authoritative.
+Current defaults: chunk size 256 with overlap 40; gate 0.35; reuse 0.85; candidate pool 40; RRF k = 60; top five, up to ten on a wide read; BGE-M3 and bge-reranker-v2-m3 locally, Jina remotely; PostgreSQL with pgvector (`halfvec(1024)`, one `chunks` partition per organisation). If implementation and this document diverge, the implementation is authoritative.

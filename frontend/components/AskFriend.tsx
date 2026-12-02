@@ -159,10 +159,10 @@ export function AskFriend({
           Sent to {sent.to_name} via {sent.via === "slack" ? "Slack" : "email"} ✓
           {sent.via === "slack" && " We'll let you know when they reply."}
         </p>
-        {sent.via === "email" && (
-          <SaveAnswer conversationId={conversationId} turnIndex={turnIndex} workspaceId={workspaceId}
-                      sent={sent} onSaved={(id) => setSent({ ...sent, answer_id: id })} />
-        )}
+        {/* Also for a Slack note whose reply was never noticed (e.g. sent before the app
+            could see DMs): reading the DM finds the reply anyway. */}
+        <SaveAnswer conversationId={conversationId} turnIndex={turnIndex} workspaceId={workspaceId}
+                    sent={sent} onSaved={(id) => setSent({ ...sent, answer_id: id })} />
       </>
     );
   }
@@ -355,6 +355,7 @@ function SaveAnswer({
   onSaved: (id: string) => void;
 }) {
   const [text, setText] = useState<string | null>(null);
+  const [files, setFiles] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -362,7 +363,8 @@ function SaveAnswer({
   if (sent.answer_id) {
     return (
       <p className="ask-friend-sent">
-        Answer suggested for everyone ✓ {sent.to_name} agrees, then an admin reviews it.{" "}
+        {sent.to_name} has been asked to share their answer with everyone; it&apos;s reviewed
+        before it goes live.{" "}
         <a href={`/answers/${sent.answer_id}`}>See where it is</a>
       </p>
     );
@@ -374,6 +376,7 @@ function SaveAnswer({
     try {
       const r = await api.askFriendAnswerPrepare(conversationId, turnIndex as number, workspaceId);
       setText(r.text);
+      setFiles(r.files ?? []);
     } catch {
       setError("Couldn't open this. Try again.");
     } finally {
@@ -413,13 +416,16 @@ function SaveAnswer({
         <strong>Save {sent.to_name}&apos;s answer</strong>
         <span>
           So Handbook can answer the next person who asks. Use their words; you can
-          trim them. {sent.to_name} is asked to agree, then an admin reviews it.
+          trim them. {sent.to_name} is asked to agree, then it is reviewed (by an admin, or the space&apos;s owner).
         </span>
       </div>
       <textarea className="input ask-friend-message" value={text} rows={5} maxLength={4000}
                 disabled={busy} aria-label="Their answer"
                 placeholder={`Paste ${sent.to_name}'s answer here`}
                 onChange={(e) => setText(e.target.value)} />
+      {files.length > 0 && (
+        <p className="ask-friend-question">📎 Their files go with it: {files.join(", ")}</p>
+      )}
       <div className="ask-friend-actions">
         <button type="button" className="button button-secondary button-sm" disabled={busy}
                 onClick={() => setText(null)}>

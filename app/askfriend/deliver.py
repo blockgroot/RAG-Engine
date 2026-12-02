@@ -94,7 +94,8 @@ def send_slack(token: str, recipient_email: str, text: str, *, key: str) -> Slac
 
 
 def send_email(recipient_email: str, asker_email: str, asker_name: str, text: str) -> None:
-    """Email the colleague with Reply-To = the asker. Raises ``DeliveryError``."""
+    """Email the colleague with Reply-To = the asker. Raises ``DeliveryError``, or
+    ``DeliveryUnknown`` when it may have gone out."""
     try:
         _dispatch(
             recipient_email,

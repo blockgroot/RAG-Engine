@@ -494,11 +494,8 @@ export default function SchedulersPage() {
                     </button>
                   </div>
                 </div>
-                {/* Two things stated once: which apps get read, and who
-                    gets the report. The second is not decoration — the
-                    scope names an organisation or a shared space, so
-                    without it a reader reasonably assumes their colleagues
-                    are about to be emailed a report they did not ask for. */}
+                {/* Says who gets the report: the scope names a company or a space,
+                    which otherwise reads as if colleagues will be emailed too. */}
                 <p className="muted sched-hint">
                   {!scope
                     ? mySpaces.length
@@ -636,28 +633,14 @@ export default function SchedulersPage() {
                             </>
                           ) : (
                             <>
-                              {/* The prompt is the instruction, not a name, so
-                                  it wraps to two lines rather than being cut
-                                  mid-sentence by an ellipsis — the truncated
-                                  version made two similar schedules
-                                  indistinguishable. */}
+                              {/* Wraps to two lines, not an ellipsis: truncated,
+                                  two similar schedules looked the same. */}
                               <strong className="sched-prompt" title={scheduler.prompt}>
                                 {scheduler.prompt}
                               </strong>
 
-                              {/* ONE meta line, so the row stays two lines
-                                    tall like it was — scope and next run share
-                                    it, separated by weight rather than by
-                                    another row. Splitting them made the card
-                                    50% taller for no extra information.
-
-                                  "Last sent" is deliberately absent: the
-                                    Delivered reports list below shows every
-                                    send with its timestamp, so repeating the
-                                    most recent one here was the same fact
-                                    twice on one screen. Only its EXCEPTION is
-                                    kept — a scheduler that has never run is
-                                    not represented in that list at all. */}
+                              {/* One meta line: scope and next run. "Last sent" is left
+                                  to the Delivered reports list; only "Not sent yet" is said here. */}
                               <span className="sched-when">
                                 <span className="sched-scope">
                                   {label}

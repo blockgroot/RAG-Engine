@@ -1,10 +1,8 @@
 "use client";
 
 /**
- * The pieces shared by Account › Your own model and Admin › Model, so the two
- * pages look and behave alike: the status card, the provider tiles, the three
- * setup steps and the limit tiles. Presentation only; each page keeps its own
- * state and API calls.
+ * Admin › Model's pieces: the status card, provider tiles, setup steps and limit
+ * tiles. Presentation only; the page keeps the state and API calls.
  */
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -331,9 +329,8 @@ export function UseTile({ icon, tag, title, children, tone }: { icon: IconName; 
 }
 
 /**
- * Shown only when the provider publishes no model list: then the IDs are typed,
- * and each gets one short test. Otherwise every chat model the key lists is
- * offered, nobody picks.
+ * Shown only when the provider publishes no model list: the IDs are typed and
+ * each gets one short test. Otherwise the key's list is saved and the admin turns models on.
  */
 export function TypedModelIds({
   preset,

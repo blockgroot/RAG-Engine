@@ -25,8 +25,9 @@ _SLACK_BOT_SCOPES = [
 _SLACK_USER_SCOPES = [
     "channels:read", "groups:read", "channels:history", "groups:history", "users:read",
     "users:read.email", "chat:write", "im:write",
-    # Ask a friend: a colleague's reply in the asker's DM (``askfriend/replies.py``).
-    "im:history",
+    # Ask a friend: a colleague's reply in the asker's DM (``askfriend/replies.py``),
+    # and the files in it, read once the colleague shares (``askfriend/answer_files.py``).
+    "im:history", "files:read",
 ]
 _SLACK_BOT_EVENTS = ["app_mention", "message.im", "message.channels", "message.groups"]
 #: Delivered for each person signed in with ``im:history`` (Ask a friend only).

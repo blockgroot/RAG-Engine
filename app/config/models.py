@@ -129,7 +129,7 @@ class GroqSettings:
 
 @dataclass(frozen=True)
 class ClaudeSettings:
-    """Credentials for the Claude models in the picker (Sonnet and Haiku).
+    """Credentials for the Claude models in the picker (``catalog.CLAUDE_MODELS``).
 
     ``CLAUDE_API_KEY``, else ``LLM_API_KEY`` when the default is already Claude
     (``LLM_ADAPTER=anthropic``): one key, one credit.
@@ -179,8 +179,8 @@ class OllamaSettings:
 
 @dataclass(frozen=True)
 class GeminiSettings:
-    """Credentials for Gemini as a selectable model, so it stays in the picker
-    when the deployment's default model is another vendor's."""
+    """Credentials for a selectable Gemini model (``catalog.GEMINI_MODELS``,
+    none offered now; background work uses ``LLM_AUX_*``, not this)."""
 
     api_key: str | None
     base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"

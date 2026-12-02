@@ -1,10 +1,9 @@
-"""What needs the viewer's attention, in one list (and a colleague's reply to their
-Ask a friend note).
+"""What needs the viewer's attention, in one list: broken connections, gaps,
+flagged documents, their own Act sign-ins, and Ask a friend (a reply, an ask to
+share, answers to review).
 
-An expired token stops syncing silently, so it is surfaced here. Scoped to
-what the viewer can FIX (org-wide: admins; a space: its owner), so it leaks
-nothing. Derived from the connection rows, not stored, so an item disappears
-once fixed.
+Scoped to what the viewer can FIX (org-wide: admins; a space: its owner), so it
+leaks nothing. Derived from rows, not stored, so an item disappears once fixed.
 """
 
 from __future__ import annotations
@@ -85,8 +84,9 @@ def _items_in(org_id: str, workspace_id: str | None, scope: str, href: str,
                     "href": href,
                 }
             )
+    answers_href = feedback_href.replace("/feedback", "/answers")
     return items + _flagged_items(org_id, workspace_id, scope, href) + _review_items(
-        org_id, workspace_id, scope, feedback_href
+        org_id, workspace_id, scope, answers_href
     ) + _gap_items(org_id, workspace_id, scope, feedback_href)
 
 
@@ -183,7 +183,7 @@ def _share_items(org_id: str, user_id: str) -> list[dict]:
         return []
     return [{
         "kind": "answer", "severity": "medium", "provider": "", "scope": "Ask a friend",
-        "title": f"{a['asker_name']} wants to save your answer for everyone",
+        "title": f"{a['asker_name']} would like to save your answer for {a['audience']}",
         "detail": a["question"] if len(a["question"]) <= 140 else a["question"][:139] + "\u2026",
         "action": "Review", "href": f"/answers/{a['id']}",
     } for a in asks]
@@ -203,7 +203,7 @@ def _review_items(org_id: str, workspace_id: str | None, scope: str, href: str) 
         "kind": "answer", "severity": "medium", "provider": "", "scope": scope,
         "title": f"{waiting} suggested answer{'s' if waiting > 1 else ''} to review",
         "detail": "A colleague's answer to a question Handbook couldn't answer. Approve it and Handbook answers it next time.",
-        "action": "Review", "href": f"{href}#answers",
+        "action": "Review", "href": href,
     }]
 
 
@@ -279,7 +279,7 @@ def _flagged_items(org_id: str, workspace_id: str | None, scope: str, href: str)
 
 @router.get("")
 def list_notifications(session: SessionClaims = Depends(get_session)):
-    """Everything wrong that this caller can fix, highest severity first."""
+    """Everything this caller can fix or decide, highest severity first."""
     items: list[dict] = _act_items(session.org_id, session.user_id) + _reply_items(
         session.org_id, session.user_id) + _share_items(session.org_id, session.user_id)
     owned =[s for s in list_my_workspaces(session.org_id, session.user_id) if s.role == "owner"]

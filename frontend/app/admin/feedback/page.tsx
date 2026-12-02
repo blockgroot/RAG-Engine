@@ -3,7 +3,6 @@
 import { PageLoader } from "@/components/PageLoader";
 import { AppShell } from "@/components/AppShell";
 import { GapTopics } from "@/components/GapTopics";
-import { SuggestedAnswers } from "@/components/SuggestedAnswers";
 import { PageHeader } from "@/components/PageHeader";
 import { useMe } from "@/lib/useMe";
 
@@ -31,7 +30,6 @@ export default function FeedbackPage() {
           title="What we couldn’t answer"
           description="Topics people asked about and couldn't get answered, or got an answer they marked wrong. Each is a document worth writing or a source worth connecting."
         />
-        <SuggestedAnswers />
         <GapTopics />
       </main>
     </AppShell>

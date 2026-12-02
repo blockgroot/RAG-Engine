@@ -1,16 +1,40 @@
 "use client";
 
 /**
- * Colleagues' answers to questions Handbook couldn't answer, suggested through
- * Ask a friend, for whoever approves this scope: the company's (admin) or a
- * space's (owner). The colleague already agreed to share. Approve indexes it
- * (the text may be edited first); Reject drops it; a live one can be removed.
- * Shown only when there is something here. The bell links with `#answers`.
+ * Colleague answers the colleague already agreed to share, for the scope's approver
+ * (admin: /admin/answers; space owner: /workspaces/<id>/answers). Add indexes the
+ * (editable) text and, unless left out, the files; Reject drops it; a live one can be removed.
  */
 
 import { useEffect, useState } from "react";
 
-import { ApiError, api, type AskFriendAnswer } from "@/lib/api";
+import { ApiError, api, type AskFriendAnswer, type AskFriendFile } from "@/lib/api";
+
+/** A file from the colleague's reply: what would be indexed, or why it can't be. */
+export function AnswerFiles({ files }: { files?: AskFriendFile[] }) {
+  if (!files?.length) return null;
+  return (
+    <ul className="answer-files">
+      {files.map((f) => (
+        <li key={f.name}>
+          {f.error ? (
+            <span className="muted">📎 {f.name}: {f.error} It won&apos;t be added.</span>
+          ) : !f.read ? (
+            <span className="muted">📎 {f.name}</span>
+          ) : (
+            <details>
+              <summary>
+                📎 {f.name} · {f.chars.toLocaleString()} characters read
+                {f.truncated ? " (only the first part)" : ""}
+              </summary>
+              <blockquote className="answer-quote">{f.preview}{f.chars > f.preview.length ? " …" : ""}</blockquote>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function when(iso?: string) {
   return iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
@@ -19,22 +43,19 @@ function when(iso?: string) {
 export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null }) {
   const [answers, setAnswers] = useState<AskFriendAnswer[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** Answers whose files the approver left out. */
+  const [noFiles, setNoFiles] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   function load() {
     api.reviewAnswers(workspaceId)
       .then((r) => setAnswers(r.answers))
-      .catch(() => setAnswers([]));
+      .catch(() => { setAnswers([]); setError("Couldn't load the answers. Reload the page, or check you own this space."); });
   }
 
   useEffect(load, [workspaceId]);
 
-  useEffect(() => {
-    if (answers?.length && window.location.hash === "#answers") {
-      document.getElementById("answers")?.scrollIntoView({ block: "start" });
-    }
-  }, [answers]);
 
   async function act(id: string, run: () => Promise<unknown>) {
     setBusy(id);
@@ -53,21 +74,36 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
     }
   }
 
-  if (!answers?.length) return null;
+  if (answers === null) return <p className="muted">Loading…</p>;
+  if (error && !answers.length) return <p className="act-card-error" role="alert">{error}</p>;
+  if (!answers.length) {
+    return (
+      <div className="gap-clear">
+        <div>
+          <b>No colleague answers yet</b>
+          <p className="muted">
+            When Handbook can&rsquo;t answer, people ask a colleague. If the colleague agrees to share
+            their answer, it waits here for you to add it to Handbook.
+          </p>
+        </div>
+      </div>
+    );
+  }
   const waiting = answers.filter((a) => a.status === "awaiting_review");
   const live = answers.filter((a) => a.status === "approved");
 
   return (
-    <section className="room-section gap-section" id="answers" aria-labelledby="answers-title">
-      <h2 className="gap-label" id="answers-title">Answers from colleagues</h2>
-      <p className="gap-rule muted">
-        When Handbook couldn&rsquo;t answer, someone asked a colleague, and the colleague agreed to
-        share their answer. Approve it and Handbook answers the next person who asks, citing them.
+    <section className="room-section gap-section" aria-label="Colleague answers">
+      <p className="hero-facts gap-summary">
+        <b>{waiting.length}</b> waiting for you<span aria-hidden>·</span><b>{live.length}</b> in Handbook
       </p>
       {error && <p className="act-card-error" role="alert">{error}</p>}
       <ul className="gap-list">
         {waiting.map((a) => {
           const text = drafts[a.id] ?? a.answer;
+          const readable = (a.files ?? []).some((f) => f.chars > 0);
+          const withFiles = readable && !noFiles[a.id];
+          const empty = !text.trim() && !withFiles;
           return (
             <li key={a.id} className="gap-item is-alerting">
               <div className="gap-body answer-review">
@@ -80,16 +116,25 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
                 )}
                 <textarea className="input ask-friend-message" rows={4} maxLength={4000} value={text}
                           aria-label={`Answer to ${a.question}`} disabled={busy === a.id}
+                          placeholder="Their reply was a file only. Add a line if it helps."
                           onChange={(e) => setDrafts({ ...drafts, [a.id]: e.target.value })} />
+                <AnswerFiles files={a.files} />
+                {readable && (
+                  <label className="ask-friend-approve">
+                    <input type="checkbox" checked={withFiles}
+                           onChange={(e) => setNoFiles({ ...noFiles, [a.id]: !e.target.checked })} />
+                    Add the files to Handbook too
+                  </label>
+                )}
                 <div className="gap-actions">
-                  <button type="button" className="button button-sm" disabled={busy === a.id || !text.trim()}
-                          onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text }, workspaceId))}>
-                    Approve
+                  <button type="button" className="button button-sm" disabled={busy === a.id || empty}
+                          onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text, files: withFiles }, workspaceId))}>
+                    Add to Handbook
                   </button>
                   {a.similar && (
-                    <button type="button" className="button button-secondary button-sm" disabled={busy === a.id || !text.trim()}
-                            onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text, replace: true }, workspaceId))}>
-                      Approve and replace the old one
+                    <button type="button" className="button button-secondary button-sm" disabled={busy === a.id || empty}
+                            onClick={() => act(a.id, () => api.approveAnswer(a.id, { answer: text, replace: true, files: withFiles }, workspaceId))}>
+                      Add and replace the old one
                     </button>
                   )}
                   <button type="button" className="button button-secondary button-sm" disabled={busy === a.id}
@@ -114,7 +159,8 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
                 <span className="gap-chevron" aria-hidden>›</span>
               </summary>
               <div className="gap-body answer-review">
-                <blockquote className="answer-quote">{a.answer}</blockquote>
+                {a.answer && <blockquote className="answer-quote">{a.answer}</blockquote>}
+                <AnswerFiles files={a.files} />
                 <div className="gap-actions">
                   <button type="button" className="button button-secondary button-sm" disabled={busy === a.id}
                           onClick={() => act(a.id, () => api.removeAnswer(a.id, workspaceId))}>

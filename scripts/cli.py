@@ -1,8 +1,6 @@
 """Interactive policy-chat CLI — the single entry point for talking to the agent.
 
-Consolidates the old ``ask.py`` (one-shot) and ``chat.py`` (multi-turn) scripts
-into one clean, interactive session. It is a *thin shell* over the Phase 7
-``PolicyAgent``: it does no retrieval/gate/generation itself — it drives the agent
+A *thin shell* over ``PolicyAgent``: it does no retrieval/gate/generation itself — it drives the agent
 and formats what comes back, surfacing the meaningful internals of each turn
 (query rewriting, retrieval reuse, answer provenance, grounding citations) without
 burying them in a wall of text.

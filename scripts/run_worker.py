@@ -1,4 +1,4 @@
-"""Run the ingestion job worker (Phase 12).
+"""Run the ingestion job worker.
 
 Long-lived process: polls ``ingestion_jobs`` for queued work, claims one at a
 time (``SELECT ... FOR UPDATE SKIP LOCKED`` — safe to run more than one of

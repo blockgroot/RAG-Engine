@@ -164,6 +164,34 @@ def messages_after(token: str, channel: str, oldest: str, *, limit: int = 100) -
                      {"channel": channel, "oldest": oldest, "limit": limit}).get("messages") or [])
 
 
+def thread_messages(token: str, channel: str, thread_ts: str, *, limit: int = 100) -> list[dict]:
+    """Up to ``limit`` messages of one thread, its parent first. Raises ``SourceError``."""
+    return list(_get(token, "conversations.replies",
+                     {"channel": channel, "ts": thread_ts, "limit": limit}).get("messages") or [])
+
+
+def download_file(token: str, url: str, *, max_bytes: int) -> bytes:
+    """A Slack file's bytes (``files:read``), at most ``max_bytes``. Slack's own file
+    host only. Raises ``SourceError``."""
+    if not url.startswith("https://files.slack.com/"):
+        raise SourceError("Not a Slack file address")
+    try:
+        with httpx.stream("GET", url, headers={"Authorization": f"Bearer {token}"},
+                          timeout=30.0, follow_redirects=True) as response:
+            response.raise_for_status()
+            if "text/html" in response.headers.get("content-type", ""):
+                # Slack answers a token without files:read with its sign-in page.
+                raise SourceError("Slack did not hand over the file (missing files:read?)")
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                data += chunk
+                if len(data) > max_bytes:
+                    raise SourceError("The file is larger than the read limit")
+    except httpx.HTTPError as exc:
+        raise SourceError(f"Downloading a Slack file failed: {exc}", cause=exc) from exc
+    return bytes(data)
+
+
 def post_blocks(token: str, channel: str, text: str, blocks: list[dict]) -> str | None:
     """Post a message with Block Kit buttons; ``text`` is the notification fallback.
     The message ``ts``, or None. Never raises."""

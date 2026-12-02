@@ -618,11 +618,8 @@ export function ConnectionCard({
         </div>
       )}
 
-      {/* A freshly connected Slack has no channels yet, and every OTHER Slack
-          picker branch below is gated on `channelsConfigured` -- so without
-          this one there is nothing to click and the card reads as "Linked"
-          while indexing nothing. Drive has always had the equivalent
-          (`needsFolder` above); Slack was simply never given it. */}
+      {/* A fresh Slack connection has no channels, and the other pickers need
+          `channelsConfigured`: without this the card reads "Linked" yet indexes nothing. */}
       {needsChannels && connection && (
         <div className="stack" style={{ marginTop: "0.9rem" }}>
           <p className="muted" style={{ margin: 0 }}>
@@ -812,17 +809,10 @@ export function ConnectionCard({
           </div>
         </div>
       )}
-      {/* Shown the moment the folder is saved, to the person who saved it --
-          an admin for the company, a space's OWNER for their own space. A
-          folder whose sharing Handbook cannot read is that person's problem to
-          fix, and this is the one moment they are looking at it. Same shape as
-          the expired-access box because it is the same kind of thing: a
-          working connection with something in it that needs a human. */}
-      {/* The same box, from the last SYNC rather than the folder picker.
-          Sharing can be tightened long after someone chose the folder, and the
-          preflight structurally cannot see that happen — so the count the sync
-          recorded is what covers the drift. Shown only when the picker has not
-          just said the same thing, so one problem is stated once. */}
+      {/* Shown to whoever saved the folder (admin or space owner) right after
+          saving: unreadable sharing is theirs to fix, and they are looking now. */}
+      {/* The same box from the last sync: sharing can change after the folder
+          was picked. Hidden when the picker just said it. */}
       {!sharing &&
         lastJob?.status === "succeeded" &&
         (lastJob.permission_unreadable_documents ?? 0) > 0 && (
@@ -851,11 +841,8 @@ export function ConnectionCard({
                     : "files are"}{" "}
                 shared with
               </span>
-              {/* Provider-aware, because the consequence genuinely differs.
-                  Drive can fall back to the connected account, so the file IS
-                  indexed — for one person. Slack has no such fallback, so a
-                  channel whose membership we cannot read is left out entirely.
-                  One sentence covering both would be wrong for each. */}
+              {/* Per provider: Drive indexes the file for the connected account only;
+                  Slack leaves a channel with unreadable membership out entirely. */}
               <p className="connection-reauth-desc">
                 {provider === "slack"
                   ? "Their threads were left out rather than shown to the wrong people. Check that Handbook is still a member of the private channel, reconnect Slack, then run Update."

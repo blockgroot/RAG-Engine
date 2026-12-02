@@ -136,7 +136,7 @@ export interface AskFriendInput {
   question: string;
   recipientUserId: string;
   workspaceId?: string | null;
-  /** The bubble clicked: Deep analysis re-asks the same question. */
+  /** The refused turn; the send is recorded on it (once per turn). */
   turnIndex?: number | null;
 }
 
@@ -173,11 +173,25 @@ export interface AskFriendAnswer {
   status: "awaiting_friend" | "awaiting_review" | "approved" | "declined" | "rejected" | "removed" | "expired";
   friend_name: string;
   asker_name?: string;
+  /** Who would get it: "everyone in the company" or "everyone in the X space". */
+  audience?: string;
   mine_to_decide?: boolean;
   edited?: boolean;
   updated_at?: string;
   /** An approved answer in this scope that is already very close. */
   similar?: { id: string; question: string } | null;
+  /** Files in the colleague's reply: read once they share (text preview, or why not). */
+  files?: AskFriendFile[];
+}
+
+export interface AskFriendFile {
+  name: string;
+  chars: number;
+  truncated: boolean;
+  preview: string;
+  error?: string | null;
+  /** False until the colleague shares: only the name is known. */
+  read: boolean;
 }
 
 /** Can this note go by Slack, as the asker? */
@@ -928,7 +942,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ conversation_id: conversationId, turn_index: turnIndex }),
     }),
-  /** The bell's reply lines alone (polled each minute). */
+  /** The bell's Ask a friend lines alone (polled each minute). */
   askFriendReplies: () => request<{ items: Notification[] }>("/ask-friend/replies"),
   askFriendSlack: () => request<{ connected: boolean }>("/ask-friend/slack"),
   askFriendSlackDisconnect: () =>
@@ -937,7 +951,7 @@ export const api = {
   askFriendSlackConnectUrl: () => `${API_BASE_URL}/ask-friend/slack/connect`,
   /** The colleague's reply to fill the "save for everyone" box (empty for email). */
   askFriendAnswerPrepare: (conversationId: string, turnIndex: number, workspaceId?: string | null) =>
-    request<{ text: string; question: string; to_name: string }>("/ask-friend/answer/prepare", {
+    request<{ text: string; question: string; to_name: string; files: string[] }>("/ask-friend/answer/prepare", {
       method: "POST",
       body: JSON.stringify({ conversation_id: conversationId, turn_index: turnIndex, workspace_id: workspaceId ?? null }),
     }),
@@ -956,7 +970,7 @@ export const api = {
   /** Suggested and live answers for the approver: the company (admin) or a space (owner). */
   reviewAnswers: (workspaceId?: string | null) =>
     request<{ answers: AskFriendAnswer[] }>(workspaceId ? `/workspaces/${workspaceId}/answers` : "/admin/answers"),
-  approveAnswer: (id: string, body: { answer?: string; replace?: boolean }, workspaceId?: string | null) =>
+  approveAnswer: (id: string, body: { answer?: string; replace?: boolean; files?: boolean }, workspaceId?: string | null) =>
     request<{ status: string; replaced: boolean }>(
       `${workspaceId ? `/workspaces/${workspaceId}` : "/admin"}/answers/${encodeURIComponent(id)}/approve`,
       { method: "POST", body: JSON.stringify(body) },
@@ -1183,9 +1197,8 @@ export const api = {
   getUpdateProgress: () => request<UpdateProgress>("/admin/updates/progress"),
   listModelPresets: () =>
     request<{ presets: ModelPreset[] }>("/admin/llm-model/presets"),
-  /** The chat models a key can use: one request that also checks the key.
-   *  A blank key means the saved one. ``listed: false``: type the model ID. */
-  /** Saves every model the key lists. `type_ids` (nothing saved): the provider has no list. */
+  /** Checks the key and saves every chat model it lists (a blank key means the
+   *  saved one). `type_ids` (nothing saved): the provider has no list. */
   saveOrgModel: (preset: string, apiKey: string, models: string[] = []) =>
     request<{ model: OrgModel | null; type_ids?: string }>("/admin/llm-model", {
       method: "PUT",

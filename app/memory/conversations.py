@@ -1,4 +1,5 @@
-"""Listing, reading and deleting a person's own conversations.
+"""Listing, reading and deleting a person's own conversations, and the Ask a
+friend record each refused turn keeps in ``meta``.
 
 Apart from `pg_store.ConversationStore` (the pipeline's working memory, which
 knows no users). Everything here is scoped `(org_id, user_id, workspace_id)`.
@@ -141,8 +142,8 @@ def set_ask_friend_status(
     *, conversation_id: str, org_id: str, user_id: str, turn_index: int, status: str,
     **fields,
 ) -> None:
-    """Move the record on: ``sending`` → ``sent`` or ``unknown``, merging ``fields``
-    (the Slack DM it went to). Only the asker's turn."""
+    """Set the record's status (``sent``/``unknown`` after sending), merging ``fields``
+    (the Slack DM it went to, or the saved answer's ``answer_id``). Only the asker's turn."""
     with get_connection() as conn:
         conn.execute(
             "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent}', "

@@ -24,10 +24,32 @@ indexed.
 
 ## Flow
 
+**Update: files in the reply.** A file attached to the colleague's reply is named in
+the offer (Slack DM and `/answers/<id>`) but not downloaded until they press Share.
+Then it is fetched with the asker's token (user scope `files:read`, `files.slack.com`
+only, the upload byte cap, at most 3 files, 100k characters each) and read by the same
+readers as chat uploads (PDF, Word, Excel, CSV, text). The approver sees each file's
+size read and a preview, or why it could not be read, and may leave the files out.
+Approved, the readable files are indexed in the answer's document, each named. A
+file-only reply is an answer. Declined, rejected and removed answers lose their files.
+People who connected Slack before `files:read` was added reconnect to share files.
+
+
+**Update (1 Dec, later): the colleague is offered first.** The moment their Slack reply
+is noticed (`replies.record_replies` → `answers.offer_from_reply`), Handbook reads it
+(DM and threads, the asker's token) and the bot DMs them Share / Don't share with the
+chat's scope ("everyone in the company" / "everyone in the X space"); their bell shows
+the same. The text is held only until they decide and is re-read when they press Share,
+so lines added after the offer are included. The asker's own "Save the answer for
+everyone" (step 2 below) remains for email and for a reply the offer missed; a turn
+still has one suggestion.
+
+
 1. The colleague replied (Slack, noticed as today) or the note went by email.
 2. In the chat, under "X replied", the asker clicks **Save the answer for everyone**.
-   For a Slack reply Handbook reads the colleague's messages in that DM after the note
-   with the asker's own Slack sign-in (at most 20 messages, 4000 characters) and fills
+   For a Slack reply Handbook reads the colleague's messages after the note, in that DM
+   and in threads (the note's own and up to four under later messages), with the
+   asker's own Slack sign-in (at most 20 messages, 4000 characters), and fills
    the box; for email the asker pastes the answer. The asker checks it and sends it.
 3. The colleague is asked to agree:
    - by a Slack DM from the Handbook bot with **Share** / **Don't share** buttons, when
@@ -35,14 +57,17 @@ indexed.
    - always by a bell item linking to `/answers/<id>`, which shows the text with the same
      two buttons (email-only colleagues, or no bot in their Slack).
    "Don't share" deletes the stored text.
-4. The approver sees it at the top of "What we couldn't answer" (`/admin/feedback`, or
-   `/workspaces/<id>/feedback`), with a bell item while any wait. **Approve** (text
+4. The approver sees it on its own page, **Colleague answers** (`/admin/answers`, in the
+   admin menu; a space's at `/workspaces/<id>/answers`, linked from the space page for its
+   owner), with a bell item while any wait. The same page lists every live answer (with
+   its files' full text) to remove later. **Approve** (text
    editable) or **Reject**. If an approved answer in the same scope is already very
    close (cosine ≥ 0.85, the reuse threshold), the card says so and Approve can
    replace it.
 5. Approved → indexed at once as one document, provider `handbook`, in the chat's scope
    (`workspace_id` of the chat, `NULL` = company-wide), public within that scope. Title =
-   the question; body = question, answer, "Answered by <name>, <date>".
+   the question; body = question, answer and the files' text. No "answered by" line: once
+   approved it is answered directly (who answered stays on the review page).
 
 ## Who may do what (sessions)
 
@@ -80,7 +105,6 @@ it. Citations: no link (an answer has no outside page); labelled "Handbook answe
 
 ## Not in this version
 
-- Reading a reply posted inside a Slack thread under the note (only DM-level messages).
 - The asker hearing back when it is approved.
 - The colleague asking for removal later (the admin removes it).
 - An answers browser for everyone (answers show up as citations).

@@ -115,7 +115,7 @@ class ConversationStore(ABC):
         """
         raise NotImplementedError
 
-    # -- Phase 8: last-turn retrieval, for the cheap retrieval-reuse check ----
+    # -- last-turn retrieval, for the cheap retrieval-reuse check ----
 
     @abstractmethod
     def set_last_retrieval(

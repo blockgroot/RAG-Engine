@@ -106,7 +106,7 @@ def build_scheduler_report_prompt(
 
 
 # --------------------------------------------------------------------------
-# Chat-driven setup (Phase 5)
+# Chat-driven setup
 # --------------------------------------------------------------------------
 
 CREATE_SCHEDULER_TOOL = {
