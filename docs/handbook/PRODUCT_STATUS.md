@@ -339,7 +339,9 @@ scored by the safety model; the answer fact-checker is off (§11).
   answer", `/admin/feedback`, not in the sidebar).
 - **Ask a friend** (web chat): under "No answer found", a button opens a panel with a drafted
   note to check and edit, a colleague picker, and Slack or email; after sending, "Sent to <name>
-  via Slack ✓", then "<name> replied on Slack · View in Slack", and "Save the answer for everyone".
+  via Slack ✓", then "<name> replied on Slack · View in Slack", then "<name> was asked whether to share
+  their answer" once a reply answers. An email note's **Answer in Handbook** button opens a page where
+  the colleague answers (reaches the asker's chat and bell) and may share it straight to review.
 - **Public site** (6 Nov 2026, Live once deployed; checked locally in a browser): the home page
   shows the product as it is (mode figures, admin controls, a section on each company's own
   Google and Slack app), and a **Deployment** page (`/deployment`, in the site nav) explains
@@ -460,7 +462,7 @@ on `main`; the shorter entries for each are in §2–§9.
 | Send | To ONE member of the chat's scope: Slack DM from the asker's own account (one-time "Connect Slack", `slack_user`), or email with Reply-To the asker. Private content needs a tick; once per turn; an unknown send is resent only on confirm | `main` (PR #75, #78) |
 | Reply | Slack `message.im` user event, no polling; only the colleague's reply, within 7 days, kept as time + link; bell "<name> replied" | `main` (PR #78) |
 | Save | "Save the answer for everyone" → colleague agrees (`/answers/<id>`, bot DM) → admin or space owner approves (may edit, may replace a close answer) → indexed as provider `handbook` (question, answer, files' text; no "answered by"), searched beside every tool; removable. Declined/rejected text deleted; offers expire after 14 days | `main` (PR #78) |
-| Offer on reply, files, review page | Share / Don't share offered the moment the colleague replies (thread replies count); reply files (≤ 3, 10 MB) named until Share, then read for the approver; **Colleague answers** page (`/admin/answers`, `/workspaces/<id>/answers`) replaces the review on "What we couldn't answer" | PR #79, not merged |
+| Offer on reply, files, review page | Share / Don't share offered once the colleague's messages answer (thread replies count; the background model picks which messages, never rewrites; "ok" alone is no offer); the bot DMs the reviewers on Share; an answer from saved answers only is labelled "Colleague answer"; reply files (≤ 3, 10 MB) named until Share, then read for the approver; **Colleague answers** page (`/admin/answers`, `/workspaces/<id>/answers`) replaces the review on "What we couldn't answer" | PR #79, not merged |
 
 **Slack channels read as the room** (PR #70, merged 18 Nov). A channel reply, chart or Agent draft
 reads every tool, limited to what every member can open; a private repo only when every member's

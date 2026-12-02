@@ -13,6 +13,8 @@ export const LABELS: Record<string, string> = {
   insights: "Activity",
   // The asker's own upload, not a connected source.
   attachment: "Attached file",
+  // A colleague's answer saved through Ask a friend, approved and indexed.
+  handbook: "Colleague answer",
   none: "No answer found",
 };
 
@@ -30,6 +32,7 @@ const COLORS: Record<string, string> = {
   forms: "var(--provenance-forms, var(--provenance-policy))",
   insights: "var(--provenance-insights, var(--chart-1))",
   attachment: "var(--provenance-attachment, var(--accent))",
+  handbook: "var(--accent-strong, var(--accent))",
   none: "var(--provenance-none)",
 };
 
@@ -46,6 +49,7 @@ const AGENT_NAMES: Record<string, string> = {
   google: "Drive agent",
   forms: "Forms",
   insights: "Charts",
+  handbook: "Saved from Ask a friend",
   // `attachment` deliberately absent: the label says it all.
 };
 

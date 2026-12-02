@@ -126,11 +126,15 @@ GitHub; employees get answers from *their* data.
   minute on its own so the rest of the bell is not re-run; `/ask-friend/seen`). Email
   replies are not tracked. Disconnecting revokes the token at Slack.
   The colleague's ANSWER may be saved for everyone (`askfriend/answers.py`,
-  `ask_friend_answers`): the moment the colleague's Slack reply is noticed they are
-  offered Share / Don't share with the chat's scope (`offer_from_reply`: their reply, in
-  the DM or a thread, read with the asker's token, held only until they decide and
-  re-read on Share); the asker may also suggest it (their own trimmed words, for email
-  or a missed offer). No AI rewrite. Files in the reply (`answer_files.py`) are only
+  `ask_friend_answers`): once the colleague's Slack messages ANSWER the question they are
+  offered Share / Don't share with the chat's scope (`offer_from_reply`, tried on each of
+  their messages until an offer exists: DM and thread messages, read with the asker's
+  token; the background model only PICKS which messages answer (`reply_pick.answering`),
+  none = no offer; held only until they decide and re-read on Share). On Share the bot
+  DMs the reviewers (the question only). An EMAIL note links an answer page
+  (`email_reply.py`: the recipient's own session, once per note, no bare link): their answer
+  reaches the asker's chat (`reply_text`, the only reply words kept on the turn) and, if
+  they share it, goes straight to review. No AI rewrite. Files in the reply (`answer_files.py`) are only
   NAMED until the colleague presses Share; then they are downloaded with the asker's
   token (user scope `files:read`, Slack's file host only, bounded) and read by the upload
   readers, so the approver reviews the text that would be indexed (and may leave the

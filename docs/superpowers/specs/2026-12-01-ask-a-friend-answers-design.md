@@ -41,8 +41,21 @@ is noticed (`replies.record_replies` → `answers.offer_from_reply`), Handbook r
 chat's scope ("everyone in the company" / "everyone in the X space"); their bell shows
 the same. The text is held only until they decide and is re-read when they press Share,
 so lines added after the offer are included. The asker's own "Save the answer for
-everyone" (step 2 below) remains for email and for a reply the offer missed; a turn
-still has one suggestion.
+everyone" (step 2 below) remains for email only; a turn still has one suggestion.
+
+**Update (2 Dec): only messages that answer.** The background model picks which of the
+colleague's messages answer the question (`reply_pick`, numbers only; the text stays
+theirs). None = no offer, and the DM stays watched (7 days) so a later answer is
+offered. A model failure keeps every message (two people still read it). On Share the
+bot DMs the reviewers (admins, or the space's owners; at most 5; the question only). An
+answer that cites only saved answers is labelled "Colleague answer", not the routed tool.
+
+**Update (2 Dec): email answered in Handbook.** The asker no longer pastes anything. The
+email carries **Answer in Handbook** (`/reply/<conversation>/<turn>`, `email_reply.py`):
+only the recipient, signed in, within `FRIEND_DAYS`, once. The answer is kept on the turn
+(`reply_text`) and shown in the asker's chat and bell; "Send and share" creates the answer
+already `awaiting_review` (writing it there for everyone is the colleague's agreement)
+and tells the reviewers. A plain email reply still goes only to the asker's inbox.
 
 
 1. The colleague replied (Slack, noticed as today) or the note went by email.

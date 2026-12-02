@@ -1,170 +1,94 @@
 # Handbook Cloud: admin guide
 
+> **Self-hosted?** Start at [deploy/selfhost/docs/INSTALL.md](../../deploy/selfhost/docs/INSTALL.md).
+
 > **Ships with the next release:** Ask a friend reply notifications, the colleague's **Share / Don't share** offer, files in a colleague's reply, and the **Colleague answers** page. The guides describe them already.
 
-Handbook is a workplace assistant. Your company connects the tools where its knowledge lives (Notion, Google Drive, Slack, Linear and GitHub), and your people ask questions in plain words, in the web app or in Slack. Every answer comes from your own documents and names its source. When the answer isn't there, Handbook says so instead of guessing. Each person only gets answers from what the tool already lets them see. Handbook can also draw charts from your tools and documents, email scheduled reports, draft actions in your tools that run only after you approve them (Agent mode), and help you ask a colleague when it can't answer (Ask a friend).
+Handbook answers your people's questions from your company's tools (Notion, Google Drive, Slack, Linear, GitHub), naming its source. **Handbook Cloud** is run for you: you install nothing. You set up your own Google and Slack apps (about 15 minutes), connect your tools and invite your people.
 
-**Handbook Cloud** is the hosted version: the Handbook team runs it for you. Your company installs nothing. You set up your own Google and Slack apps (about 15 minutes in all), connect your tools and invite your people.
-
-## The guides
-
-| Guide | For |
-| --- | --- |
-| Admin guide (this one) | Admins and space owners: setup, tools, people, day-to-day care |
-| [User guide](user-guide.md) | Every employee: asking, charts, Ask a friend, Agent mode |
-| [Privacy and security](privacy-and-security.md) | Your security reviewer, before go-live |
-| [Troubleshooting and FAQ](troubleshooting-faq.md) | Everyone, when something doesn't work |
-
-Send questions, problems or suspected incidents to the Handbook support address you were given at onboarding.
+Also: [User guide](user-guide.md) (every employee, including the [Slack bot](user-guide.md#slack-bot)), [Privacy and security](privacy-and-security.md) (your security reviewer), [Troubleshooting and FAQ](troubleshooting-faq.md). Questions or suspected incidents: the support address you were given at onboarding.
 
 ## Getting started
 
-For the person setting Handbook up. From first sign-in to go-live.
+**You'll need:** a work email at your company's main domain; for Drive, a Google Workspace account that can create Cloud projects; for Slack, permission to install apps; for Notion, Linear and GitHub, accounts that see what Handbook should read (GitHub: rights to install apps).
 
-### You'll need
+1. **Request your company.** **Set up your company** → **Company name**, **Your work email** → **Request access**. The Handbook team approves it by email.
+2. **Sign in.** Work email → **Send sign-in link** → open the link (works once, for 10 minutes). You are the **first admin**.
+3. **Your domain is fixed.** It comes from your email (`ana@example.com` → `example.com`). Only that exact domain can be invited; personal addresses and subdomains are refused.
 
-- A work email at your company's main domain.
-- **Drive:** a Google Workspace account that can create Cloud projects.
-- **Slack:** permission to install Slack apps.
-- **Notion, Linear, GitHub:** accounts that can see what Handbook should read. GitHub: rights to install apps.
+### Setup order
 
-### 1. Request your company
+| Step | Where |
+| --- | --- |
+| 1. Add a second admin | **People** ([Admins](#admins)) |
+| 2. Your Google app | **Sources → Your company's apps** ([steps](#your-companys-google-app)) |
+| 3. Your Slack app | **Sources → Your company's apps** ([steps](#your-companys-slack-app)) |
+| 4. Connect tools, choose what they read | **Sources** ([steps](#connect-each-tool)) |
+| 5. Test answers after the first sync | **Ask** ([checklist](#go-live-checklist)) |
+| 6. Spaces for private team areas | **Spaces** ([steps](#spaces)) |
+| 7. Agent mode (starts **off**) | **Actions** ([steps](#agent-mode)) |
+| 8. Model and limits | **Model** ([steps](#model)) |
+| 9. Invite a first group, then everyone | **People** ([steps](#inviting-people)) |
 
-1. Open Handbook → **Set up your company**.
-2. Enter **Company name** and **Your work email** → **Request access**.
-3. The Handbook team approves it. You get an email.
-
-### 2. Sign in
-
-Enter your work email → **Send sign-in link** → press the link in the email. It works once, for 10 minutes. You are now the **first admin**.
-
-#### The email domain rule
-
-Your domain comes from the first admin's email (`ana@example.com` → `example.com`).
-
-- Only that exact domain can be invited or used for an email change.
-- Personal addresses and subdomains are refused: "Only @example.com addresses can join this company."
-
-### 3. Setup order
-
-| Step | Where | Guide |
-| --- | --- | --- |
-| 1. Add a second admin | **People** | [People and spaces](#people-and-spaces) |
-| 2. Your company's Google app | **Sources → Your company's apps** | [Connecting](#your-companys-google-app) |
-| 3. Your company's Slack app | **Sources → Your company's apps** | [Connecting](#your-companys-slack-app) |
-| 4. Connect tools, choose what they read | **Sources** | [Connecting](#connecting-your-tools) |
-| 5. Test answers after the first sync | **Ask** | Checklist below |
-| 6. Spaces for private team areas | **Spaces** | [People and spaces](#spaces) |
-| 7. Agent mode (starts **off**) | **Actions** | [Agent mode for admins](#agent-mode-for-admins) |
-| 8. Model and limits | **Model** | [Running Handbook](#model) |
-| 9. Invite a first group, then everyone | **People** | [People and spaces](#inviting-people) |
-
-The first sign-in shows these as three steps: **Connect**, **Bring in documents**, **Invite people**.
-
-**Menu:** everyone sees **Ask**, **Spaces**, **Reports**. Admins also see **Company**: **Sources**, **Model**, **People**, **Colleague answers**, **Actions**.
-
-**Why your own Google and Slack apps?** An *Internal* Google app needs no Google review and only your accounts can use it. Your own Slack app reads at full speed. Notion, Linear and GitHub use Handbook's apps.
-
-### 4. Clean up before connecting
+### Clean up before connecting
 
 - [ ] Start with content every employee may read.
 - [ ] Keep out salaries, HR files, health records, ID documents, customer personal data.
-- [ ] Search chosen content for `password`, `token`, `secret`, `api key`. Move them to a password manager and delete them. Handbook doesn't do this for you.
-- [ ] Check Drive files shared company-wide or by link: everyone can get answers from them.
-- [ ] Check every Notion page you'll share: everyone can get answers from it.
+- [ ] Search chosen content for `password`, `token`, `secret`, `api key`; move them to a password manager.
+- [ ] Check Drive files shared company-wide or by link, and every Notion page you'll share: everyone can get answers from them.
 - [ ] Put confidential team content in a space.
 
-### 5. Go-live checklist
+### Go-live checklist
 
-**Company**
-
-- [ ] You and a second admin can sign in.
-- [ ] An invite outside your domain is refused.
-- [ ] Sign-in emails land in the inbox, not spam.
-
-**Tools**
-
-- [ ] Google app and Slack app show **Ready**. Slack **Event Subscriptions** says **Verified**.
-- [ ] Each tool is connected with its scope chosen, and shows a finished sync.
-- [ ] The bell shows nothing needing attention.
-
-**Answers and access**
-
-- [ ] One known question per tool gets the right answer and source.
-- [ ] A question about nothing you connected gets "No answer found".
+- [ ] You and a second admin can sign in; sign-in emails land in the inbox; an invite outside your domain is refused.
+- [ ] Google and Slack apps show **Ready**; Slack **Event Subscriptions** says **Verified**.
+- [ ] Each tool is connected, scope chosen, first sync finished. The bell shows nothing needing attention.
+- [ ] One known question per tool gets the right answer and source; a question about nothing you connected gets "No answer found".
 - [ ] Someone without access to a private Drive file, private channel or space gets no answer from it.
-
-**Slack**
-
 - [ ] `@Handbook` answers in a channel it was invited to, and in a DM.
-
-**People**
-
-- [ ] A first group from several teams used it for real work and rated answers.
-- [ ] People with private repos linked GitHub (**Account → Link GitHub**).
-- [ ] Everyone got the [User guide](user-guide.md) and [Ask a friend](user-guide.md#ask-a-friend).
+- [ ] A first group from several teams used it for real work, and people with private repos linked GitHub (**Account → Link GitHub**).
+- [ ] Everyone got the [User guide](user-guide.md).
 
 ## Connecting your tools
 
-For admins (company-wide) and space owners (on the space's page, under **Sources for this space**).
+Admins on **Sources** (company-wide); space owners on the space's page, under **Sources for this space**.
 
-The **Sources** page has three parts:
-
-- **Your company's apps**: your Google and Slack apps. Set up once.
-- **Your connections**: one card per connected tool, with who can see it and its last sync.
-- **Add a source**: tools not connected yet.
-
-### At a glance
-
-| Tool | Set up first | You choose | Handbook reads |
-| --- | --- | --- | --- |
-| Google Drive | Your Google app | One folder | Docs, PDFs, Word, Sheets, Excel, CSV |
-| Slack | Your Slack app | Channels | Conversations, last 90 days, then kept current |
-| Notion | Nothing | Pages, on Notion's screen | Pages, with their tables and inline databases |
-| Linear | Nothing | Teams, in Handbook | Issues, with status, assignee, priority, labels, comments |
-| GitHub | Nothing | Repos, when installing the app | Read live: commits, pull requests, reviews, branches, READMEs |
+Drive and Slack need your own app first (below). Notion, Linear and GitHub use Handbook's apps.
 
 ### Your company's Google app
 
-About 10 minutes. Needs a Google Workspace account that can create Cloud projects.
+About 10 minutes. **Sources → Your company's apps → Google app → Set up** shows every link and value; keep it open.
 
-1. **Sources → Your company's apps → Google app → Set up.** Keep it open: it has every value and link.
-2. In Google Cloud, create a project named **Handbook**.
-3. Enable the four services Handbook links to: Drive, Docs, Sheets, Forms.
-4. **Google Auth Platform → Get started.** Name **Handbook**, **Audience: Internal**.
-5. **Create client → Web application**, name **Handbook**. Add **both** redirect addresses from Handbook. **Create**.
-6. Paste the **Client ID** and **Client secret** into Handbook. Save. The card shows **Ready**.
-7. Keep the secret in your password manager.
+1. In [Google Cloud](https://console.cloud.google.com/projectcreate), with a company account, create a project named **Handbook**.
+2. **Enable** four APIs in it: Google Drive, Docs, Sheets, Forms.
+3. **Google Auth Platform → Get started.** Name **Handbook**, your support email, **Audience: Internal**.
+4. **Clients → Create client → Web application**, name **Handbook**. Under **Authorized redirect URIs** add **both** addresses Handbook shows (ending `/api/auth/google/callback` and `/api/act/mcp/callback`, the second for Agent mode). **Create**.
+5. Paste the **Client ID** and **Client secret** into Handbook → Save. The card shows **Ready**. Keep the secret in your password manager.
 
 New keys later: **Change keys**, then **Reconnect** Google Drive.
 
 ### Your company's Slack app
 
-About 5 minutes. Needs permission to install Slack apps.
+About 5 minutes.
 
-1. **Sources → Your company's apps → Slack app → Set up → Create the Slack app.**
-2. In Slack, pick your workspace → **Next** → **Create**.
-   - Empty box? Press **Slack shows an empty box instead?** and paste the template under **From a manifest → JSON**.
-3. "Request URL did not answer" is expected here. Go to the app settings.
-4. **Basic Information → App Credentials**: copy **Client ID**, **Client Secret**, **Signing Secret** into Handbook. Save. The card shows **Ready**.
-5. **Event Subscriptions → Retry.** It should say **Verified**.
-6. Keep the three values in your password manager.
+1. **Sources → Your company's apps → Slack app → Set up → Create the Slack app.** Slack opens with everything filled in.
+2. Pick your workspace → **Next** → **Create**. (Empty box? Press **Slack shows an empty box instead?** and paste the template under **From a manifest → JSON**.)
+3. "Request URL did not answer" is expected here.
+4. **Basic Information → App Credentials**: copy **Client ID**, **Client Secret**, **Signing Secret** into Handbook → Save. The card shows **Ready**.
+5. **Event Subscriptions → Retry**. It should say **Verified**.
 
-#### What the app asks for
-
-| | |
+| What the app asks for | |
 | --- | --- |
+| Redirect URLs | Connecting Slack (also each person's **Connect Slack** for Ask a friend), and Agent mode |
 | Bot scopes | `channels:history`, `channels:read`, `channels:join`, `groups:history`, `groups:read`, `im:history`, `im:read`, `mpim:history`, `mpim:read`, `users:read`, `users:read.email`, `chat:write`, `app_mentions:read`, `files:write`, `im:write` |
-| User scopes | `channels:read`, `groups:read`, `channels:history`, `groups:history`, `users:read`, `users:read.email`, `chat:write`, `im:write`, `im:history`, `files:read` |
+| User scopes | `channels:read`, `groups:read`, `channels:history`, `groups:history`, `users:read`, `users:read.email`, `chat:write`, `im:write`, `im:history`, `files:read`. Used only when a person signs in for Ask a friend or Agent mode. |
 | Bot events | `app_mention`, `message.im`, `message.channels`, `message.groups` |
 | User events | `message.im` |
 | Interactivity | On (Agent mode buttons, Ask a friend's **Share** / **Don't share**) |
 
-User scopes are used only when a person signs in to Slack for Ask a friend or Agent mode.
+#### Slack app created before 1 December 2026
 
-#### Ask a friend needs two user scopes and one user event
-
-Without `im:history`, `files:read` and the user event `message.im`, Ask a friend can't tell people a colleague replied. New apps have them. **App created before 1 December 2026?**
+Ask a friend needs `im:history`, `files:read` and the user event `message.im` to notice replies. Add them:
 
 1. **OAuth & Permissions → User Token Scopes**: add `im:history`, `files:read` (and `chat:write`, `im:write`, `users:read`, `users:read.email` if missing).
 2. **Event Subscriptions → Subscribe to events on behalf of users**: add `message.im` → **Save Changes**.
@@ -172,47 +96,17 @@ Without `im:history`, `files:read` and the user event `message.im`, Ask a friend
 
 What Handbook does with those messages: [Privacy and security](privacy-and-security.md#slack-direct-messages).
 
-### Google Drive
+### Connect each tool
 
-1. **Google Drive → Connect.**
-2. Sign in with a company account that can open the whole folder. Ideally an owner or editor, so Handbook can read every file's sharing.
-3. Choose the folder (search or paste a link). The first sync starts.
+| Tool | Steps | Handbook reads | Change later |
+| --- | --- | --- | --- |
+| Google Drive | **Connect**, sign in with a company account that can open the whole folder (ideally owner or editor, so every file's sharing is readable), choose **one folder**. | Docs, PDFs, Word, Sheets, Excel, CSV | **Change folder** (files outside it are dropped) |
+| Slack | **Connect** for your workspace. In each **private** channel type `/invite @Handbook` first (public ones are joined automatically). Pick channels → **Save channels**. Invite `@Handbook` wherever people will ask it. | Conversations, last 90 days, then kept current | **Change channels** |
+| Notion | **Connect**, then select **only** the pages Handbook should read. | Pages, with their tables and inline databases | Share or unshare pages in Notion |
+| Linear | **Connect**, sign in, pick the teams **in Handbook** (Linear grants all). | Issues, with status, assignee, priority, labels, comments | **Change teams** |
+| GitHub | **Connect company account** (in a space: **Connect personal account**), install on **Only select repositories**. Company and each space need **different** GitHub accounts. | Read live: commits, pull requests, reviews, branches, READMEs | Change repos on GitHub, then **Refresh list** |
 
-Change it: **Change folder**. Files outside the new folder are dropped.
-
-### Slack
-
-1. **Slack → Connect**, approve for your workspace.
-2. In each **private** channel you want, type `/invite @Handbook` first. (Public channels are joined automatically.)
-3. Pick channels → **Save channels**. The first sync starts.
-4. Invite `@Handbook` to every channel where people will ask it.
-
-Change it: **Change channels**. The bot answers only people whose Slack email has a Handbook account.
-
-### Notion
-
-1. **Notion → Connect.**
-2. On Notion's screen, select **only** the pages Handbook should read.
-
-Change it: open Notion from the card and share or unshare pages.
-
-> **Notion has no per-page permissions.** Everyone in the company (or the space) can get answers from every page you share. For restricted pages, connect Notion inside a space.
-
-### Linear
-
-1. **Linear → Connect**, sign in.
-2. Pick the teams **in Handbook** (Linear's sign-in grants all teams).
-
-Change it: **Change teams**.
-
-### GitHub
-
-1. **GitHub → Connect company account** (in a space: **Connect personal account**).
-2. Install on **Only select repositories** and choose them.
-3. Later changes: change repos on GitHub, then **Refresh list** on the card.
-
-- Company and each space need **different** GitHub accounts.
-- Each person links their own GitHub under **Account → Link GitHub** to get answers about private repos.
+The Slack bot answers only people whose Slack email has a Handbook account. Each person links their own GitHub (**Account → Link GitHub**) to get answers about private repos.
 
 ### Who can see what
 
@@ -222,211 +116,112 @@ Change it: **Change teams**.
 | Slack | Public channels: everyone. Private channels: members. |
 | Linear | Open teams: everyone. Private teams: members and Linear workspace admins. |
 | GitHub | Public repos: everyone. Private repos: people whose linked GitHub account can open them. Charts too. |
-| Notion | Everyone in the company, or in the space. |
+| Notion | Everyone in the company, or the space. |
 
 "Everyone" means the company, or the space when connected in a space. Removed access applies at the next sync.
 
-### Freshness
+> **Notion has no per-page permissions.** Everyone can get answers from every page you share. For restricted pages, connect Notion inside a space.
 
-| Tool | Updates |
-| --- | --- |
-| Slack, Notion, Drive, Linear | Changes start a sync by themselves. Measured: Slack about 20 s, Notion about 30 s, Drive about 3 min. |
-| All | Checked every hour too. **Update** on a card syncs now. |
-| GitHub | Always read live. |
+### Freshness and disconnecting
 
-### Disconnecting
-
-**Disconnect** on the card deletes everything indexed from that tool. Connecting again syncs from scratch.
+- Slack, Notion, Drive and Linear changes start a sync by themselves (measured: Slack about 20 s, Notion about 30 s, Drive about 3 min). All are checked hourly too; **Update** on a card syncs now. GitHub is always read live.
+- **Disconnect** deletes everything indexed from that tool. Connecting again syncs from scratch.
 
 ## People and spaces
 
-For admins and space owners.
-
-### Roles
-
-| Role | Can |
-| --- | --- |
-| **Admin** | All a member can, plus **Sources**, **Model**, **People**, **Colleague answers**, **Actions**, and the company's bell items |
-| **Member** | Ask, Chart, Agent (if allowed), create spaces, reports, Ask a friend |
-
-Admins can't read anyone's chats or Agent drafts, and see a space only if they're a member.
+**Admins** can do everything a member can, plus **Sources**, **Model**, **People**, **Colleague answers** and **Actions** (the **Company** menu). They can't read anyone's chats or Agent drafts, and see a space only if they're a member.
 
 ### Inviting people
 
-**People → Invite someone** → work email → **Send invite**. They get a sign-in link.
-
-- Company domain only.
-- Use the email they use in **Slack** (the bot needs it) and in **Drive** sharing.
+**People → Invite someone** → work email → **Send invite**. Use the email they use in **Slack** and in **Drive** sharing. People change their own email under **Account → Sign-in email**; the old address is kept.
 
 ### Admins
 
-- Promote or demote from **People**. Changes apply at once.
-- The last admin can't be demoted or removed.
-- Keep at least two admins.
-
-### Removing someone
-
-**People → Remove**. Access ends at once, in every space.
-
-First: promote a replacement admin, and hand over any space they own (**Make owner**). You can't remove yourself.
-
-### Email changes
-
-People change their own under **Account → Sign-in email**, confirming from the new address. Company domain only. The old address is kept, so old shares still work.
+- Promote or demote on **People**; it applies at once. Keep at least two. The last admin can't be demoted or removed.
+- **Remove** ends someone's access at once, everywhere. First hand over any space they own (**Make owner**); if they connected a tool, reconnect it with another account.
 
 ### Spaces
 
-A private area for a team or project, with its own members, tools and chats.
-
-- Answers come only from the space's own tools. Company-wide Ask never sees them.
-- Non-members can't open it.
-- Members see everything connected there, still subject to each document's sharing.
-
-#### Owners
-
-- **Anyone can create a space** (**Spaces → New space**) and becomes its owner.
-- Owners invite and remove members, connect tools, set Agent mode for the space, review **Colleague answers**, and see the space's unanswered topics.
-- **Make owner** adds another owner. Keep two.
-
-#### Set up a space
+A private area with its own members, tools and chats. Company-wide Ask never sees it; non-members are refused. **Anyone can create one** and becomes its owner.
 
 1. **Spaces → New space**, name it.
-2. **People in this space**: invite by work email. They must already be in the company. (Slack card → **Invite members** lists a connected channel's members.)
-3. **Sources for this space**: connect tools ([how](#connecting-your-tools)).
+2. **People in this space**: invite company members by email. (Slack card → **Invite members** lists a channel's members.)
+3. **Sources for this space**: connect tools ([how](#connect-each-tool)).
 4. Test: a member gets answers; a non-member doesn't.
 
-#### Remove or delete
-
-- **Remove** a member: they leave the space only.
-- **Delete this space** (owners): removes its access, tools, documents and chats. Company content is untouched. **Can't be undone.**
-
-### Joiners and leavers
-
-| | Steps |
-| --- | --- |
-| Joiner | Invite with their Slack email. Ask space owners to add them. Private repos: **Link GitHub**. |
-| Leaver | Replace them as admin or space owner. **Remove** on their last day. If they connected a tool, reconnect it with another account. |
+Owners invite and remove members, connect tools, set Agent mode for the space, and review its **Colleague answers** and unanswered topics. **Make owner** adds another; keep two. **Delete this space** removes its tools, documents and chats. **Can't be undone.**
 
 ## Running Handbook
 
-Day-to-day tasks for admins after go-live.
-
 ### Model
 
-Open **Model**.
-
-| Setting | What it does |
+| On **Model** | What it does |
 | --- | --- |
 | Handbook's model | Always offered, and the default. Nothing to set up. |
-| **Connect your company's key** | Optional. Pick the **Provider**, paste the **API key**. Handbook checks it first and stores it encrypted; only the last four characters are shown afterwards. |
-| **Choose models** | Turn on which of the key's models your people can pick. At most **20**. |
-| **Refresh models** | Re-reads the key's model list. New models start off. |
-| **Usage limits** | Tokens per minute and per day, per person and for the whole company, on **your key only**. 0 = no limit. |
-| **Remove** | Deletes the key. Everyone is back to Handbook's model. |
+| **Connect your company's key** | Optional. Pick the **Provider**, paste the **API key**. Checked first, stored encrypted. **Remove** deletes it. |
+| **Choose models** | Which of the key's models people can pick. At most **20**. **Refresh models** re-reads the list; new models start off. |
+| **Usage limits** | Tokens per minute and per day, per person and company, on **your key only**. 0 = no limit. |
 
-Answers on your own key don't count against Handbook's daily budget.
-
-### Limits and budgets
-
-- Handbook's own model has a **daily AI budget** per person and per company, set by the Handbook team.
-- Each person sees what's left as a ring on the model button. See the [User guide](user-guide.md#model-menu-and-usage-ring).
-- If people often hit the limit, contact Handbook support.
+Handbook's own model has a daily AI budget per person and company, set by the Handbook team; answers on your key don't count against it. People see what's left on the [usage ring](user-guide.md#model-menu-and-usage-ring). Often hitting it? Contact support.
 
 ### The bell
 
-The bell shows only what **you** can fix: company items to admins, a space's items to its owners.
+Shows only what **you** can fix: company items to admins, a space's to its owners.
 
-| Item | What to do |
+| Item | Do |
 | --- | --- |
-| "*Tool* needs reconnecting" | Press **Reconnect** on its card in **Sources**. |
-| "*Tool* is connected but indexing nothing" | Choose its folder, channels or teams. |
-| "*N* people couldn't get an answer about …" | Open it. Write the missing document or connect where it lives. |
-| "*N* people marked answers about … wrong" | The document behind it may be out of date. |
-| "*Document* contains text that looks like instructions to an AI" | Handbook leaves it out of answers. Fix the text in its tool. |
-| "*N* suggested answers to review" | See [Ask a friend](#reviewing-colleague-answers). |
+| "*Tool* needs reconnecting" | **Reconnect** on its card in **Sources** |
+| "*Tool* is connected but indexing nothing" | Choose its folder, channels or teams |
+| "*N* people couldn't get an answer about …" | Write the missing document, or connect where it lives |
+| "*N* people marked answers about … wrong" | Update the document behind it |
+| "*Document* contains text that looks like instructions to an AI" | It's left out of answers. Fix the text in its tool. |
+| "*N* suggested answers to review" | [Review them](#reviewing-colleague-answers) |
 
-Dismiss one item, or **Clear all**. A dismissal is kept in that browser only.
+**Unanswered topics:** a topic appears when, in **14 days**, **3** different people couldn't get an answer, or **2** marked its answers wrong. Different wordings are grouped; you see counts, never names. **Mark as handled** hides it until it's asked again.
 
-### What we couldn't answer
+### Updates
 
-Open it from a bell item. A topic appears when, in **14 days**, **3** different people couldn't get an answer, or **2** marked its answers wrong.
-
-- Questions asked in different words are grouped into one topic.
-- Each topic shows how people asked and whether anything came close.
-- You see counts, never names.
-- **Mark as handled** hides it until it's asked again.
-
-Space topics go to that space's owners.
-
-### Reports
-
-Any member can set up personal reports under **Reports**. See the [User guide](user-guide.md#reports). They are private to the person who made them.
-
-### Removing access
-
-| To | Do |
-| --- | --- |
-| Remove a person | **People → Remove**. Access ends at once. |
-| Remove someone from a space | Space page → **People** → **Remove**. |
-| Stop a tool | **Sources → Disconnect**. Its indexed content is deleted. |
-| Delete a space | Space page → **Delete this space**. Can't be undone. |
-
-Details: [People and spaces](#people-and-spaces).
+Handbook Cloud is kept current by the Handbook team; nothing to install. After a release, admins see **What's new** beside the chat modes for a week: read it and tell people about changes.
 
 ### Routine
 
-| How often | Task |
-| --- | --- |
-| Weekly | Check the bell. Send missing-document topics to their owners. |
-| Monthly | Review who is an admin and who owns each space. |
-| Quarterly | Re-check what each tool reads, including every shared Notion page. |
-| After a release | Read the **What's new** notice beside the chat modes. Tell people about changes. |
+Weekly: the bell and **Colleague answers**. Monthly: who is admin or space owner. Quarterly: what each tool reads, including every shared Notion page.
 
-## Agent mode for admins
+## Agent mode
 
-### Turn it on
-
-Open **Actions**.
+On **Actions**:
 
 1. Turn on **Agent mode for your company**.
-2. Under **Tools**, press **Add** for Linear, Notion, GitHub, Slack or Google. Other tools: type a name and its **MCP server address** → **Add**.
-3. Turn on each tool's actions. **All start off.**
+2. Under **Tools**, **Add** Linear, Notion, GitHub, Slack or Google Workspace. Other tools: [add an MCP server](#add-another-mcp-server).
+3. Turn on each tool's actions. **All start off.** Turn on **Read** first, then the **Write** ones you want. **Turn all on** / **Turn all off** act on a whole tool.
+4. **Agent mode in Slack**: `agent …` works once the company switch is on; the separate **DMs** and **channels** switches also allow plain-word requests.
 
-| Label | Meaning |
-| --- | --- |
-| **Read** | Looks things up while drafting. No card. |
-| **Write** | Changes something. Always a card. |
-| **Destructive** | Deletes or overwrites. Card says it can't be undone. |
+**Read** looks things up while drafting, with no card. **Write** changes something, always with a card. **Destructive** deletes or overwrites; its card says it can't be undone.
 
-- Turn on **Read** actions first, then the **Write** ones you want.
-- **Turn all on** / **Turn all off** act on a whole tool.
-- An action whose definition changes is turned off again.
-- **Remove** a tool to forget everyone's sign-in to it.
+Each person signs in to each tool with their own work account (**Account → Agent**). An action whose definition changes is turned off again. **Remove** a tool to forget everyone's sign-in. Admins see switches only, never what people drafted. How people use it: [User guide](user-guide.md#agent-mode).
 
-4. **Agent mode in Slack**: separate switches for **DMs** and **channels**. The web chat is always on once the company switch is.
+### Add another MCP server
 
-Admins see switches only, never what people drafted or sent.
+The server must be at a public `https://` address and either need no sign-in or support MCP's standard sign-in (dynamic client registration with PKCE).
 
-### In a space (space owners)
+1. **Actions → + Custom server**: a **Name** and the **MCP server address** → **Add**.
+2. Needs sign-in? Sign in yourself (**Account → Agent → Your sign-ins**), then **Refresh tools**.
+3. Turn on its tools. Only tools the server marks read-only can be **Read**.
+4. Each person signs in with their **own** account the first time. No app or key to create: Handbook registers itself with the server.
 
-On the space's page → **Agent mode**:
+### In a space (owners)
 
-- Turn **Allow Agent mode in this space** off if you don't want it.
-- Switch off any tool for your space.
-- A tool shows only if it's connected in the space.
-
-A space can narrow what the company allows, never widen it.
+Space page → **Agent mode**: turn **Allow Agent mode in this space** off, or switch off single tools. A tool shows only if it's connected in the space. A space can narrow what the company allows, never widen it.
 
 ## Reviewing colleague answers
 
-Shared answers wait on **Colleague answers**: in the menu for company chats (admins), on the space's page for a space's chats (owners). The bell says when one is waiting.
+Shared answers wait on **Colleague answers**: in the menu for company chats (admins), on the space's page for space chats (owners). The bell says when one is waiting.
 
 | Button | Result |
 | --- | --- |
-| **Add to Handbook** | Live. Handbook answers that question from it. Edit the text first if needed. |
+| **Add to Handbook** | Live: Handbook answers that question from it. Edit the text first if needed. |
 | **Add and replace the old one** | Shown when a very similar answer is live. Replaces it. |
 | **Reject** | Not added. Text and files deleted. |
 | **Remove from Handbook** | Takes a live answer out. |
 
 Files: open each to see what was read. Untick **Add the files to Handbook too** to leave them out. A file Handbook couldn't read says why and isn't added.
-

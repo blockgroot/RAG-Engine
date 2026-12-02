@@ -27,7 +27,7 @@ from ..sources.slack_utils import lookup_user_id
 from ..workspaces import assert_member
 from . import slack_link
 from .deliver import (
-    DeliveryUnknown, company_slack, email_text, send_email, send_slack, slack_text,
+    DeliveryUnknown, company_slack, email_html, email_text, send_email, send_slack, slack_text,
 )
 from .privacy import needs_approval
 from .summary import summarize
@@ -148,6 +148,14 @@ def draft(session: SessionClaims, body: dict) -> dict:
     return {"note": note, "question": turns[-1].question}
 
 
+def _answer_link(conversation_id: str, turn_index: int) -> str | None:
+    """The email's "Answer in Handbook" page; none without a known web address."""
+    from ..config.settings import ApiSettings
+
+    base = (ApiSettings.from_env().frontend_url or "").rstrip("/")
+    return f"{base}/reply/{conversation_id}/{turn_index}" if base else None
+
+
 def send(session: SessionClaims, body: dict) -> dict:
     turns, recipient, asker = _context(session, body)
     question = turns[-1].question
@@ -187,8 +195,10 @@ def send(session: SessionClaims, body: dict) -> dict:
             where = {"dm": f"{team}:{landed.channel}", "to_slack": landed.recipient,
                      "after": landed.ts or f"{sent_at.timestamp():.6f}"}
         else:
+            link = _answer_link(claim["conversation_id"], claim["turn_index"])
             send_email(recipient["email"], asker["email"], asker["name"],
-                       email_text(asker["name"], note, question))
+                       email_text(asker["name"], note, question, link),
+                       email_html(asker["name"], note, question, link) if link else None)
         outcome = "sent"
     except DeliveryUnknown:
         outcome = "unknown"  # may have arrived: never retried by us, the asker is told
@@ -218,8 +228,10 @@ def reply_items(org_id: str, user_id: str) -> list[dict]:
     for r in unseen_ask_friend_replies(org_id, user_id):
         question = r.get("question") or ""
         items.append({
-            "kind": "reply", "severity": "medium", "provider": "slack", "scope": "Ask a friend",
-            "title": f"{r.get('to_name') or 'Your colleague'} replied to your question",
+            "kind": "reply", "severity": "medium", "provider": "slack" if r.get("via") == "slack" else "",
+            "scope": "Ask a friend",
+            "title": f"{r.get('to_name') or 'Your colleague'} "
+                     f"{'answered' if r.get('reply_text') else 'replied to'} your question",
             "detail": question if len(question) <= 140 else question[:139] + "\u2026",
             # The reply itself when Slack gave a link, else the chat it came from.
             "action": "View in Slack" if r.get("reply_link") else "Open the chat",

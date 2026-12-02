@@ -246,7 +246,7 @@ def _link_email(*, title: str, lead: str, button: str, link: str, note: str) -> 
 <div style="font-family:-apple-system,'Segoe UI',Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#12201e;">
   <p style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#0b5f5a;margin:0 0 8px;">Handbook</p>
   <h2 style="margin:0 0 12px;font-size:20px;">{html.escape(title)}</h2>
-  <p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:#3d4f4b;">{html.escape(lead)}</p>
+  <p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:#3d4f4b;white-space:pre-line;">{html.escape(lead)}</p>
   <a href="{href}" style="{_EMAIL_APPROVE_BUTTON_STYLE}">{html.escape(button)}</a>
   <p style="margin:20px 0 0;font-size:12px;line-height:1.5;color:#8a9a95;">{html.escape(note)}</p>
   <p style="margin:12px 0 0;font-size:11px;line-height:1.4;color:#8a9a95;word-break:break-all;">Button not working? Paste this into your browser:<br><a href="{href}" style="color:#0b5f5a;">{html.escape(link)}</a></p>

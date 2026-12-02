@@ -5,8 +5,8 @@ message of theirs reaches ``/slack/events``. This keeps ONE kind, a message from
 the colleague, in a DM a note went into, after that note, within
 ``REPLY_WATCH_DAYS``, and records only that it came, when, and a link. Everything
 else is dropped on arrival: nothing else is stored or logged, ever. The reply's
-text is read once more only to offer the colleague to share it (``answers``), and
-kept only until they decide.
+text is read again only to offer the colleague to share the messages that answer
+(``answers``), kept only until they decide; the watch ends once that offer exists.
 """
 
 from __future__ import annotations
@@ -58,13 +58,14 @@ def record_replies(org_id: str, event: dict, watches: list[AskFriendWatch]) -> i
         if not _is_reply(event, watch):
             continue
         mine = slack_link.user_token(org_id, watch.user_id)
-        link = permalink(mine[0], str(event.get("channel")), str(event.get("ts"))) if mine else None
-        if record_ask_friend_reply(conversation_id=watch.conversation_id, org_id=org_id,
-                                   user_id=watch.user_id, turn_index=watch.turn_index, link=link):
-            recorded += 1
-            logger.info("askfriend: a colleague replied (turn %s)", watch.turn_index)
-            if mine:  # offer the colleague, now, to share it with the chat's scope
-                from .answers import offer_from_reply
+        if "replied_at" not in watch.record:   # the first reply: the asker hears of it
+            link = permalink(mine[0], str(event.get("channel")), str(event.get("ts"))) if mine else None
+            if record_ask_friend_reply(conversation_id=watch.conversation_id, org_id=org_id,
+                                       user_id=watch.user_id, turn_index=watch.turn_index, link=link):
+                recorded += 1
+                logger.info("askfriend: a colleague replied (turn %s)", watch.turn_index)
+        if mine:  # offered to share once their messages answer the question
+            from .answers import offer_from_reply
 
-                offer_from_reply(org_id, watch.conversation_id, watch.user_id, watch.turn_index, mine[0])
+            offer_from_reply(org_id, watch.conversation_id, watch.user_id, watch.turn_index, mine[0])
     return recorded

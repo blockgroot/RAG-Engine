@@ -962,7 +962,7 @@ def _deep_would_help(result, attached: list[tuple[str, str, bool]] | None = None
 #: too little. Still a refusal, and still a recorded gap.
 DEEP_SUGGESTION = (
     "I found related material, but the parts I read don't answer this. "
-    "Deep analysis reads it more fully: choose Try Deep analysis below."
+    "Try Deep analysis to read it more fully, or Ask a friend who may know."
 )
 
 
@@ -1125,6 +1125,11 @@ def _done_event(conversation_id: str | None, question: str, payload: dict) -> st
     So a reopened chat keeps its provenance. Never raises: losing the label
     must not lose the answer.
     """
+    cited = payload.get("cited") or []
+    if payload.get("grounded") and cited and all(
+            isinstance(c, dict) and c.get("provider") == "handbook" for c in cited):
+        # Answered from saved colleague answers only: credit them, not the routed tool.
+        payload = {**payload, "source": "handbook", "agent": "handbook"}
     if conversation_id:
         try:
             turn_index = conversation_store.set_last_turn_meta(

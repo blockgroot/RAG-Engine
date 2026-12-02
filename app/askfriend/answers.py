@@ -1,8 +1,9 @@
 """A colleague's Ask a friend answer, saved for everyone in the chat's scope.
 
 Nothing is indexed without two yeses. The moment the colleague replies on Slack
-they are offered Share / Don't share (``offer_from_reply``); the asker can also
-suggest it themselves (email, or a reply the offer missed). The colleague agrees
+they are offered Share / Don't share (``offer_from_reply``), with only the messages
+that answer the question (``reply_pick``); for an email note the asker pastes it
+(email replies are not seen). The colleague agrees
 (their reply was a private DM), and the admin (company chat) or the space's owner
 (space chat) approves it. Only then is it indexed, as one ``handbook`` document that every
 tool's search admits beside its own (``vectorstore`` pins). Each step is one
@@ -29,9 +30,9 @@ from ..db import get_connection
 from ..memory.conversations import get_conversation_turns, set_ask_friend_status
 from ..security.rate_limit import limit_ask_friend
 from ..sources.slack_utils import (
-    lookup_user_id, messages_after, open_dm, post_blocks, thread_messages,
+    lookup_user_id, messages_after, open_dm, post_blocks, post_message, thread_messages,
 )
-from . import answer_files, slack_link
+from . import answer_files, reply_pick, slack_link
 from .replies import _REPLY_SUBTYPES
 
 logger = logging.getLogger(__name__)
@@ -138,16 +139,16 @@ def _record(session: SessionClaims, body: dict) -> tuple[dict, object]:
     return record, turn
 
 
-def colleague_reply(token: str, dm: str, friend_slack: str, after: str) -> str:
+def colleague_reply(token: str, dm: str, friend_slack: str, after: str, question: str) -> str:
     """The colleague's reply as text (see ``reply_parts``)."""
-    return reply_parts(token, dm, friend_slack, after)[0]
+    return reply_parts(token, dm, friend_slack, after, question)[0]
 
 
-def reply_parts(token: str, dm: str, friend_slack: str, after: str) -> tuple[str, list[dict]]:
-    """The colleague's messages after the note, in the DM and in threads (the note's
-    own, and ones under later messages), oldest first: their text joined, and the
-    files attached to them. Read with the ASKER's token; stored only as an offer
-    or a suggestion."""
+def reply_parts(token: str, dm: str, friend_slack: str, after: str,
+                question: str) -> tuple[str, list[dict]]:
+    """The colleague's messages after the note (DM and threads, oldest first) that
+    answer ``question``: their text joined, and their files. Read with the ASKER's
+    token; stored only as an offer or a suggestion."""
     channel = dm.partition(":")[2]
     found = {m.get("ts"): m for m in messages_after(token, channel, after)}
     threads = [after] + [ts for ts, m in found.items() if m.get("reply_count")]
@@ -162,7 +163,7 @@ def reply_parts(token: str, dm: str, friend_slack: str, after: str) -> tuple[str
         and float(m.get("ts") or 0) > float(after or 0)
     ]
     messages.sort(key=lambda m: float(m.get("ts") or 0))
-    messages = messages[:MAX_REPLY_MESSAGES]
+    messages = reply_pick.answering(question, messages[:MAX_REPLY_MESSAGES])
     text = "\n\n".join(t for t in (str(m.get("text") or "").strip() for m in messages) if t)
     return text.strip()[:MAX_ANSWER_CHARS], answer_files.refs_from(messages)
 
@@ -171,19 +172,20 @@ def prepare(session: SessionClaims, body: dict) -> dict:
     """What fills the asker's box: the Slack reply as written, or nothing (email:
     they paste it). A failed read is an empty box, never an error."""
     record, turn = _record(session, body)
-    text, files = _read_reply(session.org_id, session.user_id, record)
+    text, files = _read_reply(session.org_id, session.user_id, record, turn.question)
     return {"text": text, "question": turn.question, "to_name": record.get("to_name") or "",
             "files": [f["name"] for f in files]}
 
 
-def _read_reply(org_id: str, asker_id: str, record: dict) -> tuple[str, list[dict]]:
+def _read_reply(org_id: str, asker_id: str, record: dict, question: str) -> tuple[str, list[dict]]:
     """The Slack reply (text, file refs) with the asker's token; empty on any doubt.
     Not only once a reply was noticed: one sent before the app could see DMs is still there."""
     mine = slack_link.user_token(org_id, asker_id)
     if not (record.get("dm") and record.get("to_slack") and mine):
         return "", []
     try:
-        return reply_parts(mine[0], record["dm"], record["to_slack"], str(record.get("after") or 0))
+        return reply_parts(mine[0], record["dm"], record["to_slack"], str(record.get("after") or 0),
+                           question)
     except ProviderError:
         logger.warning("askfriend: could not read the colleague's reply", exc_info=True)
         return "", []
@@ -218,9 +220,10 @@ def _similar(org_id: str, workspace_id: str | None, vector) -> str | None:
 
 def _create(org_id: str, workspace_id: str | None, conversation_id: str, turn_index: int,
             asker_id: str, record: dict, question: str, text: str, *, from_reply: bool,
-            files: list[dict] | None = None) -> Answer | None:
+            files: list[dict] | None = None, shared: bool = False) -> Answer | None:
     """One suggestion per turn (None when the turn already has one); the turn
-    remembers it, and the colleague is asked on Slack."""
+    remembers it. The colleague is asked on Slack, unless they ``shared`` it
+    themselves (their answer page): then it waits for review and reviewers are told."""
     from ..vectorstore.pgvector_store import _to_db_vector
 
     raw = _embedding(question)
@@ -228,20 +231,24 @@ def _create(org_id: str, workspace_id: str | None, conversation_id: str, turn_in
     created = _rows(
         "INSERT INTO ask_friend_answers AS a (org_id, workspace_id, conversation_id, turn_index, asker_id, "
         "friend_id, friend_name, question, answer, friend_slack, similar_to, question_embedding, from_reply, "
-        "files) SELECT %s, %s, %s, %s, %s, u.id, %s, %s, %s, %s, %s::uuid, %s, %s, %s::jsonb FROM users u "
+        "files, status) SELECT %s, %s, %s, %s, %s, u.id, %s, %s, %s, %s, %s::uuid, %s, %s, %s::jsonb, %s "
+        "FROM users u "
         "WHERE u.id = %s::uuid AND u.org_id = %s "
         f"ON CONFLICT (conversation_id, turn_index) DO NOTHING RETURNING {_COLS}",
         (org_id, workspace_id, conversation_id, turn_index, asker_id,
          record.get("to_name") or "Your colleague", question, text, record.get("to_slack"),
          _similar(org_id, workspace_id, vector), vector, from_reply, json.dumps(files) if files else None,
-         record["to_user_id"], org_id),
+         "awaiting_review" if shared else "awaiting_friend", record["to_user_id"], org_id),
     )
     if not created:
         return None
     answer = created[0]
     set_ask_friend_status(conversation_id=conversation_id, org_id=org_id, user_id=asker_id,
                           turn_index=turn_index, status=record.get("status") or "sent", answer_id=answer.id)
-    _ask_on_slack(answer, _name(org_id, asker_id))
+    if shared:
+        _tell_reviewers(answer)
+    else:
+        _ask_on_slack(answer, _name(org_id, asker_id))
     return answer
 
 
@@ -251,7 +258,7 @@ def suggest(session: SessionClaims, body: dict) -> dict:
     if not text or len(text) > MAX_ANSWER_CHARS:
         raise HTTPException(status_code=422, detail="answer_invalid")
     limit_ask_friend(session.user_id)
-    _, files = _read_reply(session.org_id, session.user_id, record)   # the files, from Slack, not the client
+    _, files = _read_reply(session.org_id, session.user_id, record, turn.question)   # from Slack, not the client
     answer = _create(session.org_id, body.get("workspace_id") or None, str(body["conversation_id"]),
                      turn.turn_index, session.user_id, record, turn.question, text, from_reply=False,
                      files=files)
@@ -272,19 +279,22 @@ def _turn(org_id: str, conversation_id: str, turn_index: int) -> tuple[str, str 
 
 
 def offer_from_reply(org_id: str, conversation_id: str, asker_id: str, turn_index: int, token: str) -> None:
-    """The colleague just replied on Slack: offer them Share / Don't share at once,
-    with their reply read from the DM (the asker's token, as for the permalink).
-    Held only until they decide (``FRIEND_DAYS``). Never raises: a missed offer
-    leaves the asker's own "Save the answer for everyone"."""
+    """A colleague's message on Slack: once their messages answer the question, offer
+    them Share / Don't share with those messages (the asker's token, as for the
+    permalink). Called for each message until an offer exists, so "Cool" first and
+    the answer later still works. Held only until they decide (``FRIEND_DAYS``).
+    Never raises."""
     try:
         found = _turn(org_id, conversation_id, turn_index)
         if found is None:
             return
         question, workspace_id, record = found
-        if not (record.get("dm") and record.get("to_slack") and record.get("to_user_id")):
+        if record.get("answer_id") or not (record.get("dm") and record.get("to_slack")
+                                           and record.get("to_user_id")):
             return
-        text, files = reply_parts(token, record["dm"], record["to_slack"], str(record.get("after") or 0))
-        if text or files:   # a file alone is an answer too
+        text, files = reply_parts(token, record["dm"], record["to_slack"], str(record.get("after") or 0),
+                                  question)
+        if text or files:   # a file alone is an answer too; nothing answering = no offer
             _create(org_id, workspace_id, conversation_id, turn_index, asker_id, record, question, text,
                     from_reply=True, files=files)
     except Exception:  # noqa: BLE001 - runs after Slack was acked; the asker can still suggest it
@@ -302,7 +312,7 @@ def _refresh(answer: Answer) -> None:
         record = found[2] if found else {}
         if answer.from_reply and mine and record.get("dm") and record.get("to_slack"):
             fresh_text, fresh_files = reply_parts(mine[0], record["dm"], record["to_slack"],
-                                                  str(record.get("after") or 0))
+                                                  str(record.get("after") or 0), answer.question)
             if fresh_text or fresh_files:
                 text, files = fresh_text, fresh_files
     except Exception:  # noqa: BLE001 - what they were shown still stands
@@ -435,8 +445,55 @@ def friend_decides(org_id: str, answer_id: str, share: bool, *, user_id: str | N
     if share and current and current.status == "awaiting_friend" and value in (
             current.friend_id, current.friend_slack):
         _refresh(current)
-    return _move(org_id, answer_id, "awaiting_friend", "awaiting_review" if share else "declined",
-                 where=f"AND {who} AND {_LIVE_ASK}", params=(value,))
+    moved = _move(org_id, answer_id, "awaiting_friend", "awaiting_review" if share else "declined",
+                  where=f"AND {who} AND {_LIVE_ASK}", params=(value,))
+    if moved is not None and share:
+        _tell_reviewers(moved)
+    return moved
+
+
+#: Reviewers told on Slack at once; the bell tells everyone else within a minute.
+MAX_TOLD_REVIEWERS = 5
+
+
+def _reviewer_emails(answer: Answer) -> list[str]:
+    """The company's admins (company chat) or the space's owners (space chat)."""
+    with get_connection() as conn:
+        if answer.workspace_id:
+            rows = conn.execute(
+                "SELECT u.email FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id "
+                "JOIN users u ON u.id = m.user_id WHERE w.org_id = %s AND m.workspace_id = %s::uuid "
+                "AND m.role = 'owner' AND u.org_id = %s LIMIT %s",
+                (answer.org_id, answer.workspace_id, answer.org_id, MAX_TOLD_REVIEWERS)).fetchall()
+        else:
+            rows = conn.execute("SELECT email FROM users WHERE org_id = %s AND role = 'admin' "
+                                "ORDER BY created_at LIMIT %s",
+                                (answer.org_id, MAX_TOLD_REVIEWERS)).fetchall()
+    return [r[0] for r in rows]
+
+
+def _tell_reviewers(answer: Answer) -> None:
+    """The colleague shared: the bot DMs whoever approves it, with a link to the
+    review page. The question only, never the answer (it is not approved yet).
+    Best effort: the bell carries the same item."""
+    from ..config.settings import ApiSettings
+
+    try:
+        token = _bot_token(answer.org_id, answer.workspace_id)
+        if token is None:
+            return
+        base = (ApiSettings.from_env().frontend_url or "").rstrip("/")
+        path = f"/workspaces/{answer.workspace_id}/answers" if answer.workspace_id else "/admin/answers"
+        text = (f"{answer.friend_name} shared their answer to “{_escape(answer.question)}” for "
+                f"{audience(answer.org_id, answer.workspace_id)}. It waits for your review"
+                + (f": <{base}{path}|Colleague answers>" if base else " on Colleague answers in Handbook") + ".")
+        for email in _reviewer_emails(answer):
+            slack_id = lookup_user_id(token, email)
+            channel = open_dm(token, slack_id) if slack_id else None
+            if channel:
+                post_message(token, channel, text)
+    except Exception:  # noqa: BLE001 - the bell still tells them
+        logger.warning("askfriend: could not tell the reviewers on Slack", exc_info=True)
 
 
 def friend_web(session: SessionClaims, answer_id: str, body: dict) -> dict:

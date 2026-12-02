@@ -157,12 +157,24 @@ export interface AskFriendSent {
   at: string;
   /** Absent on records from before statuses: delivered. "unknown": it may have arrived. */
   status?: "sending" | "sent" | "unknown";
-  /** A Slack note's reply: when it came, and a link to it in Slack. */
+  /** The reply: when it came, and a link to it in Slack. */
   replied_at?: string;
   reply_link?: string;
+  /** An email note answered in Handbook: what the colleague wrote for the asker. */
+  reply_text?: string;
   reply_seen?: boolean;
   /** The colleague's answer was suggested for everyone (`/answers/<id>`). */
   answer_id?: string;
+}
+
+/** The colleague's page for answering an email note in Handbook. */
+export interface AskFriendReplyPage {
+  question: string;
+  asker_name: string;
+  audience: string;
+  answered: boolean;
+  answer: string;
+  shared: boolean;
 }
 
 /** A colleague's answer saved for everyone: the colleague's and the approver's view. */
@@ -949,19 +961,14 @@ export const api = {
     request<{ deleted: boolean }>("/ask-friend/slack", { method: "DELETE" }),
   /** Opened in a new tab: Slack's sign-in, back to the Account page. */
   askFriendSlackConnectUrl: () => `${API_BASE_URL}/ask-friend/slack/connect`,
-  /** The colleague's reply to fill the "save for everyone" box (empty for email). */
-  askFriendAnswerPrepare: (conversationId: string, turnIndex: number, workspaceId?: string | null) =>
-    request<{ text: string; question: string; to_name: string; files: string[] }>("/ask-friend/answer/prepare", {
-      method: "POST",
-      body: JSON.stringify({ conversation_id: conversationId, turn_index: turnIndex, workspace_id: workspaceId ?? null }),
-    }),
-  askFriendAnswerSuggest: (conversationId: string, turnIndex: number, answer: string, workspaceId?: string | null) =>
-    request<{ answer: { id: string; status: string } }>("/ask-friend/answer", {
-      method: "POST",
-      body: JSON.stringify({
-        conversation_id: conversationId, turn_index: turnIndex, answer, workspace_id: workspaceId ?? null,
-      }),
-    }),
+  /** An email note's answer page, for the colleague it went to. */
+  askFriendReply: (conversationId: string, turnIndex: number) =>
+    request<AskFriendReplyPage>(`/ask-friend/reply/${encodeURIComponent(conversationId)}/${turnIndex}`),
+  askFriendReplyAnswer: (conversationId: string, turnIndex: number, answer: string, share: boolean) =>
+    request<{ answered: boolean; shared: boolean }>(
+      `/ask-friend/reply/${encodeURIComponent(conversationId)}/${turnIndex}`,
+      { method: "POST", body: JSON.stringify({ answer, share }) },
+    ),
   askFriendAnswer: (id: string) => request<AskFriendAnswer>(`/ask-friend/answers/${encodeURIComponent(id)}`),
   askFriendAnswerDecide: (id: string, share: boolean) =>
     request<{ status: string }>(`/ask-friend/answers/${encodeURIComponent(id)}/decide`, {

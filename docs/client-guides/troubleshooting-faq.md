@@ -1,5 +1,7 @@
 # Troubleshooting and FAQ
 
+> For Handbook Cloud and self-hosted alike. *Cloud* marks Cloud-only steps; self-hosted admins also see [If something does not connect](../../deploy/selfhost/docs/CONNECTORS.md#if-something-does-not-connect).
+
 ## Signing in
 
 | Problem | Fix |
@@ -13,7 +15,7 @@
 
 | Problem | Fix |
 | --- | --- |
-| Bot doesn't reply at all | In Slack's app settings, **Event Subscriptions** must say **Verified**. Press **Retry**. Check the Slack app card in **Sources** says **Ready**. |
+| Bot doesn't reply at all | In Slack's app settings, **Event Subscriptions** must say **Verified**. Press **Retry**. *Cloud:* the Slack app card in **Sources** says **Ready**. |
 | Bot doesn't reply in a channel | Type `/invite @Handbook` in the channel. |
 | "You don't have a Handbook account yet" | Invite the email that person uses in Slack. |
 | "This channel isn't connected to Handbook yet" | Add the channel under **Sources → Slack → Change channels**, or ask in a DM. |
@@ -29,7 +31,7 @@
 | GitHub "needs to be reconnected" | An admin (or the space's owner) reconnects GitHub. |
 | Private Slack channel missing from the picker, or "Invite the bot" | Type `/invite @Handbook` in it, then reopen the picker. |
 | A new document isn't found | Wait a few minutes, or press **Update** on the card. Check it's inside the chosen folder, channels, pages or teams. |
-| Connect for Drive or Slack says set up the app first | An admin sets up the company's app under **Sources → Your company's apps**. |
+| Connect for Drive or Slack says set up the app first | *Cloud:* an admin sets up the company's app under **Sources → Your company's apps**. Self-hosted: its keys go in `.env`. |
 | Google: "redirect_uri_mismatch" | Copy both addresses again from Handbook. Google can take a few minutes. |
 | Google: **Internal** is greyed out | Use an account in your company's Google Workspace. |
 | Google: "… API has not been used in project" | Enable that API, wait a few minutes, try again. |
@@ -57,7 +59,7 @@
 
 | Problem | Fix |
 | --- | --- |
-| No reply notification | Only Slack replies are noticed, for 7 days. Admins: the Slack app needs `im:history`, `files:read` and the user event `message.im` (see [Connecting your tools](admin-guide.md#ask-a-friend-needs-two-user-scopes-and-one-user-event)). |
+| No reply notification | Only Slack replies are noticed, for 7 days. Admins: the Slack app needs `im:history`, `files:read` and the user event `message.im` (see [Connecting your tools](admin-guide.md#slack-app-created-before-1-december-2026)). |
 | Slack can't be chosen | "Not in your Slack" or "Slack isn't connected here". Send by email. |
 | "Connect your Slack first" | Press **connect Slack** in the panel, then come back. |
 | "We couldn't confirm the message reached …" | Ask the colleague before **Send again anyway**. |
@@ -79,9 +81,9 @@
 
 **Can admins read my chats?** No. Chats are private to you.
 
-**Does Handbook learn from our data?** No. Your data is not used to train AI models.
+**Does Handbook learn from our data?** No. Your data is not used to train AI models. Self-hosted: your AI provider's terms apply.
 
-**Can Handbook show me something I can't open?** No. It follows each tool's sharing. Notion is the exception: see [Connecting your tools](admin-guide.md#notion).
+**Can Handbook show me something I can't open?** No. It follows each tool's sharing. Notion is the exception: see [Connecting your tools](admin-guide.md#who-can-see-what).
 
 **Why can't I see a space?** You're not a member. Ask its owner.
 

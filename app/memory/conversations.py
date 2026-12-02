@@ -170,14 +170,14 @@ class AskFriendWatch:
 
 def ask_friend_watches(org_id: str, dm: str) -> list[AskFriendWatch]:
     """Notes this company sent into Slack DM ``dm`` (``TEAM:CHANNEL``) still waiting
-    for a reply. Index-only on ``dm``; the org filter keeps a team id from naming
-    another company's notes."""
+    for a reply, or for a reply that answers (no share offer yet). Index-only on
+    ``dm``; the org filter keeps a team id from naming another company's notes."""
     with get_connection() as conn:
         rows = conn.execute(
             "SELECT t.conversation_id::text, c.user_id::text, t.turn_index, t.meta->'ask_friend_sent' "
             "FROM conversation_turns t JOIN conversations c ON c.id = t.conversation_id "
             "WHERE t.meta->'ask_friend_sent' ? 'dm' AND t.meta->'ask_friend_sent'->>'dm' = %s "
-            "AND c.org_id = %s::uuid AND NOT (t.meta->'ask_friend_sent' ? 'replied_at') "
+            "AND c.org_id = %s::uuid AND NOT (t.meta->'ask_friend_sent' ? 'answer_id') "
             "AND (t.meta->'ask_friend_sent'->>'at')::timestamptz > now() - make_interval(days => %s)",
             (dm, org_id, REPLY_WATCH_DAYS),
         ).fetchall()
@@ -185,13 +185,17 @@ def ask_friend_watches(org_id: str, dm: str) -> list[AskFriendWatch]:
 
 
 def record_ask_friend_reply(
-    *, conversation_id: str, org_id: str, user_id: str, turn_index: int, link: str | None
+    *, conversation_id: str, org_id: str, user_id: str, turn_index: int, link: str | None,
+    text: str | None = None,
 ) -> bool:
-    """The colleague replied: keep when and where, never what. Once per note
-    (Slack resends an event it thinks we missed)."""
+    """The colleague replied: keep when and where. A Slack reply's words are never
+    kept; ``text`` is an answer they wrote IN Handbook for the asker (an email note's
+    answer page). Once per note (Slack resends an event it thinks we missed)."""
     reply = {"replied_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     if link:
         reply["reply_link"] = link
+    if text:
+        reply["reply_text"] = text
     with get_connection() as conn:
         row = conn.execute(
             "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent}', "

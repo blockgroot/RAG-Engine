@@ -5,6 +5,8 @@ import {
   api, ApiError, type AskFriendPerson, type AskFriendSent, type AskFriendSlack,
 } from "@/lib/api";
 
+import { FriendIcon } from "./ModeIcons";
+
 /** A server refusal in plain words; a rate-limit message is already plain. */
 function plain(e: unknown): string {
   if (!(e instanceof ApiError)) return "Something went wrong. Try again.";
@@ -134,6 +136,15 @@ export function AskFriend({
         api.askFriendSeen(conversationId, turnIndex).catch(() => {});
       }
     };
+    if (sent.reply_text) {
+      return (
+        <>
+          <p className="ask-friend-sent">{sent.to_name} answered:</p>
+          <blockquote className="answer-quote">{sent.reply_text}</blockquote>
+          <ShareStatus sent={sent} />
+        </>
+      );
+    }
     return (
       <>
         <p className="ask-friend-sent">
@@ -147,8 +158,7 @@ export function AskFriend({
             </>
           )}
         </p>
-        <SaveAnswer conversationId={conversationId} turnIndex={turnIndex} workspaceId={workspaceId}
-                    sent={sent} onSaved={(id) => setSent({ ...sent, answer_id: id })} />
+        <ShareStatus sent={sent} />
       </>
     );
   }
@@ -157,12 +167,10 @@ export function AskFriend({
       <>
         <p className="ask-friend-sent">
           Sent to {sent.to_name} via {sent.via === "slack" ? "Slack" : "email"} ✓
-          {sent.via === "slack" && " We'll let you know when they reply."}
+          {sent.via === "slack"
+            ? " We'll let you know when they reply."
+            : " If they answer in Handbook, it shows here and we'll let you know. A reply by email goes to your inbox."}
         </p>
-        {/* Also for a Slack note whose reply was never noticed (e.g. sent before the app
-            could see DMs): reading the DM finds the reply anyway. */}
-        <SaveAnswer conversationId={conversationId} turnIndex={turnIndex} workspaceId={workspaceId}
-                    sent={sent} onSaved={(id) => setSent({ ...sent, answer_id: id })} />
       </>
     );
   }
@@ -228,7 +236,7 @@ export function AskFriend({
   if (!open) {
     return (
       <button type="button" className="chat-chart-hint" onClick={() => setOpen(true)}>
-        Ask a friend
+        <FriendIcon /> Ask a friend
       </button>
     );
   }
@@ -339,103 +347,15 @@ export function AskFriend({
   );
 }
 
-/**
- * After the colleague answered: offer to save their answer so Handbook can answer
- * the next person. Their own words (a Slack reply fills the box; for email the
- * asker pastes it), which the asker may trim. The colleague then agrees, and an
- * admin or the space's owner approves, before anyone sees it.
- */
-function SaveAnswer({
-  conversationId, turnIndex, workspaceId, sent, onSaved,
-}: {
-  conversationId: string;
-  turnIndex?: number;
-  workspaceId?: string | null;
-  sent: AskFriendSent;
-  onSaved: (id: string) => void;
-}) {
-  const [text, setText] = useState<string | null>(null);
-  const [files, setFiles] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  if (typeof turnIndex !== "number") return null;
-  if (sent.answer_id) {
-    return (
-      <p className="ask-friend-sent">
-        {sent.to_name} has been asked to share their answer with everyone; it&apos;s reviewed
-        before it goes live.{" "}
-        <a href={`/answers/${sent.answer_id}`}>See where it is</a>
-      </p>
-    );
-  }
-
-  async function open() {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.askFriendAnswerPrepare(conversationId, turnIndex as number, workspaceId);
-      setText(r.text);
-      setFiles(r.files ?? []);
-    } catch {
-      setError("Couldn't open this. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submit() {
-    if (!text?.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.askFriendAnswerSuggest(conversationId, turnIndex as number, text, workspaceId);
-      onSaved(r.answer.id);
-    } catch (e) {
-      setError(e instanceof ApiError && e.message === "already_suggested"
-        ? "This answer was already suggested."
-        : "Couldn't save it. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (text === null) {
-    return (
-      <>
-        <button type="button" className="chat-chart-hint" disabled={busy} onClick={open}>
-          {busy ? "Opening…" : "Save the answer for everyone"}
-        </button>
-        {error && <p className="ask-friend-error" role="alert">{error}</p>}
-      </>
-    );
-  }
+/** Whether the colleague's answer went to be shared with everyone (offered on Slack, or shared on the answer page). */
+function ShareStatus({ sent }: { sent: AskFriendSent }) {
+  if (!sent.answer_id) return null;
   return (
-    <div className="ask-friend-panel">
-      <div className="ask-friend-head">
-        <strong>Save {sent.to_name}&apos;s answer</strong>
-        <span>
-          So Handbook can answer the next person who asks. Use their words; you can
-          trim them. {sent.to_name} is asked to agree, then it is reviewed (by an admin, or the space&apos;s owner).
-        </span>
-      </div>
-      <textarea className="input ask-friend-message" value={text} rows={5} maxLength={4000}
-                disabled={busy} aria-label="Their answer"
-                placeholder={`Paste ${sent.to_name}'s answer here`}
-                onChange={(e) => setText(e.target.value)} />
-      {files.length > 0 && (
-        <p className="ask-friend-question">📎 Their files go with it: {files.join(", ")}</p>
-      )}
-      <div className="ask-friend-actions">
-        <button type="button" className="button button-secondary button-sm" disabled={busy}
-                onClick={() => setText(null)}>
-          Cancel
-        </button>
-        <button type="button" className="button button-sm" disabled={busy || !text.trim()} onClick={submit}>
-          {busy ? "Saving…" : "Suggest it"}
-        </button>
-      </div>
-      {error && <p className="ask-friend-error" role="alert">{error}</p>}
-    </div>
+    <p className="ask-friend-sent">
+      {sent.reply_text
+        ? `${sent.to_name} shared their answer with everyone; it's reviewed before it goes live.`
+        : `${sent.to_name} was asked whether to share their answer with everyone; it's reviewed before it goes live.`} <a href={`/answers/${sent.answer_id}`}>See where it is</a>
+    </p>
   );
 }
+

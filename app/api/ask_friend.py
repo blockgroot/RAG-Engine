@@ -1,6 +1,6 @@
 """Ask a friend routes: who can receive, whether the asker must tick, the draft
-they check, send, a reply opened, the asker's own Slack sign-in, and saving the
-colleague's answer for everyone (suggest, the colleague agrees, the admin or the
+they check, send, a reply opened, the asker's own Slack sign-in, an email note's
+answer page, and saving the colleague's answer for everyone (suggest, the colleague agrees, the admin or the
 space's owner approves).
 
 Thin: identity comes from the session (``deps.get_session``); the rules live in
@@ -12,7 +12,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 
-from ..askfriend import answers, service, slack_link
+from ..askfriend import answers, email_reply, service, slack_link
 from ..auth.session import SessionClaims
 from ..core.exceptions import ProviderError
 from .deps import get_session, require_admin, require_workspace_owner
@@ -96,6 +96,19 @@ def ask_friend_answer_prepare(body: dict = Body(...), session: SessionClaims = D
 @router.post("/ask-friend/answer")
 def ask_friend_answer_suggest(body: dict = Body(...), session: SessionClaims = Depends(get_session)) -> dict:
     return answers.suggest(session, body)
+
+
+@router.get("/ask-friend/reply/{conversation_id}/{turn_index}")
+def ask_friend_reply_view(conversation_id: str, turn_index: int,
+                          session: SessionClaims = Depends(get_session)) -> dict:
+    """An email note's answer page: only the colleague it went to."""
+    return email_reply.view(session, conversation_id, turn_index)
+
+
+@router.post("/ask-friend/reply/{conversation_id}/{turn_index}")
+def ask_friend_reply_answer(conversation_id: str, turn_index: int, body: dict = Body(...),
+                            session: SessionClaims = Depends(get_session)) -> dict:
+    return email_reply.answer(session, conversation_id, turn_index, body)
 
 
 @router.get("/ask-friend/answers/{answer_id}")

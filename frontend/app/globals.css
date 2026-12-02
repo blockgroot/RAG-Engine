@@ -989,6 +989,9 @@ tr:hover td { background: color-mix(in srgb, var(--accent-soft) 45%, transparent
 .composer-mode-chip-remove:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .chat-chart-hint {
   margin-top: 0.6rem;
+  margin-right: 0.4rem;
+  vertical-align: middle;
+  min-height: 2rem;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;

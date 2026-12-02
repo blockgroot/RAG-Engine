@@ -216,7 +216,21 @@ Agent mode lets people ask Handbook to do things in a tool, such as post a Slack
 - **Slack, Google and GitHub:** Agent mode uses the apps above, through the second address you added to each. Nothing more to set up.
 - **Notion and Linear:** Agent mode signs people in through Notion's and Linear's own hosted servers. No extra app is needed.
 
-Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first, then tool by tool. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. Asking for an action from Slack (`agent …` in a DM or a channel) has its own switches on the same page.
+Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first, then tool by tool. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. In Slack, `agent …` works once the company switch is on; asking in plain words needs the **DMs** or **channels** switch on the same page.
+
+### Add another MCP server
+
+Any tool with a remote MCP server can be added. It must:
+- be at a public `https://` address (Streamable HTTP);
+- either need no sign-in, or support MCP's standard sign-in: dynamic client registration and PKCE. Otherwise Handbook says *"The server doesn't let apps register themselves"*.
+
+Steps:
+1. **Actions → + Custom server**: a **Name** (for example `Asana`) and the **MCP server address** → **Add**.
+2. If the server needs sign-in, its tools are listed once you sign in yourself: **Account → Agent → Your sign-ins → Sign in**, then **Refresh tools** on **Actions**.
+3. Turn on each tool. All start off. A tool can run as **Read** (no card) only if the server marks it read-only; otherwise it is a **Write** with a card.
+4. Each person signs in with their **own** account under **Account → Agent** the first time. Handbook registers itself with the server, so you create no app and enter no key; sign-ins return to `https://<domain>/api/act/mcp/callback`.
+
+A tool whose definition changes is turned off until you turn it on again. **Remove** forgets everyone's sign-in to it.
 
 ## Your company's own Google and Slack app (optional)
 

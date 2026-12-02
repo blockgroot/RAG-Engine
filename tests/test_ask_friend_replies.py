@@ -113,8 +113,9 @@ def test_reply_is_recorded_once_with_a_link_and_no_text(note, _recent, monkeypat
     assert record["reply_link"] == "https://x.slack.com/archives/D9/p1015" and record["replied_at"]
     assert "Ravi" not in json.dumps(record)                        # what they wrote is never kept
     assert links[0][0] == "xoxp"                                     # looked up with the asker's token
-    # Slack resends; the note is no longer watched and is never recorded twice.
-    assert ask_friend_watches(note["org"], note["dm"]) == []
+    # Still watched until a share offer exists (a later message may be the answer),
+    # and a resend is never recorded twice.
+    assert ask_friend_watches(note["org"], note["dm"])
     assert replies.record_replies(note["org"], event, watches) == 0
 
 

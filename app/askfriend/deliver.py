@@ -61,10 +61,27 @@ def slack_text(note: str, question: str) -> str:
     )
 
 
-def email_text(asker_name: str, note: str, question: str) -> str:
+def email_text(asker_name: str, note: str, question: str, link: str | None = None) -> str:
+    answer = (f"Answer in Handbook (you can also share it with everyone): {link}\n\n"
+              f"Or reply to this email to answer {asker_name} only." if link
+              else f"Just reply to this email to answer {asker_name}.")
     return (
         f"{asker_name} asked Handbook something it couldn't answer and thought you might know.\n\n"
-        f"{note}\n\nQuestion: {question}\n\nJust reply to this email to answer {asker_name}."
+        f"{note}\n\nQuestion: {question}\n\n{answer}"
+    )
+
+
+def email_html(asker_name: str, note: str, question: str, link: str) -> str:
+    """The same email with an "Answer in Handbook" button (the sign-in email's look)."""
+    from ..auth.email import _link_email
+
+    return _link_email(
+        title=f"{asker_name} asked you a question",
+        lead=f"{note}\n\nQuestion: {question}",
+        button="Answer in Handbook",
+        link=link,
+        note=(f"Answering in Handbook reaches {asker_name} at once, and you can choose to share "
+              f"it with everyone. Or just reply to this email to answer {asker_name} only."),
     )
 
 
@@ -93,7 +110,8 @@ def send_slack(token: str, recipient_email: str, text: str, *, key: str) -> Slac
     raise DeliveryUnknown("Slack did not answer; the message may have arrived")
 
 
-def send_email(recipient_email: str, asker_email: str, asker_name: str, text: str) -> None:
+def send_email(recipient_email: str, asker_email: str, asker_name: str, text: str,
+               html_body: str | None = None) -> None:
     """Email the colleague with Reply-To = the asker. Raises ``DeliveryError``, or
     ``DeliveryUnknown`` when it may have gone out."""
     try:
@@ -102,6 +120,7 @@ def send_email(recipient_email: str, asker_email: str, asker_name: str, text: st
             f"{asker_name} asked you a question via Handbook",
             text,
             None,
+            html_body=html_body,
             reply_to=asker_email,
         )
     except EmailOutcomeUnknown as exc:

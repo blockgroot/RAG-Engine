@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.api import ask_friend as ask_friend_api
 from app.askfriend import answers, slack_link
+from app.askfriend.reply_pick import answering as real_answering   # before the fixture stubs it
 from app.auth import create_admin, create_session_token
 from app.db import get_connection
 from app.memory.conversations import claim_ask_friend, set_ask_friend_status
@@ -47,6 +48,9 @@ def _env(monkeypatch, store):  # store: schema applied
     monkeypatch.setattr("app.ingestion.pipeline.build_injection_guard", lambda: None)
     monkeypatch.setattr("app.embeddings.build_embedding_provider", lambda *a, **k: _Embedder())
     monkeypatch.setattr(answers, "_ask_on_slack", lambda answer, asker_name: None)
+    # Every message answers unless a test says otherwise (the model is not called).
+    monkeypatch.setattr(answers.reply_pick, "answering", lambda question, messages, **k: messages)
+    monkeypatch.setattr(answers, "_tell_reviewers", lambda answer: None)
 
 
 @pytest.fixture
@@ -293,7 +297,7 @@ def test_colleague_reply_keeps_only_their_messages_in_order(monkeypatch):
         {"bot_id": "B1", "user": "U_PRIYA", "ts": "105.0", "text": "bot"},
     ])
     monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
-    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi signs,\n\nthen the CFO."
+    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0", QUESTION) == "Ravi signs,\n\nthen the CFO."
 
 
 def test_colleague_reply_includes_thread_replies(monkeypatch):
@@ -310,7 +314,7 @@ def test_colleague_reply_includes_thread_replies(monkeypatch):
     asked = []
     monkeypatch.setattr(answers, "thread_messages",
                         lambda token, channel, ts: asked.append(ts) or threads.get(ts, []))
-    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi signs,\n\nthen the CFO."
+    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0", QUESTION) == "Ravi signs,\n\nthen the CFO."
     assert asked == ["100.0", "102.0"]
 
 
@@ -323,7 +327,7 @@ def test_a_missing_thread_does_not_stop_the_read(monkeypatch):
     def gone(token, channel, ts):
         raise SourceError("thread_not_found")
     monkeypatch.setattr(answers, "thread_messages", gone)
-    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0") == "Ravi."
+    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0", QUESTION) == "Ravi."
 
 
 def test_prepare_fills_the_box_from_the_slack_reply(client, world, monkeypatch):
@@ -525,3 +529,139 @@ def test_declining_drops_the_files_unread(client, world, file_reply):
     aid = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
     client.post(f"/ask-friend/answers/{aid}/decide", json={"share": False}, cookies=world["friend_c"])
     assert answers.get(world["org"], aid).files is None and file_reply == []
+
+
+# -- only the messages that answer; reviewers told at once; who gets the credit -----------
+
+def test_only_the_answering_messages_are_offered(world, slack_reads, monkeypatch):
+    slack_reads["dm"][:] = [{"user": "U_PRIYA", "ts": "101.0", "text": "Cool"},
+                            {"user": "U_PRIYA", "ts": "102.0", "text": "Ravi signs."}]
+    monkeypatch.setattr(answers.reply_pick, "answering",
+                        lambda q, messages, **k: [m for m in messages if m["text"] != "Cool"])
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    row = answers.get(world["org"], turn_meta(world["cid"])["ask_friend_sent"]["answer_id"])
+    assert row.answer == "Ravi signs."
+
+
+def test_no_answering_message_no_offer_until_one_comes(world, slack_reads, monkeypatch):
+    from app.memory.conversations import ask_friend_watches, record_ask_friend_reply
+
+    slack_reads["dm"][:] = [{"user": "U_PRIYA", "ts": "101.0", "text": "Cool"}]
+    monkeypatch.setattr(answers.reply_pick, "answering",
+                        lambda q, messages, **k: [m for m in messages if m["text"] != "Cool"])
+    record_ask_friend_reply(conversation_id=world["cid"], org_id=world["org"], user_id=world["admin"].id,
+                            turn_index=0, link=None)
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    assert slack_reads["asked"] == []
+    assert ask_friend_watches(world["org"], "T1:D9")          # replied, but still watched for the answer
+    slack_reads["dm"].append({"user": "U_PRIYA", "ts": "102.0", "text": "Ravi signs."})
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    assert len(slack_reads["asked"]) == 1
+    assert ask_friend_watches(world["org"], "T1:D9") == []    # offered: the watch ends
+
+
+class _Picker:
+    def __init__(self, reply):
+        self.reply = reply
+
+    def generate(self, prompt, *, max_tokens=None):
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+def test_the_picker_keeps_words_and_falls_back_to_all():
+    msgs = [{"text": "Cool"}, {"text": "Ravi signs."}, {"text": "lol"}]
+    assert real_answering("q", msgs, llm=_Picker('Sure: {"answer": [2, 9, true]}')) == [msgs[1]]
+    assert real_answering("q", msgs, llm=_Picker('{"answer": []}')) == []
+    assert real_answering("q", msgs, llm=_Picker("no json")) == msgs
+    assert real_answering("q", msgs, llm=_Picker(RuntimeError("down"))) == msgs
+
+
+def test_sharing_tells_the_reviewers_declining_does_not(client, world, slack_reads, monkeypatch):
+    told = []
+    monkeypatch.setattr(answers, "_tell_reviewers", lambda answer: told.append(answer.id))
+    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
+    aid = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
+    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
+    assert told == [aid]
+    assert answers._reviewer_emails(answers.get(world["org"], aid)) == [world["admin"].email]
+
+
+def test_an_answer_from_saved_answers_only_credits_them():
+    import json as _json
+
+    from app.api.chat import _done_event
+
+    def done(cited):
+        sse = _done_event(None, "q", {"grounded": True, "source": "notion", "agent": "notion", "cited": cited})
+        return _json.loads(sse.split("data: ", 1)[1])
+
+    assert done([{"provider": "handbook"}])["agent"] == "handbook"
+    assert done([{"provider": "handbook"}, {"provider": "notion"}])["agent"] == "notion"
+
+
+# -- an email note answered in Handbook ---------------------------------------------------
+
+def _email_turn(org, asker, friend, workspace_id=None):
+    cid = make_conversation(org, asker, workspace_id)
+    add_turn(cid, org, QUESTION, "I couldn't find that.", meta={"source": "x", "ask_friend": True})
+    from datetime import datetime, timezone
+
+    assert claim_ask_friend(conversation_id=cid, org_id=org, user_id=asker, turn_index=0,
+                            entry={"to_name": "Priya", "to_user_id": friend, "via": "email", "status": "sending",
+                                   "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    set_ask_friend_status(conversation_id=cid, org_id=org, user_id=asker, turn_index=0, status="sent")
+    return cid
+
+
+def test_an_email_note_answered_in_handbook_reaches_the_asker(client, world):
+    cid = _email_turn(world["org"], world["admin"].id, world["friend"])
+    page = client.get(f"/ask-friend/reply/{cid}/0", cookies=world["friend_c"]).json()
+    assert page["question"] == QUESTION and not page["answered"]
+    r = client.post(f"/ask-friend/reply/{cid}/0", json={"answer": "Ravi signs.", "share": False},
+                    cookies=world["friend_c"])
+    assert r.json() == {"answered": True, "shared": False}
+    record = turn_meta(cid)["ask_friend_sent"]
+    assert record["reply_text"] == "Ravi signs." and record["replied_at"] and "answer_id" not in record
+    bell = client.get("/ask-friend/replies", cookies=world["asker_c"]).json()["items"]
+    assert any(i["title"] == "Priya answered your question" for i in bell)
+    again = client.post(f"/ask-friend/reply/{cid}/0", json={"answer": "x", "share": False},
+                        cookies=world["friend_c"])
+    assert again.status_code == 409                                   # once per note
+
+
+def test_sharing_on_the_answer_page_goes_straight_to_review(client, world, monkeypatch):
+    told = []
+    monkeypatch.setattr(answers, "_tell_reviewers", lambda answer: told.append(answer.id))
+    cid = _email_turn(world["org"], world["admin"].id, world["friend"])
+    r = client.post(f"/ask-friend/reply/{cid}/0", json={"answer": "Ravi signs.", "share": True},
+                    cookies=world["friend_c"])
+    assert r.json()["shared"] is True
+    aid = turn_meta(cid)["ask_friend_sent"]["answer_id"]
+    row = answers.get(world["org"], aid)
+    assert row.status == "awaiting_review" and row.answer == "Ravi signs." and told == [aid]
+    client.post(f"/admin/answers/{aid}/approve", json={}, cookies=world["asker_c"])
+    assert [d[0] for d in _handbook_docs(world["org"])] == [aid]
+
+
+def test_only_the_colleague_and_only_an_email_note(client, world):
+    cid = _email_turn(world["org"], world["admin"].id, world["friend"])
+    assert client.get(f"/ask-friend/reply/{cid}/0", cookies=world["asker_c"]).status_code == 404
+    assert client.post(f"/ask-friend/reply/{cid}/0", json={"answer": "x", "share": True},
+                       cookies=world["asker_c"]).status_code == 404
+    assert client.get(f"/ask-friend/reply/{world['cid']}/0", cookies=world["friend_c"]).status_code == 404  # Slack
+    assert client.get("/ask-friend/reply/not-an-id/0", cookies=world["friend_c"]).status_code == 404
+
+
+def test_the_email_links_the_answer_page(monkeypatch):
+    from app.askfriend import deliver, service
+
+    monkeypatch.setenv("FRONTEND_URL", "https://hb.example.com/")
+    link = service._answer_link("c1", 2)
+    assert link == "https://hb.example.com/reply/c1/2"
+    assert link in deliver.email_text("Sana", "Hi", "Who signs?", link)
+    assert "Answer in Handbook" in deliver.email_html("Sana", "Hi", "Who signs?", link)
+    monkeypatch.delenv("FRONTEND_URL")
+    assert service._answer_link("c1", 2) is None
+    assert "Just reply" in deliver.email_text("Sana", "Hi", "Who signs?", None)

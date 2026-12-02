@@ -1,5 +1,7 @@
 # Handbook: user guide
 
+> For Handbook Cloud and self-hosted alike.
+
 Handbook answers work questions from your company's tools. Every answer names its source. If the answer isn't there, it says so. You only get answers from what you can already open.
 
 ## Sign in
@@ -26,7 +28,7 @@ Open **Ask**. Pick a mode above the box:
 - Follow-ups work: "what about contractors?"
 - Name a tool to aim the search: "in Slack, what did we decide…".
 - "Summarise everything discussed here" reads a whole space or channel.
-- Outside topics may get one web search, labelled as web. Only your typed words are sent.
+- Outside topics may get one web search, labelled as web. Only your typed words are sent. (Self-hosted: only if your admin turned it on.)
 
 ### Sources
 
@@ -72,17 +74,27 @@ Drag in or attach: PDF, Word, Excel, CSV, TSV, text, Markdown, JSON. Up to 10 MB
 - **Answer with** picks the model. Handbook's is the default; your company may add its own.
 - The ring shows today's AI allowance left. When empty, it says when you can ask again.
 
-## In Slack
+## Slack bot
 
-| Where | How |
-| --- | --- |
-| Channel | Mention `@Handbook`. Reply comes in a thread. |
-| Thread | Mention `@Handbook` there. It reads the thread too. |
-| DM | Message Handbook directly. Uses everything you can open. |
+Your Slack email must match your Handbook account, or the bot asks you to get an invite.
 
-- A channel reply uses only what **every** member can open, and says if something was left out. Ask in a DM for your own access.
-- Charts come as an image with **Open interactive chart**.
-- No citation numbers or thumbs in Slack.
+| Where | How | It answers from |
+| --- | --- | --- |
+| **DM** | Message **Handbook** directly. Reply comes inline. | Everything **you** can open: the company and your spaces. |
+| **Channel** | Mention `@Handbook`. Reply comes in a thread. | Only what **every** member of the channel can open. |
+| **Thread** | Mention `@Handbook` in the thread. | Same as the channel, plus the thread, read live. |
+
+- **Every question needs the mention** in a channel or thread. Other messages there are never answered.
+- **The channel must be one Handbook reads.** If not, the bot says so. A **private** channel: someone types `/invite @Handbook`, then an admin adds it under **Sources**.
+- **Something left out?** A channel reply says so under it, naming the tool. Ask in a DM for your own access.
+- DMs need Slack connected company-wide. Connected only in spaces: only those spaces' members can DM the bot.
+- No citation numbers or thumbs in Slack. Questions up to 4,000 characters.
+
+**Charts.** Ask to *see* one ("show a chart of issues closed per week"). It comes as an image; if the image can't be posted, the numbers come as text. **Open interactive chart** asks the same question in the web app's Chart mode, as you.
+
+**Agent mode** (if your admin turned it on). Start with `agent`, for example `agent file a Linear issue: login page is slow`. Your admin may also allow plain requests. In a DM it drafts as you; in a channel the card is shown only to you and uses only what every member can open. See [Agent mode](#agent-mode).
+
+**Ask a friend.** A colleague's note reaches you as a Slack DM: just reply. The bot then offers you **Share** / **Don't share**. See [If a colleague asked you](#if-a-colleague-asked-you).
 
 ## Personal memory
 
@@ -150,15 +162,12 @@ If the note may include something from a private document your colleague can't o
 
 The reply isn't copied into Handbook.
 
-#### Save the answer for everyone
+#### Saving the answer for everyone
 
-Your colleague is offered this automatically when they reply on Slack. You can also start it (for example after an email reply):
+- **Slack:** nothing to do. Once their reply answers your question, Handbook asks your colleague whether to share it (only the messages that answer, never "ok" or small talk). Your chat then shows **See where it is**.
+- **Email:** the email has an **Answer in Handbook** button. If your colleague answers there, the answer appears in your chat and your bell at once, and they can choose to share it with everyone. A plain email reply goes to your inbox only.
 
-1. **Save the answer for everyone**.
-2. The box holds their Slack reply. For email, paste it. You may trim it.
-3. **Suggest it**.
-
-Then the colleague agrees, and an admin (or the space's owner) reviews it. **See where it is** shows progress.
+A shared answer is always reviewed by an admin (or the space's owner) before Handbook uses it.
 
 #### If sending failed
 
@@ -169,9 +178,9 @@ Then the colleague agrees, and an admin (or the space's owner) reviews it. **See
 
 ### If a colleague asked you
 
-Just reply to their Slack DM or email.
+Just reply to their Slack DM. For an email, press **Answer in Handbook**, write your answer, then **Send and share with everyone** or **Send to them only**. (A plain email reply reaches only them.)
 
-If you reply on Slack, Handbook's bot asks if you'd like to share your answer with everyone in the company (or the space). It shows your answer as it would be saved.
+On Slack, once your reply answers the question, Handbook's bot asks if you'd like to share it with everyone in the company (or the space). It shows only the messages that answer, as they would be saved.
 
 | Button | Result |
 | --- | --- |
@@ -224,10 +233,7 @@ Cards expire after **15 minutes**. Past actions: **Account → Agent → Recent 
 
 #### Slack
 
-- **DM:** ask for an action, or start with `agent`.
-- **Channel:** mention `@Handbook`. The card is shown only to you, and drafts only from what every channel member can open.
-
-Same four buttons.
+Start with `agent` in a DM or a channel. See [Slack bot](#slack-bot). Same four buttons.
 
 ### Never
 

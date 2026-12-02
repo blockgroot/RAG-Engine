@@ -6,7 +6,7 @@ This guide takes you from an empty server to signing in to Handbook. After that,
 
 **A server**
 - Linux with Docker Engine and the Docker Compose plugin (version 2.20 or later). Check with `docker compose version`.
-- About 2 CPUs, 4 GB of memory and 20 GB of disk, plus room for your indexed content. These are starting figures; a sizing guide will follow.
+- At least 2 CPUs, 4 GB of memory and 20 GB of disk. See [Sizing](#sizing) for larger companies.
 
 **A web address**
 - A domain or subdomain for Handbook, for example `handbook.yourcompany.com`, with a DNS record pointing at the server.
@@ -16,7 +16,7 @@ This guide takes you from an empty server to signing in to Handbook. After that,
 
 | What | Why |
 | --- | --- |
-| An API key for an AI model: Claude ([console.anthropic.com](https://console.anthropic.com)), OpenAI, Google Gemini, or any OpenAI-compatible service, including a model on your own server | Answers, charts and Agent mode. Handbook is tuned and tested with Claude; charts and Agent mode need a strong model. |
+| An API key for an AI model: Claude ([console.anthropic.com](https://console.anthropic.com)), OpenAI, Google Gemini, or any OpenAI-compatible service, including a model on your own server | Answers, charts and Agent mode. See [Choosing the AI model](#choosing-the-ai-model). |
 | An API key for search: Jina ([jina.ai](https://jina.ai)), OpenAI, or another OpenAI-compatible embedding service | Search. See "Choosing an embedding model" below. |
 | An SMTP server for sending email (or a SendGrid or Resend account, where outgoing SMTP is blocked) | Sign-in links, invites, scheduled reports and Ask a friend notes are sent by email |
 | A username and token for our image registry | We send them with your license. You put them in `.env`. |
@@ -152,6 +152,62 @@ Run these from the Handbook folder.
 
 Handbook starts again by itself after a server restart.
 
+## Sizing
+
+An **estimate**, not a measurement. Pick the row that fits the larger of your two numbers.
+
+| Size | People | Indexed text | Chunks | CPU | Memory | Disk |
+| --- | --- | --- | --- | --- | --- | --- |
+| Small | up to 50 | up to 100 MB | up to 100,000 | 2 | 4 GB | 20 GB |
+| Medium | up to 250 | up to 500 MB | up to 500,000 | 4 | 8 GB | 60 GB |
+| Large | up to 1,000 | up to 2 GB | up to 2 million | 8 | 16 GB | 150 GB |
+
+**How it was estimated**
+- The AI model, embeddings and ranking are remote services, so the server runs only the seven services in `docker-compose.yml`. Only `redis` has a memory cap (256 MB).
+- A chunk is about 1 KB of text (256 tokens; at most 4,000 characters).
+- Per chunk, the database holds about 10 KB: the vector (`halfvec(1024)`, about 2 KB), the text and its full-text index (about 3 KB), and the vector index (about 2.5 KB), plus row overhead. 100,000 chunks is about 1 GB.
+- Memory: the services need about 2–3 GB; the rest keeps the vector index in memory, so searches stay fast.
+- Disk: the database, the images (a few GB), and a week of daily backups in `backups/` ([BACKUP.md](BACKUP.md)).
+
+**What to watch**
+
+| Watch | Command | Act when |
+| --- | --- | --- |
+| Disk | `df -h` | Over 70% full: delete old backups or add disk |
+| Database size | `docker compose exec db psql -U handbook -d handbook -c "SELECT pg_size_pretty(pg_database_size('handbook'))"` | It nears the next row's figures |
+| Memory | `docker stats --no-stream` | `db` and the server stay near the limit, or searches get slow |
+
+## Choosing the AI model
+
+Set in `.env`, under **AI model**. Run `docker compose up -d` after a change. Handbook checks the key and model when it starts.
+
+| Variable | What it is |
+| --- | --- |
+| `LLM_API_KEY` | The provider's API key |
+| `LLM_ADAPTER` | The provider: empty or `anthropic` (Claude), `openai`, `google`, `groq`, `mistral`, `deepseek`, `xai`, `together`, `fireworks`, `cerebras`, `cohere`, `openrouter`, `nvidia`, `perplexity`, or `custom` |
+| `LLM_BASE_URL` | Only with `custom`: the service's address, usually ending in `/v1` |
+| `LLM_MODEL` | The model, as the provider names it. Empty: `claude-haiku-5-5` |
+| `LLM_REASONING_EFFORT` | `low` for a reasoning model, or answers can come back empty. Leave empty for Claude |
+
+**Recommended:** Claude. Handbook is tuned and tested with it.
+- `claude-haiku-5-5` (the default).
+- `claude-sonnet-5-5` for stronger answers, at about 20 times the price.
+- Other providers work, but charts and Agent mode need a strong model.
+
+**Background model** (reading documents as they sync, naming topics, checking questions). Without these it uses the main key and model.
+
+| Variable | What it does |
+| --- | --- |
+| `LLM_AUX_MODEL` | Another model on the same key |
+| `LLM_AUX_ADAPTER` + `LLM_AUX_API_KEY` | Its own provider and key, so it has its own quota. Set both or neither. `custom` also needs `LLM_AUX_BASE_URL` |
+| `LLM_MAX_RPM` | Requests a minute your plan allows (default 15). Raise it on a paid plan, or the first sync is slow |
+
+Changing `LLM_MODEL`? Also add it to the [limits](#limits-on-ai-use).
+
+**Embedding model:** see [Choosing an embedding model](#choosing-an-embedding-model).
+
+**The company's own key:** an admin can also add a provider key under **Model** (sidebar) and choose which of its models people can pick (at most 20), with that key's own limits. Answers on it don't count against the limits in `.env`.
+
 ## Choosing an embedding model
 
 Handbook turns your documents into vectors (lists of numbers) to search them. It uses Jina's `jina-embeddings-v3` unless you choose another model.
@@ -189,7 +245,7 @@ A question is refused once one of these runs out, and allowed again as it refill
 
 Background work is not counted. A model missing from `AI_PRICES` is not counted in dollars, and one missing from `AI_TOKEN_LIMITS` has no token limit: if you set `LLM_MODEL` to another model, add it to both.
 
-**A company model.** An admin can also add a model on the company's own key under **Model** (sidebar). The admin picks which of that key's models appear in the chat menu (at most 20), and sets that key's own limits on the same page. Answers on it are never counted against the limits above.
+A company's own key under **Model** has its own limits: see [Choosing the AI model](#choosing-the-ai-model).
 
 ## Current limitations
 

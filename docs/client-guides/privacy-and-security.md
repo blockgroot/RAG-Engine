@@ -1,6 +1,6 @@
 # Privacy and security
 
-For your security reviewer. Every point below is how Handbook Cloud works today.
+For your security reviewer. Every point applies to Handbook Cloud and self-hosted alike, except where marked *Cloud*.
 
 ## Tenant isolation
 
@@ -39,7 +39,7 @@ For your security reviewer. Every point below is how Handbook Cloud works today.
 | Reports | 90 days, plus each schedule's latest |
 | Ask a friend | See below |
 
-Your data is not used to train AI models.
+Your data is not used to train AI models. *Self-hosted:* your own AI provider's terms apply.
 
 ## Identifiers masked before outside AI calls
 
@@ -51,7 +51,7 @@ Before any text goes to an AI model, the search service or the safety check, Han
 - Mobile numbers
 - IFSC and UPI
 
-If the check fails, nothing is sent. **Not masked:** bank account numbers, order ids, names and emails. Keep those out of connected content where possible.
+If the check fails, nothing is sent. *Self-hosted:* on unless `MASK_IDENTIFIERS=false`. **Not masked:** bank account numbers, order ids, names and emails. Keep those out of connected content where possible.
 
 ## Untrusted content
 
@@ -83,6 +83,6 @@ Off by default. Every write needs the asker's approval, runs with their own acco
 | Delete a space | Its documents, connections and chats are deleted. |
 | Delete a chat | Its messages and files are deleted. |
 | Remove a person | Their access ends at once. |
-| Leave Handbook | The Handbook team can export your company's data and delete the company. Ask Handbook support. |
+| Leave Handbook (*Cloud*) | The Handbook team can export your company's data and delete the company. Ask Handbook support. |
 
 Sharing removed in a tool is applied at the next sync.
