@@ -354,7 +354,7 @@ function ShareStatus({ sent }: { sent: AskFriendSent }) {
     <p className="ask-friend-sent">
       {sent.reply_text
         ? `${sent.to_name} shared their answer with everyone; it's reviewed before it goes live.`
-        : `${sent.to_name} was asked whether to share their answer with everyone; it's reviewed before it goes live.`} <a href={`/answers/${sent.answer_id}`}>See where it is</a>
+        : `${sent.to_name} was asked whether to share their answer with everyone; it's reviewed before it goes live.`}
     </p>
   );
 }

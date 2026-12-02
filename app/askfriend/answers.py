@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -30,7 +31,7 @@ from ..db import get_connection
 from ..memory.conversations import get_conversation_turns, set_ask_friend_status
 from ..security.rate_limit import limit_ask_friend
 from ..sources.slack_utils import (
-    lookup_user_id, messages_after, open_dm, post_blocks, post_message, thread_messages,
+    lookup_user_id, messages_after, open_dm, post_blocks, thread_messages,
 )
 from . import answer_files, reply_pick, slack_link
 from .replies import _REPLY_SUBTYPES
@@ -164,8 +165,21 @@ def reply_parts(token: str, dm: str, friend_slack: str, after: str,
     ]
     messages.sort(key=lambda m: float(m.get("ts") or 0))
     messages = reply_pick.answering(question, messages[:MAX_REPLY_MESSAGES])
-    text = "\n\n".join(t for t in (str(m.get("text") or "").strip() for m in messages) if t)
+    text = "\n\n".join(t for t in (_readable(str(m.get("text") or "")).strip() for m in messages) if t)
     return text.strip()[:MAX_ANSWER_CHARS], answer_files.refs_from(messages)
+
+
+#: Slack emphasis around words (``*bold*``, ``_italic_``, ``~strike~``), outside code.
+_EMPHASIS = re.compile(r"(?<![\w*_~])([*_~])(?=\S)([^\n]+?)(?<=\S)\1(?![\w*_~])")
+
+
+def _readable(text: str) -> str:
+    """Slack mrkdwn as people read it: ``&amp;`` unescaped, links and mentions
+    unwrapped, emphasis markers dropped (never inside `code`)."""
+    from ..sources.slack import _plain_text
+
+    parts = re.split(r"(```.*?```|`[^`\n]*`)", _plain_text(text), flags=re.S)
+    return "".join(p if p.startswith("`") else _EMPHASIS.sub(r"\2", p) for p in parts)
 
 
 def prepare(session: SessionClaims, body: dict) -> dict:
@@ -223,7 +237,7 @@ def _create(org_id: str, workspace_id: str | None, conversation_id: str, turn_in
             files: list[dict] | None = None, shared: bool = False) -> Answer | None:
     """One suggestion per turn (None when the turn already has one); the turn
     remembers it. The colleague is asked on Slack, unless they ``shared`` it
-    themselves (their answer page): then it waits for review and reviewers are told."""
+    themselves (their answer page): then it waits for review (the bell tells the reviewer)."""
     from ..vectorstore.pgvector_store import _to_db_vector
 
     raw = _embedding(question)
@@ -245,9 +259,7 @@ def _create(org_id: str, workspace_id: str | None, conversation_id: str, turn_in
     answer = created[0]
     set_ask_friend_status(conversation_id=conversation_id, org_id=org_id, user_id=asker_id,
                           turn_index=turn_index, status=record.get("status") or "sent", answer_id=answer.id)
-    if shared:
-        _tell_reviewers(answer)
-    else:
+    if not shared:
         _ask_on_slack(answer, _name(org_id, asker_id))
     return answer
 
@@ -447,53 +459,8 @@ def friend_decides(org_id: str, answer_id: str, share: bool, *, user_id: str | N
         _refresh(current)
     moved = _move(org_id, answer_id, "awaiting_friend", "awaiting_review" if share else "declined",
                   where=f"AND {who} AND {_LIVE_ASK}", params=(value,))
-    if moved is not None and share:
-        _tell_reviewers(moved)
     return moved
 
-
-#: Reviewers told on Slack at once; the bell tells everyone else within a minute.
-MAX_TOLD_REVIEWERS = 5
-
-
-def _reviewer_emails(answer: Answer) -> list[str]:
-    """The company's admins (company chat) or the space's owners (space chat)."""
-    with get_connection() as conn:
-        if answer.workspace_id:
-            rows = conn.execute(
-                "SELECT u.email FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id "
-                "JOIN users u ON u.id = m.user_id WHERE w.org_id = %s AND m.workspace_id = %s::uuid "
-                "AND m.role = 'owner' AND u.org_id = %s LIMIT %s",
-                (answer.org_id, answer.workspace_id, answer.org_id, MAX_TOLD_REVIEWERS)).fetchall()
-        else:
-            rows = conn.execute("SELECT email FROM users WHERE org_id = %s AND role = 'admin' "
-                                "ORDER BY created_at LIMIT %s",
-                                (answer.org_id, MAX_TOLD_REVIEWERS)).fetchall()
-    return [r[0] for r in rows]
-
-
-def _tell_reviewers(answer: Answer) -> None:
-    """The colleague shared: the bot DMs whoever approves it, with a link to the
-    review page. The question only, never the answer (it is not approved yet).
-    Best effort: the bell carries the same item."""
-    from ..config.settings import ApiSettings
-
-    try:
-        token = _bot_token(answer.org_id, answer.workspace_id)
-        if token is None:
-            return
-        base = (ApiSettings.from_env().frontend_url or "").rstrip("/")
-        path = f"/workspaces/{answer.workspace_id}/answers" if answer.workspace_id else "/admin/answers"
-        text = (f"{answer.friend_name} shared their answer to “{_escape(answer.question)}” for "
-                f"{audience(answer.org_id, answer.workspace_id)}. It waits for your review"
-                + (f": <{base}{path}|Colleague answers>" if base else " on Colleague answers in Handbook") + ".")
-        for email in _reviewer_emails(answer):
-            slack_id = lookup_user_id(token, email)
-            channel = open_dm(token, slack_id) if slack_id else None
-            if channel:
-                post_message(token, channel, text)
-    except Exception:  # noqa: BLE001 - the bell still tells them
-        logger.warning("askfriend: could not tell the reviewers on Slack", exc_info=True)
 
 
 def friend_web(session: SessionClaims, answer_id: str, body: dict) -> dict:

@@ -50,7 +50,6 @@ def _env(monkeypatch, store):  # store: schema applied
     monkeypatch.setattr(answers, "_ask_on_slack", lambda answer, asker_name: None)
     # Every message answers unless a test says otherwise (the model is not called).
     monkeypatch.setattr(answers.reply_pick, "answering", lambda question, messages, **k: messages)
-    monkeypatch.setattr(answers, "_tell_reviewers", lambda answer: None)
 
 
 @pytest.fixture
@@ -531,7 +530,7 @@ def test_declining_drops_the_files_unread(client, world, file_reply):
     assert answers.get(world["org"], aid).files is None and file_reply == []
 
 
-# -- only the messages that answer; reviewers told at once; who gets the credit -----------
+# -- only the messages that answer; readable text; who gets the credit --------------------
 
 def test_only_the_answering_messages_are_offered(world, slack_reads, monkeypatch):
     slack_reads["dm"][:] = [{"user": "U_PRIYA", "ts": "101.0", "text": "Cool"},
@@ -578,14 +577,9 @@ def test_the_picker_keeps_words_and_falls_back_to_all():
     assert real_answering("q", msgs, llm=_Picker(RuntimeError("down"))) == msgs
 
 
-def test_sharing_tells_the_reviewers_declining_does_not(client, world, slack_reads, monkeypatch):
-    told = []
-    monkeypatch.setattr(answers, "_tell_reviewers", lambda answer: told.append(answer.id))
-    answers.offer_from_reply(world["org"], world["cid"], world["admin"].id, 0, "xoxp")
-    aid = turn_meta(world["cid"])["ask_friend_sent"]["answer_id"]
-    client.post(f"/ask-friend/answers/{aid}/decide", json={"share": True}, cookies=world["friend_c"])
-    assert told == [aid]
-    assert answers._reviewer_emails(answers.get(world["org"], aid)) == [world["admin"].email]
+def test_slack_formatting_is_made_readable():
+    text = "*FE/dockerfile* : `a*b` &amp;&amp; <https://x.io|docs> check_embedding_config.py"
+    assert answers._readable(text) == "FE/dockerfile : `a*b` && docs check_embedding_config.py"
 
 
 def test_an_answer_from_saved_answers_only_credits_them():
@@ -631,16 +625,16 @@ def test_an_email_note_answered_in_handbook_reaches_the_asker(client, world):
     assert again.status_code == 409                                   # once per note
 
 
-def test_sharing_on_the_answer_page_goes_straight_to_review(client, world, monkeypatch):
-    told = []
-    monkeypatch.setattr(answers, "_tell_reviewers", lambda answer: told.append(answer.id))
+def test_sharing_on_the_answer_page_goes_straight_to_review(client, world):
     cid = _email_turn(world["org"], world["admin"].id, world["friend"])
     r = client.post(f"/ask-friend/reply/{cid}/0", json={"answer": "Ravi signs.", "share": True},
                     cookies=world["friend_c"])
     assert r.json()["shared"] is True
     aid = turn_meta(cid)["ask_friend_sent"]["answer_id"]
     row = answers.get(world["org"], aid)
-    assert row.status == "awaiting_review" and row.answer == "Ravi signs." and told == [aid]
+    assert row.status == "awaiting_review" and row.answer == "Ravi signs."
+    bell = client.get("/ask-friend/replies", cookies=world["asker_c"]).json()["items"]   # the admin's bell
+    assert any(i["kind"] == "answer" for i in bell)
     client.post(f"/admin/answers/{aid}/approve", json={}, cookies=world["asker_c"])
     assert [d[0] for d in _handbook_docs(world["org"])] == [aid]
 

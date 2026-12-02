@@ -130,8 +130,9 @@ GitHub; employees get answers from *their* data.
   offered Share / Don't share with the chat's scope (`offer_from_reply`, tried on each of
   their messages until an offer exists: DM and thread messages, read with the asker's
   token; the background model only PICKS which messages answer (`reply_pick.answering`),
-  none = no offer; held only until they decide and re-read on Share). On Share the bot
-  DMs the reviewers (the question only). An EMAIL note links an answer page
+  none = no offer; held only until they decide and re-read on Share; Slack mrkdwn made
+  readable, `answers._readable`). Reviewers hear only through the Handbook bell, never a
+  Slack DM (several admins). An EMAIL note links an answer page
   (`email_reply.py`: the recipient's own session, once per note, no bare link): their answer
   reaches the asker's chat (`reply_text`, the only reply words kept on the turn) and, if
   they share it, goes straight to review. No AI rewrite. Files in the reply (`answer_files.py`) are only
