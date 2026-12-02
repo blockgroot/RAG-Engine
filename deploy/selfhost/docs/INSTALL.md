@@ -5,10 +5,12 @@ This guide takes you from an empty server to signing in to Handbook. After that,
 ## Before you start
 
 **A server**
+
 - Linux with Docker Engine and the Docker Compose plugin (version 2.20 or later). Check with `docker compose version`.
 - At least 2 CPUs, 4 GB of memory and 20 GB of disk. See [Sizing](#sizing) for larger companies.
 
 **A web address**
+
 - A domain or subdomain for Handbook, for example `handbook.yourcompany.com`, with a DNS record pointing at the server.
 - Ports 80 and 443 open to the internet. Handbook gets its HTTPS certificate automatically, and Slack, Notion and Linear must be able to reach it.
 
@@ -44,7 +46,7 @@ handbook/
 
 The installer runs twice, with you filling in the settings in between.
 
-> **`.env` is filled in by your own team.** It holds your API keys, passwords and the secrets that protect your data. We never need it, and nobody outside your company should see it, including us if we help you install.
+> `.env` **is filled in by your own team.** It holds your API keys, passwords and the secrets that protect your data. We never need it, and nobody outside your company should see it, including us if we help you install.
 
 **First run: create the settings file.**
 
@@ -55,7 +57,7 @@ cd handbook
 
 It creates `.env`, readable only by you, with its four secrets already generated, and stops.
 
-**Fill in `.env`.** Open it in any editor (for example `nano .env`) and fill in every value under **"Fill these in"**. The comments above each one say what it is, where to find it, and the choices you have:
+**Fill in** `.env`**.** Open it in any editor (for example `nano .env`) and fill in every value under **"Fill these in"**. The comments above each one say what it is, where to find it, and the choices you have:
 
 | Section | What you enter |
 | --- | --- |
@@ -82,25 +84,24 @@ It checks that nothing required is empty (and names anything that is), then:
 
 If Handbook refuses to start, the installer shows why, for example a wrong API key. Fix it in `.env` and run `./install.sh` again. You can run it again at any time: it applies what is in `.env` and restarts Handbook.
 
-> **Keep a copy of `.env` somewhere safe.** `AUTH_ENCRYPTION_KEYS` protects every connected tool's sign-in. If it is lost, every tool has to be connected again.
+> **Keep a copy of** `.env` **somewhere safe.** `AUTH_ENCRYPTION_KEYS` protects every connected tool's sign-in. If it is lost, every tool has to be connected again.
 
-<details>
-<summary>Installing by hand instead</summary>
+Installing by hand instead
 
 1. `cp .env.example .env` and fill in every value under "Fill these in"; the file explains each one. Set `HANDBOOK_VERSION` to the version in `VERSION`.
 2. Generate the four secrets once:
    ```sh
-   openssl rand -hex 32                              # POSTGRES_PASSWORD, AUTH_JWT_SECRET, UPDATER_TOKEN (once each)
-   openssl rand -base64 32 | tr '+/' '-_'            # AUTH_ENCRYPTION_KEYS
+    openssl rand -hex 32                              # POSTGRES_PASSWORD, AUTH_JWT_SECRET, UPDATER_TOKEN (once each)
+    openssl rand -base64 32 | tr '+/' '-_'            # AUTH_ENCRYPTION_KEYS
    ```
 3. Copy `apps/templates/slack-manifest.yml` and `apps/templates/github-app.html` into `apps/`, replacing `HANDBOOK_DOMAIN` in them with your domain.
 4. Log in to our registry with the username and token we sent you (`docker login ghcr.io`), then run `docker compose up -d`.
 5. Once `api` is healthy, create your company:
    ```sh
-   docker compose exec api python scripts/create_company.py "Your Company" you@yourcompany.com
+    docker compose exec api python scripts/create_company.py "Your Company" you@yourcompany.com
    ```
 
-</details>
+
 
 ## 3. If Handbook does not start
 
@@ -119,6 +120,7 @@ docker compose logs api
 ```
 
 Handbook checks its settings when it starts and stops with a message when something is wrong. Some examples:
+
 - `LLM check: FAILED ...` means the AI model's key or model name is wrong.
 - `Embedding check: FAILED ...` means the embedding model does not fit (see below).
 - A line naming `AUTH_JWT_SECRET` or `AUTH_ENCRYPTION_KEYS` means a generated secret was changed or removed. Put back the value from your copy of `.env`.
@@ -249,6 +251,6 @@ A company's own key under **Model** has its own limits: see [Choosing the AI mod
 
 ## Current limitations
 
-- **Chat file uploads** are kept in Handbook's own database, so they stay on your server and are included in backups. Only the text read from each file is kept, not the original file. To store files with Cloudinary instead, fill in the `CLOUDINARY_*` settings.
+- **Chat file uploads** are kept in Handbook's own database, so they stay on your server and are included in backups. Only the text read from each file is kept, not the original file. To store files with Cloudinary instead, fill in the `CLOUDINARY_`* settings.
 - **Only GitHub.com** is supported, not GitHub Enterprise Server.
 - **Slack, Notion and Linear send live updates over the internet,** so Handbook must be reachable at its public address. Without that, your tools are still synced on a schedule, but the Slack bot cannot answer questions, Agent mode's Slack buttons do nothing, and Ask a friend cannot tell people that a colleague replied.
