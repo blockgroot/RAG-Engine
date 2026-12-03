@@ -5,8 +5,7 @@
 > (13 Oct 2026), after open-ended charts (PR #45) and the chart fixes (PR #50–#52) merged.
 > Brought up to date with `main` at `b4e129c` (13 Nov 2026): everything that was on a branch in
 > §12 has merged; those features are now in §2–§9, labelled **Merged** where no live walkthrough
-> is recorded. Checked again against `main` at `a97991c` (PR #78, 1 Dec 2026) and the open branch
-> `feat/ask-friend-thread-replies` (PR #79) on 2 Dec 2026; what is only on that branch says so.
+> is recorded. Checked again against `main` at `f6b956f` (3 Dec 2026): Ask a friend is fully live.
 > Design reasoning lives in `CLAUDE.md`; decision history in git.
 >
 > **Keep it fresh:** whoever ships, verifies or blocks a feature updates this file in the same
@@ -65,7 +64,7 @@ rights, §11) or on an open pull request (§12).
 | Slack | Ask the bot in channels and DMs; charts as images with a link to the interactive chart | Live |
 | Reports | Scheduled reports by email | Live |
 | Feedback | Thumbs with reasons; automatic documentation-gap list for admins | Live |
-| Ask a friend | Send an unanswered question, with an AI-drafted note, to one colleague; save their reply for everyone after review | Merged (PR #75, #78); reply offers, files and the Colleague answers page on PR #79, not merged |
+| Ask a friend | Send an unanswered question, with an AI-drafted note, to one colleague; save their reply for everyone after review | Live (PR #75, #78, #79 and follow-ups to 2 Dec) |
 | Access | Company and space isolation; per-document access for Drive, Slack, Linear; per-repo for GitHub; charts follow access | Live / staging-verified (§6) |
 | Freshness | Instant updates from Slack, Linear, Notion and Drive, plus an hourly re-check | Live |
 | Security | Prompt-injection defense, link provenance, safety model, encrypted tokens, magic-link sign-in | Live |
@@ -92,7 +91,7 @@ rights, §11) or on an open pull request (§12).
 | Ask in Slack | Channel answers in a thread, reading every tool as the channel's room (only what every member can open; merged 18 Nov, PR #70); DMs answer as the person; charts as PNG images | Live | `tests/test_slack_bot.py`, `tests/test_slack_chart_upload.py` | No thumbs in Slack (gaps are still logged); Slack charts are static images |
 | Scheduled reports | Daily/weekly/monthly, saved in-app, email notification; the list shows each schedule's latest (five schedules, then Show all) and a report page steps through every run with Previous / Next and a date list (30 Nov) | Live | `tests/test_scheduler_*.py`, `tests/test_api_schedulers.py`; emails verified live (30 Sep) | Reports describe current content, not diffs |
 | Feedback and gaps | Thumbs with reasons; refusals logged automatically; grouped by meaning into topics; company topics open from a bell alert (`/admin/feedback`, not in the sidebar), a space's on its page for its owner | Live 15 Oct | `tests/test_feedback.py`, `tests/test_gap_topics.py` | Grouping: embeddings pick candidates (similarity 0.40+), the background model decides; checked on a made-up set, not yet on real questions |
-| Ask a friend | On "No answer found", Handbook drafts a note; you edit it and send it with your question to one colleague, by Slack DM from your own account or email (Reply-To you). A Slack reply shows in the bell; with the colleague's yes and the admin's or space owner's approval, the answer is saved and Handbook answers it directly (§12) | Merged 23 Nov (PR #75) and 1 Dec (PR #78); offer on reply, files and Colleague answers page on PR #79, not merged | `tests/test_ask_friend_*.py` | Web chat only; email replies not tracked; replies watched 7 days; offers expire after 14 days; 20 a day per person; Slack app needs user scopes `im:history`, `files:read` and user event `message.im` |
+| Ask a friend | On "No answer found", Handbook drafts a note; you edit it and send it with your question to one colleague, by Slack DM from your own account or email (Reply-To you). A Slack reply shows in the bell; with the colleague's yes and the admin's or space owner's approval, the answer is saved and Handbook answers it directly (§12) | Live: PR #75 (23 Nov), #78 (1 Dec), #79 and follow-ups (2 Dec) | `tests/test_ask_friend_*.py` | Web chat only; email replies not tracked; replies watched 7 days; offers expire after 14 days; 20 a day per person; Slack app needs user scopes `im:history`, `files:read` and user event `message.im` |
 | Notification bell | Expired or unscoped connections, topics 3+ people couldn't get answered (or 2+ marked wrong) in 14 days, documents the guard leaves out (opening the page itself), Ask a friend ("<colleague> replied" with a link to the reply, checked every minute; a colleague asked to save their answer; suggested answers to review), and self-hosted releases, shown to whoever can fix them; dismiss one or clear all (12 Nov) | Live (gap alerts: 15 Oct) | `tests/test_notifications.py`, `tests/test_gap_topics.py` | A dismissal is kept per browser |
 | Knowledge graph | Who worked on what across tools; one answer can span tools | Live | `tests/test_graph_*.py` | — |
 | Live tool reads | Re-reads a Linear issue, Drive file or Notion page when the question is about current state | Live | `tests/test_live_tools.py`; Notion and Drive verified on staging | Slack reader kept off (Slack's rate tier) |
@@ -465,7 +464,7 @@ on `main`; the shorter entries for each are in §2–§9.
 | Send | To ONE member of the chat's scope: Slack DM from the asker's own account (one-time "Connect Slack", `slack_user`), or email with Reply-To the asker. Private content needs a tick; once per turn; an unknown send is resent only on confirm | `main` (PR #75, #78) |
 | Reply | Slack `message.im` user event, no polling; only the colleague's reply, within 7 days, kept as time + link; bell "<name> replied" | `main` (PR #78) |
 | Save | "Save the answer for everyone" → colleague agrees (`/answers/<id>`, bot DM) → admin or space owner approves (may edit, may replace a close answer) → indexed as provider `handbook` (question, answer, files' text; no "answered by"), searched beside every tool; removable. Declined/rejected text deleted; offers expire after 14 days | `main` (PR #78) |
-| Offer on reply, files, review page | Share / Don't share offered once the colleague's messages answer (thread replies count; the background model picks which messages, never rewrites; "ok" alone is no offer); reviewers are told in the Handbook bell only; an answer from saved answers only is labelled "Colleague answer"; reply files (≤ 3, 10 MB) named until Share, then read for the approver; **Colleague answers** page (`/admin/answers`, `/workspaces/<id>/answers`) replaces the review on "What we couldn't answer" | PR #79, not merged |
+| Offer on reply, files, review page | Share / Don't share offered once the colleague's messages answer (thread replies count; the background model picks which messages, never rewrites; "ok" alone is no offer); reviewers are told in the Handbook bell only; an answer from saved answers only is labelled "Colleague answer"; reply files (≤ 3, 10 MB) named until Share, then read for the approver; **Colleague answers** page (`/admin/answers`, `/workspaces/<id>/answers`) replaces the review on "What we couldn't answer"; an email note's **Answer in Handbook** page | `main` (PR #79, 2 Dec) |
 
 **Slack channels read as the room** (PR #70, merged 18 Nov). A channel reply, chart or Agent draft
 reads every tool, limited to what every member can open; a private repo only when every member's
@@ -579,7 +578,7 @@ graded by Claude Opus, the 61 broad questions: 69% -> 75% correct, right documen
 
 ## 13. Testing & Verification
 
-- **Automated suite:** 245 test modules and about 3,000 test functions (2 Dec, PR #79 branch), before
+- **Automated suite:** 245 test modules and about 3,000 test functions (2 Dec, `main`), before
   parametrized cases expand the collection. CI runs `pytest -m "not network and not live_llm"`. The fast
   golden-set tier ran green on PR #44 before merge.
 - **Evaluation:** golden-set path-firing in CI; nightly RAGAS scoring; Agent mode scenarios and
@@ -607,8 +606,6 @@ graded by Claude Opus, the 61 broad questions: 69% -> 75% correct, right documen
 - **Merged, awaiting a production test:** Linear access rules for private teams; the items
   labelled **Merged** above.
 - **Partially supported:** Notion access is per space, not per page.
-- **On an open pull request:** Ask a friend's offer on reply, files in the reply and the Colleague
-  answers page (PR #79).
 - **Blocked or waiting on an external party:** Notion per-page access (API), Google Groups (admin),
   Linear private teams (Business plan), answer fact-checker (paid host).
 - **Deferred:** tuning Agent mode for smaller models, until it is measured.

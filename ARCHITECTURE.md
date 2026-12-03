@@ -10,8 +10,7 @@
 > This file is the *system reference*. When code and this file disagree, the code wins — keep this updated.
 > **Product status (what is live, tested, blocked, in progress): [PRODUCT_STATUS.md](docs/handbook/PRODUCT_STATUS.md).**
 > A walk through each feature: [current-features.md](docs/handbook/current-features.md).
-> *Last updated: 2 December 2026* (`main` at `a97991c`; Ask a friend parts only on the open
-> branch `feat/ask-friend-thread-replies`, PR #79, say so). §5–§6 and §8–§11 describe the core
+> *Last updated: 3 December 2026* (`main` at `f6b956f`; Ask a friend fully live). §5–§6 and §8–§11 describe the core
 > write and read paths; Agent mode is §6.5, limits §6.4, Ask a friend §6.6; later capabilities are
 > summarised in §7 and §15.
 
@@ -226,7 +225,7 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 | Send | `service`, `deliver`, `slack_link` | `claim_ask_friend` once per turn; Slack DM with the asker's user token (`slack_user`, a company-connected workspace) or email Reply-To the asker; no answer back = `unknown`, resent only on `confirm_resend`; 20 a day |
 | Reply | `replies.py` via `/slack/events` (`message.im` user event) | Only the colleague's message in that DM, after the note, ≤ 7 days, stored as time + permalink |
 | Save | `answers.py`, `ask_friend_answers` | Colleague yes, then admin / space-owner approval (conditional UPDATEs); `index_document` as provider `handbook`, admitted beside any provider pin; removable; offers expire after 14 days |
-| PR #79 (open) | `offer_from_reply`, `answer_files.py` | Offer on reply (threads included); reply files read with `files:read` (3 files, upload cap, 100k chars each); review on `/admin/answers`, `/workspaces/<id>/answers` |
+| Offer and files | `offer_from_reply`, `reply_pick`, `answer_files.py`, `email_reply.py` | Offer on reply (threads included); reply files read with `files:read` (3 files, upload cap, 100k chars each); review on `/admin/answers`, `/workspaces/<id>/answers`; email notes answered on `/reply/<cid>/<turn>` |
 
 ---
 

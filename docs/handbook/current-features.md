@@ -1,6 +1,6 @@
 # Handbook: Current Features and Status
 
-*As of 2 December 2026 · code at* `main` *(`a97991c`), plus branch* `feat/ask-friend-thread-replies` *(PR #79, open) where a section says so*
+*As of 3 December 2026 · code at* `main` *(`f6b956f`)*
 
 Handbook is an AI assistant that answers employees' questions from their company's own tools:
 Notion, Google Drive, Slack, Linear and GitHub. Every answer names its source. When the answer
@@ -44,7 +44,7 @@ tool already lets them see.
 | 29  | Answers worked out from sheet rows                | Row lookup on; worked figures built, switched off                                                                         | `app/doctables/store.py`, `app/insights/table_answers.py`  |
 | 30  | Self-hosted install and Updates                   | Released (0.2.0 to 0.4.1)                                                                                                 | `deploy/selfhost/`, `app/updates/`                         |
 | 31  | Release notes and the new-version pill            | Built, on `main`                                                                                                          | `release-notes/`, `frontend/components/NewVersionPill.tsx` |
-| 32  | Ask a friend                                      | Built, on `main` (PR #75, #78); offer on reply, files and Colleague answers page on PR #79, not merged                  | `app/askfriend/`, `frontend/components/AskFriend.tsx`      |
+| 32  | Ask a friend                                      | Live on `main` (PR #75, #78, #79)                                                                                        | `app/askfriend/`, `frontend/components/AskFriend.tsx`      |
 
 
 ---
@@ -575,8 +575,7 @@ short notice beside the chat modes when a new version is out.
 
 ## 32. Ask a friend
 
-**Status: Built, on `main` (PR #75, #78); rows marked PR #79 are on branch
-`feat/ask-friend-thread-replies`, not merged**
+**Status: Live on `main` (PR #75, #78, #79)**
 
 When the web chat says "No answer found", the person can ask one colleague instead.
 
@@ -585,8 +584,8 @@ When the web chat says "No answer found", the person can ask one colleague inste
 | Draft | Handbook writes a first-person note about the chat (the person's picked model, charged to them); they edit it; their question is added in their own words |
 | Send | To one member of the space (or company): a Slack DM from their own account after a one-time **Connect Slack**, or email with Reply-To them. Anything the colleague can't open needs a tick first |
 | Reply | Slack tells Handbook at once; only "replied, when, link" is kept. The chat and bell show "<name> replied · View in Slack". Watched 7 days; email replies not tracked |
-| Save for everyone | **Save the answer for everyone** → the colleague agrees → an admin (or the space's owner) reviews, may edit, approves. Handbook then answers the next person directly (no "answered by" line). Removable; declined or rejected text is deleted; offers expire after 14 days |
-| PR #79 | The colleague is offered Share / Don't share once their reply answers (only the messages that answer; thread replies count); an email note has an **Answer in Handbook** button: the answer reaches the asker's chat, and sharing it sends it straight to review; reviewers see it in their bell; reply files (PDF, Word, Excel, CSV, text; 3, 10 MB each) are read once they share and saved with the answer; review moves to a **Colleague answers** page |
+| Save for everyone | Once the colleague's reply answers, they are offered Share / Don't share → an admin (or the space's owner) reviews, may edit, approves. Handbook then answers the next person directly (no "answered by" line). Removable; declined or rejected text is deleted; offers expire after 14 days |
+| Details | The colleague is offered Share / Don't share once their reply answers (only the messages that answer; thread replies count); an email note has an **Answer in Handbook** button: the answer reaches the asker's chat, and sharing it sends it straight to review; reviewers see it in their bell; reply files (PDF, Word, Excel, CSV, text; 3, 10 MB each) are read once they share and saved with the answer; review moves to a **Colleague answers** page |
 
 **Limitations:** web chat only; 20 sends a day per person; the Slack app needs user scopes
 `im:history` and `files:read` and the user event `message.im`.

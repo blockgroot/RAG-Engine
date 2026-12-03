@@ -1,245 +1,178 @@
-# Handbook: user guide
+# Handbook user guide
 
-> For Handbook Cloud and self-hosted alike.
+Handbook answers your work questions from your company's tools, such as Notion, Google Drive, Slack, Linear and GitHub. Every answer tells you where it came from. If the answer isn't in your company's tools, Handbook says so instead of guessing.
 
-Handbook answers work questions from your company's tools. Every answer names its source. If the answer isn't there, it says so. You only get answers from what you can already open.
+You only get answers from what you're already allowed to open.
 
-## Sign in
+## Signing in
 
 1. Open your invitation email and press the link.
-2. Next time: enter your work email → **Send sign-in link**.
+2. Next time, enter your work email and press **Send sign-in link**.
 
-Links work once and expire after 10 minutes. No passwords.
+There are no passwords. Each link works once, for 10 minutes. If it doesn't arrive, check your spam folder.
 
-## The four modes
+## Asking a question
 
-Open **Ask**. Pick a mode above the box:
+Type your question in the box, the way you'd ask a colleague.
+
+- **Follow-ups work.** After an answer about leave, you can ask "what about contractors?"
+- **Name a tool** to search only there: "in Slack, what did we decide about the launch date?"
+- **Ask for a summary** of a space or a channel: "summarise everything discussed here".
+
+### Modes
+
+Above the box, choose how Handbook should work:
 
 | Mode | Use it for |
 | --- | --- |
-| **Ask** | A cited answer from your documents |
-| **Deep** | Questions spanning several documents. Reads them in full. **Extra effort** reads many more (slower, uses more allowance). |
-| **Chart** | A chart from your tools and tables |
-| **Agent** | Drafts an action you approve. See [Agent mode](#agent-mode). |
-
-## Asking
-
-- Ask like you'd ask a colleague.
-- Follow-ups work: "what about contractors?"
-- Name a tool to aim the search: "in Slack, what did we decide…".
-- "Summarise everything discussed here" reads a whole space or channel.
-- Outside topics may get one web search, labelled as web. Only your typed words are sent. (Self-hosted: only if your admin turned it on.)
+| **Ask** | Most questions. A short answer with its source. |
+| **Deep** | Questions that need several documents read in full. Slower. **Extra effort** reads even more. |
+| **Chart** | Seeing numbers as a chart. See [Charts](#charts). |
+| **Agent** | Getting something done in a tool, such as filing an issue. See [Agent mode](#agent-mode). |
 
 ### Sources
 
-- **One source:** named once under the answer, with a link.
-- **Several:** small grey numbers after sentences, matched to the list below.
+- **One source** is named once under the answer, with a link.
+- **Several sources** show as small numbers after sentences, matched to the list under the answer.
 
-Open the source when it matters. Documents can be out of date.
+Open the source when it matters. A document can be out of date.
+
+An answer saved from a colleague is labelled **Colleague answer** (see [Ask a friend](#ask-a-friend)).
 
 ### When there's no answer
 
-| You see | Do |
+| You see | What to do |
 | --- | --- |
-| **No answer found** | Rephrase, name the tool, try **Deep**, or **Ask a friend** ([guide](#ask-a-friend)). |
-| "…hasn't been shared with you" | Ask the owner for access in that tool. Handbook names the tool, never the document. |
-| **Link your GitHub account** | **Account → Link GitHub** for private repos. |
-
-Admins are told, without names, when several people can't get an answer on a topic.
+| **No answer found** | Rephrase, name the tool, try **Deep**, or **Ask a friend** |
+| "…hasn't been shared with you" | Ask the document's owner for access in that tool, then ask again |
+| **Link your GitHub account** | Go to **Account → Link GitHub** to get answers about private code |
+| "You've reached today's AI limit" | Wait. It refills during the day, and the ring next to the model menu says when |
 
 ## Charts
 
-Choose **Chart** and describe it: "Linear issues by priority", "commits per week by author".
+Choose **Chart** and describe what you want to see, for example "Linear issues by priority" or "commits per week by author".
 
-- Counts tool activity, tables in your documents, and files you attach.
-- Numbers come from stored data, never from the AI. If it can't check, it refuses and says why.
-- **Table** shows the numbers. **Download PNG**, **Download CSV**.
-- Counts only what you can open.
+- Charts can count activity in your tools, tables inside your documents, and spreadsheets you attach.
+- The numbers are counted from your data, never made up by AI. If Handbook can't count something reliably, it says why instead of drawing a chart.
+- Under the chart: **Table** shows the numbers; **Download PNG** and **Download CSV** save them.
+- A chart only counts what you're allowed to open.
 
 ## Files
 
-Drag in or attach: PDF, Word, Excel, CSV, TSV, text, Markdown, JSON. Up to 10 MB each, 5 per chat. No images.
+Drag a file into the chat or press attach. Handbook answers using your file together with your company's documents.
 
-- Answers use your file and company documents together.
-- Private to you, in that chat.
+- PDF, Word, Excel, CSV, text, Markdown and JSON files, up to 10 MB each and 5 per chat. No images.
+- Your files are private to you and that chat.
 
-## Chats
+## Your chats
 
-- **Recent Chats** in the menu. **⋯** → **Rename**, **Pin to top**, **Delete**.
-- Private to you. Admins can't read them.
-- Deleted automatically 30 days after the last message.
+- Past chats are under **Recent Chats** in the menu. Use **⋯** to rename, pin or delete one.
+- Your chats are private. Admins can't read them.
+- A chat is deleted 30 days after its last message.
 
-## Model menu and usage ring
+## Spaces
 
-- **Answer with** picks the model. Handbook's is the default; your company may add its own.
-- The ring shows today's AI allowance left. When empty, it says when you can ask again.
+A space is a private area for a team, with its own members, tools and chats. Open one from **Spaces**. Inside a space, Handbook answers only from that space's tools.
 
-## Slack bot
+Anyone can create a space with **Spaces → New space**. You become its owner and can invite people and connect tools to it.
 
-Your Slack email must match your Handbook account, or the bot asks you to get an invite.
+## Handbook in Slack
 
-| Where | How | It answers from |
+Your Slack email must be the same as your Handbook email.
+
+| Where | How | Answers from |
 | --- | --- | --- |
-| **DM** | Message **Handbook** directly. Reply comes inline. | Everything **you** can open: the company and your spaces. |
-| **Channel** | Mention `@Handbook`. Reply comes in a thread. | Only what **every** member of the channel can open. |
-| **Thread** | Mention `@Handbook` in the thread. | Same as the channel, plus the thread, read live. |
+| **Direct message** | Message the **Handbook** app | Everything you can open |
+| **Channel** | Mention `@Handbook` in your message. It replies in a thread. | Only what everyone in that channel can open |
+| **Thread** | Mention `@Handbook` in the thread | The same, plus the thread itself |
 
-- **Every question needs the mention** in a channel or thread. Other messages there are never answered.
-- **The channel must be one Handbook reads.** If not, the bot says so. A **private** channel: someone types `/invite @Handbook`, then an admin adds it under **Sources**.
-- **Something left out?** A channel reply says so under it, naming the tool. Ask in a DM for your own access.
-- DMs need Slack connected company-wide. Connected only in spaces: only those spaces' members can DM the bot.
-- No citation numbers or thumbs in Slack. Questions up to 4,000 characters.
-
-**Charts.** Ask to *see* one ("show a chart of issues closed per week"). It comes as an image; if the image can't be posted, the numbers come as text. **Open interactive chart** asks the same question in the web app's Chart mode, as you.
-
-**Agent mode** (if your admin turned it on). Start with `agent`, for example `agent file a Linear issue: login page is slow`. Your admin may also allow plain requests. In a DM it drafts as you; in a channel the card is shown only to you and uses only what every member can open. See [Agent mode](#agent-mode).
-
-**Ask a friend.** A colleague's note reaches you as a Slack DM: just reply. The bot then offers you **Share** / **Don't share**. See [If a colleague asked you](#if-a-colleague-asked-you).
-
-## Personal memory
-
-Things you say about yourself ("I'm in the Bangalore office", "keep it short") may be remembered. You'll see **Remembered · Undo**.
-
-- Only used to understand your questions, never as a source.
-- Web chat only. Manage it under **Account → Personal memory**.
-
-## Feedback
-
-**Was this helpful?** Thumbs up or down. Down asks why: **Incorrect information**, **Out of date**, **Too long / unhelpful**. Your name isn't shown to admins.
-
-## Account
-
-Under **Account**: your name, **Sign-in email**, **Link GitHub**, personal memory, **Slack for Ask a friend**, **Agent** sign-ins.
-
-## Reports
-
-**Reports → New report.** Say what it should cover, where it reads (company or one space), and **Daily**, **Weekly** or **Monthly**. You get an email; reports are under **Delivered reports**. Private to you.
-
-## Please don't
-
-- Paste or upload passwords, keys or sensitive personal data.
-- Treat an answer as newer than its document.
+- In a channel, Handbook only answers messages that mention it.
+- If Handbook doesn't answer in a channel, someone needs to invite it: type `/invite @Handbook`.
+- If a channel answer says something was left out, ask in a direct message to use your own access.
+- To get a chart, ask to see one: "show a chart of issues closed per week". **Open interactive chart** opens it in the web app.
+- To use Agent mode, start your message with `agent`, for example `agent file a Linear issue: login page is slow`.
 
 ## Ask a friend
 
-When Handbook can't answer, ask a colleague who might know. If they agree, their answer is saved so Handbook answers the next person.
+When Handbook can't answer, you can ask a colleague who might know. If they agree, and an admin approves it, their answer is saved so Handbook can answer the next person who asks.
 
-Web chat only (company-wide or in a space).
-
-### If you are asking
-
-#### Send
+### Asking a colleague
 
 1. Under **No answer found**, press **Ask a friend**.
-2. **Send to**: pick one colleague (anyone in the company, or in the space).
-3. **Send by**: **Slack** or **Email**.
-4. **Write message**: Handbook drafts a short note about your chat, in your voice.
-5. Edit it as you like. Your question is added below it, word for word.
-6. **Send**.
+2. Choose one colleague.
+3. Choose **Slack** or **Email**.
+4. Press **Write message**. Handbook writes a short note for you. Change it as you like. Your question is added below it.
+5. Press **Send**.
 
-Up to 20 a day.
+If the note might include something your colleague isn't allowed to open, Handbook asks you to tick a box to confirm before it sends.
 
-#### Slack or email
+**By Slack**, the note is a direct message from your own Slack account. The first time, Handbook asks you to connect Slack. When your colleague replies, you get a notification in the bell, with a link to the conversation in Slack.
 
-| | Slack | Email |
-| --- | --- | --- |
-| Sent as | A DM from **your own** Slack account | An email from Handbook |
-| First time | Press **connect Slack** once, then come back | Nothing |
-| Replies | Noticed for 7 days | Go to your inbox (Reply-To you). Not tracked. |
+**By email**, the note comes from Handbook, and replies go to your own inbox. The email also has an **Answer in Handbook** button. If your colleague answers there, the answer appears straight in your chat.
 
-If **Slack** can't be chosen: **Not in your Slack** or **Slack isn't connected here**. Use email.
+You can send up to 20 a day. To stop sending from your Slack account, go to **Account → Slack for Ask a friend → Disconnect**.
 
-Stop sending from your Slack: **Account → Slack for Ask a friend → Disconnect**.
+### If a colleague asks you
 
-#### Private information
+- **On Slack**, just reply to their message. If your reply answers the question, the Handbook app asks whether you'd like to share it with everyone. It shows exactly what would be saved. Press **Share** or **Don't share**.
+- **By email**, press **Answer in Handbook**, type your answer, then choose **Send and share with everyone** or **Send to them only**. If you reply to the email instead, your answer goes only to them.
 
-If the note may include something from a private document your colleague can't open, you must tick "I approve sending it" before **Send** works.
+A shared answer is checked by an admin (or the space's owner) before Handbook uses it. You have 14 days to decide. If you don't, nothing is saved.
 
-#### When they reply (Slack)
+### What's kept private
 
-- The bell: "*name* replied to your question".
-- In your chat: "*name* replied on Slack · **View in Slack**".
-
-The reply isn't copied into Handbook.
-
-#### Saving the answer for everyone
-
-- **Slack:** nothing to do. Once their reply answers your question, Handbook asks your colleague whether to share it (only the messages that answer, never "ok" or small talk). Your chat then shows **See where it is**.
-- **Email:** the email has an **Answer in Handbook** button. If your colleague answers there, the answer appears in your chat and your bell at once, and they can choose to share it with everyone. A plain email reply goes to your inbox only.
-
-A shared answer is always reviewed by an admin (or the space's owner) before Handbook uses it.
-
-#### If sending failed
-
-| You see | Meaning |
-| --- | --- |
-| **Failed to send.** | Nothing was sent. **Send again** or **Send by email instead**. |
-| "We couldn't confirm the message reached…" | It may have arrived. Ask them before **Send again anyway**. |
-
-### If a colleague asked you
-
-Just reply to their Slack DM. For an email, press **Answer in Handbook**, write your answer, then **Send and share with everyone** or **Send to them only**. (A plain email reply reaches only them.)
-
-On Slack, once your reply answers the question, Handbook's bot asks if you'd like to share it with everyone in the company (or the space). It shows only the messages that answer, as they would be saved.
-
-| Button | Result |
-| --- | --- |
-| **Share** | Goes to an admin (or the space's owner) for review. Your latest reply is used. |
-| **Don't share** | Ends it. Nothing is saved. |
-
-- You can also decide from the bell → **Review**.
-- You have 14 days. Then it expires.
-- Files in your reply (up to 3) are named in the offer. They're read only after you press **Share**.
-
-### Privacy
-
-- **Only the reply is noticed.** Once someone connects Slack, Slack sends Handbook their DMs (it can't send just one). Handbook keeps only that the colleague replied, when, and a link. Everything else is dropped on arrival.
-- **Reply text is read only to offer sharing.** Kept until the colleague decides, at most 14 days. Deleted at once on **Don't share**, **Reject** or **Remove**.
-- **Two yeses.** Used only after the colleague's **Share** and the reviewer's **Add to Handbook**.
-- **Files are read only after Share.**
-- **Space answers stay in the space.**
-- **Nothing is sent until you press Send**, and you can edit every word.
+- Nothing is sent until you press **Send**, and you can edit every word.
+- Handbook only notices your colleague's reply to your note. It ignores your other Slack messages.
+- An answer is saved only after the colleague agrees and an admin approves. If either says no, it's deleted.
+- An answer from a space stays in that space.
 
 ## Agent mode
 
-People ask Handbook to **do** things in their tools: file a Linear issue, open a GitHub issue, post in Slack, write a Notion page, add rows to a Google Sheet. Handbook drafts a card. **Nothing is sent until the person approves it**, with their own account.
+Agent mode does things in your tools for you: file a Linear issue, open a GitHub issue, post in Slack, write a Notion page or add rows to a Google Sheet. It's available once your admin turns it on.
 
-Off until an admin turns it on.
+**Nothing is sent until you approve it**, and it's always sent from your own account.
 
-### Sign in to your tools
+### First time
 
-1. **Account → Agent → Your sign-ins.**
-2. **Sign in** to each tool with your **work** account. Others are refused.
+Go to **Account → Agent → Your sign-ins** and sign in to each tool with your **work** account.
 
-Expired? The bell tells you. Press **Sign in again**.
+### Using it
 
-GitHub: issues and comments only. No code, pull requests or merges.
+1. Choose **Agent** and say what you want in your own words.
+2. Handbook shows a card for each action, saying where it goes and what it will send.
+3. On each card, choose:
 
-### Use it
-
-#### Web chat
-
-1. Choose **Agent**, ask in your own words.
-2. Up to **5** cards per request. Each shows where it goes and what will be sent.
-
-| Button | Does |
+| Button | What it does |
 | --- | --- |
 | **Approve** | Sends it |
-| **Edit** | Change the words (not where it goes) |
-| **Ask for changes** | Handbook reworks it |
+| **Edit** | Change the words yourself |
+| **Ask for changes** | Tell Handbook what to change |
 | **Cancel** | Nothing is sent |
 
-Cards expire after **15 minutes**. Past actions: **Account → Agent → Recent actions**.
+A card expires after 15 minutes. Your past actions are under **Account → Agent → Recent actions**. If a card says "May have gone through", check the tool before trying again.
 
-#### Slack
+## Your account
 
-Start with `agent` in a DM or a channel. See [Slack bot](#slack-bot). Same four buttons.
+Under **Account** you can:
+- change your name or sign-in email
+- link GitHub
+- manage what Handbook remembers about you
+- manage your Slack connection for Ask a friend
+- manage your Agent sign-ins
 
-### Never
+**What Handbook remembers.** Things you say about yourself, like "I'm in the Bangalore office" or "keep answers short", may be remembered to understand your questions better. You'll see **Remembered · Undo**. Manage them under **Account → Personal memory**.
 
-- Nothing runs unattended. Only the asker approves, card by card, before it expires.
-- It sends exactly the approved draft, as you.
-- Private content never goes somewhere public. A wider or unknown audience needs your tick: "I've read the draft and I'm OK sharing it there."
-- Targets and assignees come from your words, a lookup in this request, or the tool's own options. Never from a document.
-- No silent retries. An unclear send says "May have gone through. Check before trying again."
-- At most 100 approved writes per person per hour.
+## Reports
+
+**Reports → New report** sends you a summary by email: **Daily**, **Weekly** or **Monthly**. Say what it should cover and whether it reads the whole company or one space. Past reports are under **Delivered reports**.
+
+## Feedback
+
+Under each answer, press thumbs up or down. If you press down, you can say why. Your name isn't shown to admins.
+
+## Good to know
+
+- Don't paste or upload passwords, keys or sensitive personal data.
+- An answer is only as current as the document it came from.
+- Handbook doesn't use your company's data to train AI models.
+- You can't see a space unless you're a member. Ask its owner to add you.

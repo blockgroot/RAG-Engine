@@ -182,7 +182,7 @@ A space can be created for any team that needs its own private area, such as HR.
 
 - [ ] **Actions** (Agent mode): the company switch is **off** (D10).
 - [ ] **Model** ("Company model and limits"): no company key is connected, so everyone uses Handbook's model. The chat's model menu shows Claude Haiku 5.5 as the default, and no Sonnet.
-- [ ] **Colleague answers** (in the admin menu once the Ask a friend update, PR #79, is released; until then the bell's "suggested answers to review" item opens them): the admin knows that answers saved through Ask a friend wait here for approval (company chats; a space's owner approves its space's from the space page). Nothing is added to Handbook until the colleague agrees and an admin approves.
+- [ ] **Colleague answers** (in the admin menu; the bell's "suggested answers to review" item opens it too): the admin knows that answers saved through Ask a friend wait here for approval (company chats; a space's owner approves its space's from the space page). Nothing is added to Handbook until the colleague agrees and an admin approves.
 - [ ] Scheduled reports: any member can set one up when they need it.
 
 **Turning on Agent mode later**
@@ -269,7 +269,7 @@ A space can be created for any team that needs its own private area, such as HR.
 - [ ] **4.** In Slack, **Basic Information → App Credentials**: copy **Client ID**, **Client Secret** and **Signing Secret** (press **Show** for each secret) into the matching boxes in Handbook → **Save**. The Slack app card shows **Ready**.
 - [ ] **5.** In Slack, **Event Subscriptions → Retry** next to the Request URL. It shows **Verified**.
 - [ ] **6.** Save the three values in Syvora's password manager as "Handbook – Slack app".
-- [ ] **7.** Check the app has what Ask a friend needs: the user scopes `im:history` and `files:read` (**OAuth & Permissions → User Token Scopes**) and the user event `message.im` (**Event Subscriptions → Subscribe to events on behalf of users**). Add any missing, save, reinstall if asked. Without them Ask a friend can't see replies or their files. Apps from step 1 after 1 Dec 2026 have all but `files:read` (added to the template with PR #79).
+- [ ] **7.** Check the app has what Ask a friend needs: the user scopes `im:history` and `files:read` (**OAuth & Permissions → User Token Scopes**) and the user event `message.im` (**Event Subscriptions → Subscribe to events on behalf of users**). Add any missing, save, reinstall if asked. Without them Ask a friend can't see replies or their files. Apps from step 1 after 1 Dec 2026 have all three.
 
 **If something goes wrong**
 

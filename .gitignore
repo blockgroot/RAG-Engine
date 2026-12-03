@@ -42,3 +42,6 @@ evaluation/reports/**
 
 # The Handbook vs Onyx agent benchmark harness: run locally, not shipped.
 evaluation/agentbench2/
+
+# Next.js build output (the app lives in frontend/)
+.next/

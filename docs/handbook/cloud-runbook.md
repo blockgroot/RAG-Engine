@@ -35,7 +35,7 @@ The customer-facing rollout checklist (for example [syvora-rollout-checklist.md]
 - [ ] `AI_COMPANY_DOLLARS_PER_DAY` and `AI_PERSON_DOLLARS_PER_DAY` are set to the budget agreed with the company (defaults $3.30 and $0.50 are trial values).
 - [ ] `AI_TOKEN_LIMITS` fits within the Anthropic account's tokens-per-minute limit for each model (the default lists `claude-haiku-5-5` at 60k/8k per person, 400k/40k per company).
 - [ ] `REQUEST_MAX_MODEL_CALLS` (default 40) is left as is unless a measured question needs more.
-- [ ] Ask a friend: the company's Slack app has user scopes `im:history`, `files:read` and user event `message.im` (rollout checklist, Part 7; `files:read` joins the template with PR #79). `RATE_LIMIT_ASK_FRIEND_PER_DAY` (20) caps sends.
+- [ ] Ask a friend: the company's Slack app has user scopes `im:history`, `files:read` and user event `message.im` (rollout checklist, Part 7). `RATE_LIMIT_ASK_FRIEND_PER_DAY` (20) caps sends.
 - [ ] `CHAT_MAX_CONCURRENT` (default 20) is no higher than the Anthropic and Jina plans serve at once.
 - [ ] `AUTH_ENCRYPTION_KEYS` is in the team's password manager. Without it, every saved tool connection is unreadable after a database restore.
 
