@@ -4,12 +4,10 @@
 > is, how every component works, and how data flows through it — enough for a
 > human or an AI agent to gain full context without reading the whole codebase
 > first. It complements two sibling docs:
-> - **CLAUDE.md** — the constraints. Feature status is `docs/handbook/`.
+> - **CLAUDE.md** — the constraints.
 > - **README.md** — the quickstart.
 >
 > This file is the *system reference*. When code and this file disagree, the code wins — keep this updated.
-> **Product status (what is live, tested, blocked, in progress): [PRODUCT_STATUS.md](docs/handbook/PRODUCT_STATUS.md).**
-> A walk through each feature: [current-features.md](docs/handbook/current-features.md).
 > *Last updated: 3 December 2026* (`main` at `f6b956f`; Ask a friend fully live). §5–§6 and §8–§11 describe the core
 > write and read paths; Agent mode is §6.5, limits §6.4, Ask a friend §6.6; later capabilities are
 > summarised in §7 and §15.
@@ -329,7 +327,7 @@ The **fixed fallback string** lives in ONE place (`RagSettings.fallback_response
 
 ## 12. Configuration reference (env vars)
 
-All read in `app/config/` and imported through `app/config/settings.py`. The annotated list is `.env.example`. Defaults in parentheses are the code defaults; production turns several features on by environment (see PRODUCT_STATUS.md).
+All read in `app/config/` and imported through `app/config/settings.py`. The annotated list is `.env.example`. Defaults in parentheses are the code defaults; production turns several features on by environment.
 
 | Group | Vars |
 |---|---|
@@ -393,7 +391,7 @@ pytest -m "not network and not live_llm"
 | 7 | (A) Formal `PolicyAgent` behind `Agent`; (B) Golden-set evaluation (path-firing tier + RAGAS tier) wired into CI |
 | 8 | (A) Incremental summarization; (B) retrieval reuse (deterministic non-LLM cosine check) + `conversation_last_retrieval` table |
 | 9 | (A) Single interactive `rich` CLI over `PolicyAgent` (retired `ask.py`/`chat.py`); (B) per-organization Notion credentials (`NOTION_TOKEN_<NAME>`, `resolve_token`, no fallback) + `list_organizations` |
-| 10+ | HTTP API + Next.js portal, magic-link auth, OAuth per connector, signup approval, ingestion queue; Drive, Slack, Linear adapters; GitHub live reads; spaces; per-source routing; Ask in Slack; scheduled reports; multi-model + BYOM; automatic sync; charts in Ask; attachments in Cloudinary; feedback and gaps; needs-attention bell; prompt-injection defense; Second Brain (graph, live reads, personal memory); document-level access control; push sync (PR #44, 2026-10-01); inline citations; open-ended charts with document tables, paragraph figures and uploads (PR #45, #50–#52, 2026-10-13). See `docs/handbook/PRODUCT_STATUS.md` and `CLAUDE.md`. |
+| 10+ | HTTP API + Next.js portal, magic-link auth, OAuth per connector, signup approval, ingestion queue; Drive, Slack, Linear adapters; GitHub live reads; spaces; per-source routing; Ask in Slack; scheduled reports; multi-model + BYOM; automatic sync; charts in Ask; attachments in Cloudinary; feedback and gaps; needs-attention bell; prompt-injection defense; Second Brain (graph, live reads, personal memory); document-level access control; push sync (PR #44, 2026-10-01); inline citations; open-ended charts with document tables, paragraph figures and uploads (PR #45, #50–#52, 2026-10-13). See `CLAUDE.md`. |
 | Oct–Nov 2026 | Deep analysis Extra effort (#53, #55); Agent mode (#54), later through MCP only, with Handbook's own Slack and Google MCP servers; identifier masking (#57); `chunks` partitioned per organization with RLS; `halfvec` embeddings (#60); self-hosted images, installer and Updates (0.2.0–0.2.1); rate limits in Redis (#65); each company's own Google and Slack app (#64); sheet rows, table answers and two-sheet comparisons (#66); answer cache removed; company email domain; AI limits in dollars (#67) and tokens a minute per model (#68); injection guard on its own account; chat rename and pin; dismissable notifications; release notes and new-version pill (0.3.0–0.4.1); Slack channels read every tool as the room, GitHub charts by visible repos (#70); production-readiness fixes (#72) and retention upkeep; Claude Haiku only with a usage ring; company limits on its own key and the company models menu; reuse and reshape re-check access and freshness, the answer sees two turns, rewriter guards (#73, #74, #76, #77). |
 | Nov–Dec 2026 | Ask a friend (#75); sent from the asker's own Slack, reply notice, save the answer for everyone (#78); offer on reply, thread replies, files, Colleague answers page (#79, open). |
 
@@ -417,7 +415,7 @@ three-mode grounded prompt, §6.2 step 5).
 
 ## 17. Not built yet
 
-See `docs/handbook/PRODUCT_STATUS.md` for the current list. In short: Notion per-page access
+Notion per-page access
 (no provider API), Google Groups in production (needs a Workspace-admin connection), more
 connectors (Confluence, Jira, Zendesk, Salesforce, SharePoint), NLI proof that a cited sentence is supported (inline citations are built),
 and images in chat.

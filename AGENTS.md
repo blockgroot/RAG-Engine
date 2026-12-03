@@ -3,10 +3,8 @@
 **The project rulebook is [CLAUDE.md](./CLAUDE.md). Read it first.**
 
 It holds the constraints: isolation, grounding, citations, and the gotchas
-that have to stay rules. What is live is
-[docs/handbook/PRODUCT_STATUS.md](docs/handbook/PRODUCT_STATUS.md); a plain walk through each
-feature is [docs/handbook/current-features.md](docs/handbook/current-features.md). How a request
-moves through the system is [ARCHITECTURE.md](ARCHITECTURE.md). This file is not a second copy.
+that have to stay rules. How a request moves through the system is
+[ARCHITECTURE.md](ARCHITECTURE.md). This file is not a second copy.
 
 ## Non-negotiables (the full reasoning is in CLAUDE.md)
 
@@ -50,5 +48,4 @@ moves through the system is [ARCHITECTURE.md](ARCHITECTURE.md). This file is not
   Redis holds rate limits only; there is no answer cache.
 - **Bound every external walk and mark truncation.** A partial result that
   looks complete is the failure that matters.
-- **Update `docs/handbook/PRODUCT_STATUS.md` when a feature ships.** Add a line
-  to CLAUDE.md only when a new constraint appears.
+- **Add a line to CLAUDE.md only when a new constraint appears.**

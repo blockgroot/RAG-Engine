@@ -1,8 +1,7 @@
 # CLAUDE.md — constraints
 
-Standing rules for every change. Feature status and the plain-language walkthrough
-live in `docs/handbook/`. History lives in git. Add a line here only when a new
-**constraint** appears; ship notes go in `docs/handbook/PRODUCT_STATUS.md`.
+Standing rules for every change. History lives in git. Add a line here only when
+a new **constraint** appears.
 
 ## 1. What this is
 
@@ -685,9 +684,6 @@ app/privacy/         identifiers masked before text leaves (LLM, search, guard)
 app/memory/          chats and personal facts
 app/jobs/            ingest queue and automatic sync
 app/db/schema.sql    tables
-docs/handbook/       what is live, and a walk through each feature
 ARCHITECTURE.md      how a request moves through the system
 ```
 
-Product status: `docs/handbook/PRODUCT_STATUS.md`.
-Feature walkthrough: `docs/handbook/current-features.md`.

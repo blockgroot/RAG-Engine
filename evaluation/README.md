@@ -1,8 +1,7 @@
 # Golden-set evaluation (Phase 7)
 
-> This file describes the regression harness, not the product. What Handbook does today is
-> [PRODUCT_STATUS.md](../docs/handbook/PRODUCT_STATUS.md). The cases below still use the original policy
-> corpus so a retrieval or grounding change fails loudly.
+> This file describes the regression harness, not the product. The cases below still use the
+> original policy corpus so a retrieval or grounding change fails loudly.
 
 A small, deliberate regression suite for the **Policy Agent** — a tripwire that
 fails loudly when a change quietly breaks retrieval, grounding, the fallback, the
