@@ -96,7 +96,7 @@ def test_github_may_appear_here_but_only_as_facts():
     """GitHub metrics are allowed (it writes activity_facts rows on a
     facts-only sync path), but no metric may claim a provider we cannot
     actually count -- so every provider named here is one a connector supports."""
-    known = {"notion", "google", "slack", "linear", "github", "forms"}
+    known = {"notion", "google", "slack", "linear", "github"}
     for key, metric in registry.METRICS.items():
         assert metric.provider in known, f"{key} names unknown provider {metric.provider!r}"
 

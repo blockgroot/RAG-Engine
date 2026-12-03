@@ -7,7 +7,6 @@ import { actionsApi } from "./actions";
 import { chatApi } from "./chat";
 import { workspacesApi } from "./workspaces";
 import { reportsApi } from "./reports";
-import { chartsApi } from "./charts";
 
 /** Every endpoint, one object: callers write `api.x()` whichever area x is in. */
 export const api = {
@@ -18,5 +17,4 @@ export const api = {
   ...chatApi,
   ...workspacesApi,
   ...reportsApi,
-  ...chartsApi,
 };

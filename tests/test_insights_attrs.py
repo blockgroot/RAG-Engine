@@ -149,9 +149,9 @@ def test_hints_are_bare_identifiers():
         assert KEY_RE.match(a.key) and a.type in registry.ATTR_TYPES, a
 
 
-def test_sentiment_reads_no_attributes_even_when_offered():
-    metric = registry.get("sentiment_by_theme")
-    fake = (registry.Attr("team", "forms", ("sentiment",), "category", "team"),)
+def test_a_protected_metric_reads_no_attributes_even_when_offered(protected_metric):
+    metric = protected_metric
+    fake = (registry.Attr("team", "survey", ("survey",), "category", "team"),)
     assert query.readable_attrs(metric, fake) == ()
 
 

@@ -1,5 +1,5 @@
 import { request } from "./client";
-import type { ReportDetail, ReportRow, SchedulableConnection, SchedulerRecord, SchedulerSpace, SetupChatMessage, SetupChatResponse } from "./types";
+import type { ReportDetail, ReportRow, SchedulableConnection, SchedulerRecord, SchedulerSpace } from "./types";
 
 export const reportsApi = {
   // Scheduled reports: scoped server-side to the caller's own user_id.
@@ -42,10 +42,4 @@ export const reportsApi = {
     request<{ runs: { id: string; created_at: string }[]; truncated: boolean }>(
       `/schedulers/reports/${reportId}/runs`,
     ),
-  /** Send the whole conversation each turn — the endpoint is stateless. */
-  schedulerSetupChat: (messages: SetupChatMessage[]) =>
-    request<SetupChatResponse>("/schedulers/setup-chat", {
-      method: "POST",
-      body: JSON.stringify({ messages }),
-    }),
 };

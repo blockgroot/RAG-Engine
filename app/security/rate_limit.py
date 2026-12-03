@@ -2,7 +2,7 @@
 
 * Every API call: the person's request bucket, or the IP's when signed out
   (``limit_request``, a dependency on every router a person calls).
-* A question, which costs the model (chat, Agent, charts, scheduler setup,
+* A question, which costs the model (chat, Agent, charts,
   Slack): the person's question bucket AND their company's, taken together
   (``limit_question``). The company's grows with its members: every company
   shares one AI account, and per-person limits alone let a large company use
@@ -95,7 +95,7 @@ def question_decision(
     Slack, which answers in the thread instead of with an HTTP status.
     """
     settings = settings or RateLimitSettings.from_env()
-    # Routes that answer in this context (charts, scheduler setup, Slack) are
+    # Routes that answer in this context (charts, Slack) are
     # charged to this person; streams set it again where they answer.
     charge_to(user_id, org_id)
     if billing_of(model) == COMPANY:

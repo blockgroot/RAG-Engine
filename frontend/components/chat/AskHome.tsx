@@ -19,7 +19,6 @@ export const SOURCE_GLYPH: Record<string, BrandName> = {
   slack: "slack",
   linear: "linear",
   github: "github",
-  forms: "forms",
 };
 
 /** "claude-haiku-5-5" → "Haiku 5.5"; anything else is shown as it came. */

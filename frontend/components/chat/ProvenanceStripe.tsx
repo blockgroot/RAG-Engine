@@ -50,7 +50,6 @@ const AGENT_NAMES: Record<string, string> = {
   linear: "Linear agent",
   notion: "Notion agent",
   google: "Drive agent",
-  forms: "Forms",
   insights: "Charts",
   handbook: "Saved from Ask a friend",
   // `attachment` deliberately absent: the label says it all.

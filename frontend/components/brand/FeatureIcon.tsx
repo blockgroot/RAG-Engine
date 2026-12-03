@@ -2,7 +2,6 @@ export type FeatureIconName =
   | "document"
   | "chart"
   | "schedule"
-  | "sentiment"
   | "model"
   | "workspace"
   | "secure"
@@ -16,7 +15,6 @@ const ICONS: Record<FeatureIconName, string> = {
   document: "description",
   chart: "bar_chart",
   schedule: "schedule",
-  sentiment: "forum",
   model: "auto_awesome",
   workspace: "widgets",
   secure: "shield",

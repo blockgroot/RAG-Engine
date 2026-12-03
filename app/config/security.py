@@ -181,7 +181,7 @@ class RateLimitSettings:
     enabled: bool = True
     redis_url: str | None = None
     # Token buckets: BURST at once, refilled at PER_MINUTE. A question (chat,
-    # Agent, charts, scheduler setup, Slack) costs the model.
+    # Agent, charts, Slack) costs the model.
     questions_per_minute: float = 10.0
     question_burst: int = 5
     # The company's bucket is sized by its members, so one large company cannot

@@ -644,29 +644,8 @@ BEGIN
 END $$;
 ALTER TABLE conversation_attachments DROP COLUMN IF EXISTS content;
 
--- A chart a member kept: personal `(org_id, user_id)`, never shared. Stores
--- the SPEC, so it stays current (unlike `scheduler_reports`, a snapshot).
-CREATE TABLE IF NOT EXISTS insight_pins (
-    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    user_id      UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE,
-    metric       TEXT NOT NULL,
-    group_by     TEXT,
-    period       TEXT NOT NULL,
-    title        TEXT NOT NULL,
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_insight_pins_owner
-    ON insight_pins (org_id, user_id, created_at DESC);
--- Pinning twice is a no-op. Partial indexes: NULL workspace_id = the company.
-CREATE UNIQUE INDEX IF NOT EXISTS uq_insight_pins_org
-    ON insight_pins (org_id, user_id, metric, period, coalesce(group_by, ''))
-    WHERE workspace_id IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS uq_insight_pins_space
-    ON insight_pins (org_id, user_id, workspace_id, metric, period,
-                     coalesce(group_by, ''))
-    WHERE workspace_id IS NOT NULL;
+-- Pinned charts had no screen left to use them; dropped with their routes.
+DROP TABLE IF EXISTS insight_pins;
 
 -- Gaps grouped by MEANING (`app/feedback/topics.py`). A topic is its first
 -- question and embedding; later questions join the nearest in the same scope.

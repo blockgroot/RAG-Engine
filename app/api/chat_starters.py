@@ -16,7 +16,6 @@ from .deps import (
 )
 from .suggestions import (
     build_combined_suggestions,
-    build_forms_suggestions,
     build_github_suggestions,
     build_linear_suggestions,
     build_policy_suggestions,
@@ -24,37 +23,6 @@ from .suggestions import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _may_chart_sentiment(
-    org_id: str, workspace_id: str | None, session: SessionClaims
-) -> bool:
-    """Whether to offer survey-sentiment chips.
-
-    Needs Forms reading on, surveys selected in this scope (an allow-list), and
-    `may_see_metric`, so a chip never leads to a revealing refusal.
-    """
-    try:
-        from ..auth import get_connection_config
-        from ..config.settings import GoogleSettings
-        from ..insights import registry
-        from ..insights.scopes import may_see_metric
-
-        if not GoogleSettings.from_env().forms_enabled:
-            return False
-        config = get_connection_config(org_id, "google", workspace_id=workspace_id) or {}
-        if not (config.get("form_ids") or []):
-            return False
-        return may_see_metric(
-            registry.get("sentiment_by_theme"),
-            role=session.role,
-            workspace_id=workspace_id,
-            org_id=org_id,
-            user_id=session.user_id,
-        )
-    except Exception:  # noqa: BLE001 - chips are a convenience, never a 500
-        logger.debug("Suggestions: sentiment gate check failed", exc_info=True)
-        return False
 
 
 def _combined_suggestions(
@@ -111,10 +79,6 @@ def _combined_suggestions(
         # no source_provider); otherwise they would duplicate the per-provider chips.
         _try("policy", lambda: _document_titles_for_scope(org_id, workspace_id, acl), _docs)
 
-    # Survey sentiment only for someone allowed to see it. Not a Deep starter: it is a chart.
-    if _may_chart_sentiment(org_id, workspace_id, session):
-        _try("forms", lambda: None, lambda _, deep: [] if deep else build_forms_suggestions())
-
     questions = build_combined_suggestions(per_provider, workspace=in_space)
     deep_questions = build_combined_suggestions(per_provider_deep, workspace=in_space)
     # Which connector each chip came from, so the empty state can show its logo.
@@ -149,7 +113,7 @@ MIN_CHART_STARTERS = 3
 
 #: Order sources take turns in, documents first: their tables are the data a
 #: person is least likely to know can be charted.
-_STARTER_SOURCES = ("notion", "google", "slack", "linear", "github", "forms")
+_STARTER_SOURCES = ("notion", "google", "slack", "linear", "github")
 
 
 def _starter_label(label: str) -> str:

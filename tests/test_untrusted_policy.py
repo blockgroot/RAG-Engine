@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 from app.ingestion.contextualize import _build_prompt as contextualize_prompt
-from app.insights import sentiment
 from app.insights.resolve import _prompt as resolve_prompt
 from app.insights.resolve import _route_prompt
 from app.rag import prompts
@@ -47,7 +46,6 @@ def _built_prompts() -> dict[str, str]:
         "audit": prompts.build_audit_prompt("q?", [ATTACK], "draft"),
         "contextualize": contextualize_prompt(ATTACK, ATTACK),
         "contextualize_questions": contextualize_prompt(ATTACK, ATTACK, hypothetical_questions=True),
-        "sentiment": sentiment._PROMPT.format(text=ATTACK),
         "scheduler_report": build_scheduler_report_prompt(
             "summarise", ActivityDigest(text=ATTACK), "slack"
         ),

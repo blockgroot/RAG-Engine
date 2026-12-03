@@ -307,7 +307,6 @@ _UNAVAILABLE_VALUE = {
     "google": "files created or edited in Drive",
     "slack": "conversation volume by channel",
     "linear": "tasks completed, cycle time and where work sits",
-    "forms": "survey sentiment by topic",
 }
 
 
@@ -559,7 +558,6 @@ _CONNECTOR_NAMES = {
     "slack": "Slack (channels and threads)",
     "linear": "Linear (issues, projects, teams)",
     "github": "GitHub (repositories, commits, pull requests)",
-    "forms": "Google Forms (survey responses)",
 }
 
 
@@ -1078,7 +1076,7 @@ def classify_question(
 
     ``offer_github=False`` is Chart mode: no live code read. ``tables`` are
     those the asker may open, ranked by the caller. ``fail_open`` (chat): a
-    dead LLM must not refuse a policy question; ``/insights/ask`` refuses.
+    dead LLM must not refuse a policy question; ``fail_open=False`` refuses.
     """
     metrics = _available(providers)
     # Already ranked by meaning and capped by the caller (routing), which
@@ -1656,7 +1654,7 @@ def _honour_breakdown(intent: AskIntent, question: str, reply: str, fields) -> A
         return intent
     metric = registry.METRICS.get(spec.metric)
     if metric is None or metric.chart == "diverging_bar":
-        return intent  # sentiment is drawn by topic, never as a trend
+        return intent  # a diverging bar is drawn by its fixed breakdown, never as a trend
     asked = _squashed(question)
     quote = _squashed(_breakdown_words(reply) or "")
     if quote and quote in asked:
@@ -1686,18 +1684,6 @@ def parse_live(reply: str) -> bool | None:
         return None
     value = data.get("live") if isinstance(data, dict) else None
     return value if isinstance(value, bool) else None
-
-
-def resolve_question(question: str, *, providers: list[str], llm=None) -> ChartSpec:
-    """Turn a question into a validated ``ChartSpec``, or raise ``CannotChart``.
-    For ``POST /insights/ask``; chat uses ``classify_question`` so a document
-    question falls through to RAG."""
-    intent = classify_question(
-        question, providers=providers, llm=llm, fail_open=False
-    )
-    if intent.kind == "chart" and intent.spec is not None:
-        return intent.spec
-    raise CannotChart(intent.message or _refusal(_available(providers)))
 
 
 def _parse_intent(

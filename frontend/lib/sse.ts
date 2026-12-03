@@ -21,7 +21,6 @@ export interface ChatDonePayload {
     | "linear"
     | "notion"
     | "google"
-    | "forms"
     | "none";
   citations?: { content: string; reference: string; score: number | null }[];
   resolved_question: string | null;
@@ -41,7 +40,6 @@ export interface ChatDonePayload {
     | "linear"
     | "notion"
     | "google"
-    | "forms"
     | "insights";
   /** Filenames that were in this prompt. Present only when the asker had files
    *  attached; the pill names them instead of claiming the routed source. */

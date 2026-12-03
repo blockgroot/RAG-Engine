@@ -1,5 +1,5 @@
 import { request } from "./client";
-import type { ConnectionConfigResponse, ConnectionRecord, ConnectorApp, DriveFolder, FormsSelection, GapTopic, GitHubScopeResponse, JobRecord, LinearTeam, MemberRecord, ModelPreset, OrgLimits, OrgModel, SlackChannel, SyncChanges, UpdateInfo, UpdateProgress } from "./types";
+import type { ConnectionConfigResponse, ConnectionRecord, ConnectorApp, DriveFolder, GapTopic, GitHubScopeResponse, JobRecord, LinearTeam, MemberRecord, ModelPreset, OrgLimits, OrgModel, SlackChannel, SyncChanges, UpdateInfo, UpdateProgress } from "./types";
 
 export const adminApi = {
   listMembers: () => request<MemberRecord[]>("/admin/members"),
@@ -11,10 +11,6 @@ export const adminApi = {
         body: JSON.stringify({ email }),
       }
     ),
-  revokeMemberSessions: (userId: string) =>
-    request<{ status: string; user_id: string }>(`/admin/members/${userId}/revoke-sessions`, {
-      method: "POST",
-    }),
   promoteMember: (userId: string) =>
     request<{ id: string; email: string; role: string }>(`/admin/members/${userId}/promote`, {
       method: "POST",
@@ -39,8 +35,6 @@ export const adminApi = {
       method: "PUT",
       body: JSON.stringify(keys),
     }),
-  getConnectionConfig: (connectionId: string) =>
-    request<ConnectionConfigResponse>(`/admin/connections/${connectionId}/config`),
   searchConnectionDriveFolders: (connectionId: string, q: string) =>
     request<{ folders: DriveFolder[] }>(
       `/admin/connections/${connectionId}/drive-folders?q=${encodeURIComponent(q)}`
@@ -72,28 +66,6 @@ export const adminApi = {
         ? `/workspaces/${workspaceId}/connections/${connectionId}/config`
         : `/admin/connections/${connectionId}/config`,
       { method: "PUT", body: JSON.stringify({ team_ids: teamIds }) }
-    ),
-  // Forms sentiment. `enabled` (GOOGLE_FORMS_ENABLED) is reported, not 404'd,
-  // so the picker can say it is off.
-  listConnectionForms: (connectionId: string) =>
-    request<FormsSelection>(`/admin/connections/${connectionId}/forms`),
-  setConnectionForms: (connectionId: string, formIds: string[]) =>
-    request<{ selected: string[] }>(`/admin/connections/${connectionId}/forms`, {
-      method: "PUT",
-      body: JSON.stringify({ form_ids: formIds }),
-    }),
-  listWorkspaceConnectionForms: (workspaceId: string, connectionId: string) =>
-    request<FormsSelection>(
-      `/workspaces/${workspaceId}/connections/${connectionId}/forms`
-    ),
-  setWorkspaceConnectionForms: (
-    workspaceId: string,
-    connectionId: string,
-    formIds: string[]
-  ) =>
-    request<{ selected: string[] }>(
-      `/workspaces/${workspaceId}/connections/${connectionId}/forms`,
-      { method: "PUT", body: JSON.stringify({ form_ids: formIds }) }
     ),
   getOrgModel: () => request<{ model: OrgModel | null }>("/admin/llm-model"),
   getUpdates: () => request<UpdateInfo>("/admin/updates"),

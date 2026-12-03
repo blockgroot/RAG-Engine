@@ -69,11 +69,9 @@ def test_revoked_session_rejected(admin_org):
     assert c.get("/admin/members", cookies=admin_cookies).status_code == 200
     assert c.get("/admin/members", cookies={"session": member_token}).status_code == 403
 
-    revoke = c.post(
-        f"/admin/members/{member.id}/revoke-sessions",
-        cookies=admin_cookies,
-    )
-    assert revoke.status_code == 200
+    # Demoting an admin revokes every session they hold.
+    assert c.post(f"/admin/members/{member.id}/promote", cookies=admin_cookies).status_code == 200
+    assert c.post(f"/admin/members/{member.id}/demote", cookies=admin_cookies).status_code == 200
 
     assert c.get("/admin/members", cookies={"session": member_token}).status_code == 401
 

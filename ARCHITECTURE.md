@@ -52,7 +52,7 @@ A **multi-tenant Retrieval-Augmented Generation (RAG) platform for company Q&A o
 | Vector DB | **Postgres + pgvector** (0.8+) | `halfvec(1024)` with an HNSW cosine index; `chunks` partitioned per organization with row-level security; connection pooling. Also holds jobs, graph, facts, memory. |
 | Reranker | **`BAAI/bge-reranker-v2-m3`** | Local cross-encoder, or a remote backend. Default candidate pool is **40**, then `RAG_TOP_K` (5). |
 | Rate limits | Token buckets (`app/ratelimit/`) | In Redis (Valkey, `volatile-lru`) when `REDIS_URL` is set, else per process. Redis holds rate limits only. |
-| Sources | Notion, Google Drive, Slack, Linear (indexed); GitHub (live, never embedded); Google Forms (sentiment labels only) | One `SourceAdapter` per indexed source. GitHub and Forms are not adapters. |
+| Sources | Notion, Google Drive, Slack, Linear (indexed); GitHub (live, never embedded) | One `SourceAdapter` per indexed source. GitHub and Forms are not adapters. |
 | Access | Document sharing captured at sync | Drive per file, Slack per private channel, Linear per private team, GitHub per private repo. Notion is per space. One SQL predicate (`security/visibility.py`). |
 | Web search | **DuckDuckGo** via `ddgs` (keyless) | Tavily is the documented production swap |
 | Files | Cloudinary | Chat uploads: original bytes and extracted text as private authenticated assets; with no Cloudinary keys uploads are off |
@@ -285,7 +285,7 @@ The full column list lives in `schema.sql` and in CLAUDE.md §6. The groups that
 | Connectors | `oauth_connections` (encrypted tokens, `source_config`), `org_connector_apps` (each company's own Google and Slack app), `drive_watch_channels`, `github_install_pending` |
 | Corpus | `documents` (`doc_is_public`, `doc_viewers`, `source_meta`), `chunks` (`halfvec(1024)`, generated `content_tsv`, injection score; one partition per organization in schema `chunk_partitions`) |
 | Ask | `conversations` (personal: `user_id`; `title`, `pinned_at`), `conversation_turns` (`cited`, `chart`, `meta` incl. Ask a friend state), `conversation_last_retrieval`, `conversation_attachments` (metadata only), `user_memory`, `ask_friend_answers` |
-| Charts & graph | `activity_facts`, `insight_pins`, `doc_tables`, `doc_table_rows`, `doc_text_queue` (read marker), `kg_entities`, `kg_edges`, `kg_evidence`, `person_identities` |
+| Charts & graph | `activity_facts`, `doc_tables`, `doc_table_rows`, `doc_text_queue` (read marker), `kg_entities`, `kg_edges`, `kg_evidence`, `person_identities` |
 | Agent mode | `action_policies`, `actions`, `act_runs`, `mcp_servers`, `user_connections` (also Ask a friend's `slack_user` sign-in) |
 | Ops | `ingestion_jobs`, `schedulers`, `scheduler_reports`, `feedback_and_gaps`, `gap_topics`, `live_tool_calls`, `update_notices`, `slack_event_receipts`, `storage_deletions`, `deployment_secrets`, `org_ai_limits`, `schema_marks` (one-time data fixes) |
 

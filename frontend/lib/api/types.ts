@@ -398,9 +398,6 @@ export interface ConnectionSourceConfig {
   /** Linear: the teams this connection reads. */
   team_ids?: string[];
   team_names?: Record<string, string>;
-  /** Google Forms allow-list for survey sentiment. Empty = read nothing. */
-  form_ids?: string[];
-  form_titles?: Record<string, string>;
 }
 
 export interface SlackChannel {
@@ -457,18 +454,6 @@ export interface ConnectorApp {
   /** Slack only: the app template, and a link that opens Slack with it filled in. */
   manifest?: string;
   create_url?: string;
-}
-
-export interface GoogleForm {
-  id: string;
-  title: string;
-}
-
-export interface FormsSelection {
-  /** GOOGLE_FORMS_ENABLED on the server. False = nothing to pick yet. */
-  enabled: boolean;
-  forms: GoogleForm[];
-  selected: string[];
 }
 
 /** Files whose sharing Google will not report, so they cannot be indexed.
@@ -641,18 +626,6 @@ export interface SchedulerSpace {
   connected: string[];
 }
 
-/** One setup turn: `done: false` shows `reply`; `done: true` means the report exists. */
-export interface SetupChatResponse {
-  done: boolean;
-  reply?: string;
-  scheduler?: SchedulerRecord;
-}
-
-export interface SetupChatMessage {
-  role: "user" | "assistant";
-  content: string;
-}
-
 export interface OrgModel {
   model: string;
   label: string;
@@ -700,17 +673,8 @@ export interface ModelChoice {
 }
 
 // ---------------------------------------------------------------------------
-// Insights (the Visualizations section)
+// Charts drawn in chat
 // ---------------------------------------------------------------------------
-
-export type InsightScope = {
-  /** null is the company, mirroring `workspace_id IS NULL` server-side. */
-  id: string | null;
-  name: string;
-  providers: string[];
-  /** Which of those can be charted yet, so "connected, no charts" is visible. */
-  chartable: string[];
-};
 
 export type InsightPanel = {
   id: string;
@@ -759,40 +723,6 @@ export type InsightPanel = {
     url?: string | null;
     attrs?: Record<string, unknown>;
   }[];
-};
-
-export type InsightDashboard = {
-  scope: string | null;
-  scope_name: string;
-  period: string;
-  window_days: number;
-  panels: InsightPanel[];
-};
-
-export type InsightAskResult =
-  /** "I can't chart that, here is what I can" is an ANSWER, not an error -
-   *  which is why the failure case is a 200 with a message. */
-  | { charted: false; message: string }
-  | {
-      charted: true;
-      spec: { metric: string; group_by: string | null; period: string };
-      panel: InsightPanel;
-    };
-
-export type InsightPin = {
-  id: string;
-  scope: string | null;
-  metric: string;
-  group_by: string | null;
-  period: string;
-  title: string;
-};
-
-export type ConnectorFreshness = {
-  provider: string;
-  last_sync_at: string | null;
-  needs_reauth: boolean;
-  chartable: boolean;
 };
 
 export type Release = {

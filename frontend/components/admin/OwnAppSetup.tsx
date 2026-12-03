@@ -56,7 +56,7 @@ function googleSteps(app: ConnectorApp): Step[] {
       links: [{ href: "https://console.cloud.google.com/projectcreate", label: "Open Google Cloud" }],
     },
     {
-      title: "Turn on four Google services",
+      title: "Turn on three Google services",
       body: (
         <p>
           Open each one, check the project at the top says <b>Handbook</b>, and press <b>Enable</b>.
@@ -66,7 +66,6 @@ function googleSteps(app: ConnectorApp): Step[] {
         { href: "https://console.cloud.google.com/apis/library/drive.googleapis.com", label: "Drive" },
         { href: "https://console.cloud.google.com/apis/library/docs.googleapis.com", label: "Docs" },
         { href: "https://console.cloud.google.com/apis/library/sheets.googleapis.com", label: "Sheets" },
-        { href: "https://console.cloud.google.com/apis/library/forms.googleapis.com", label: "Forms" },
       ],
     },
     {

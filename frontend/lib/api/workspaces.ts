@@ -31,11 +31,6 @@ export const workspacesApi = {
       `/workspaces/${workspaceId}/members/${userId}`,
       { method: "DELETE" }
     ),
-  resendWorkspaceInvite: (workspaceId: string, userId: string) =>
-    request<{ status: string; email: string }>(
-      `/workspaces/${workspaceId}/members/${userId}/resend-invite`,
-      { method: "POST" }
-    ),
   listWorkspaceConnections: (workspaceId: string) =>
     request<ConnectionRecord[]>(`/workspaces/${workspaceId}/connections`),
   searchWorkspaceConnectionDriveFolders: (workspaceId: string, connectionId: string, q: string) =>

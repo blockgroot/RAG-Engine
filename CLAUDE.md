@@ -506,9 +506,8 @@ dropped, never 100%. Off, the question check's prompt is unchanged. An unparseab
 cell is absent from a sum, never zero. A trend draws every period from "measured since"
 (or the window, if later) to now, a quiet one at zero; never a period before the
 data begins, which is unknown, not zero (`insights_agent._fill_gaps`). `points: null` means the panel failed; `[]`
-means it ran and was empty. There is no `space` dimension. Sentiment is
-owners-only with a floor of 5, admits no split/filter/measure, and Forms
-responses are never indexed.
+means it ran and was empty. There is no `space` dimension. A protected metric
+(`min_group_count`, `owners_only`, `series_by`) admits no split/filter/measure.
 
 **Runtime.** Import heavy libraries inside functions. Chunking uses the heuristic
 counter, not the BGE tokenizer. `CHUNK_MAX_CHARS=4000`. The browser calls this
@@ -614,7 +613,7 @@ first one kept wins.
 **Rate limits.** Token buckets (`app/ratelimit/`), in Redis when `REDIS_URL` is
 set, else per process. Which buckets a request takes is `security/rate_limit.py`
 only: every router a person calls takes `limit_request`; a question (chat, Agent,
-charts, scheduler setup, Slack) takes the person's AND the company's bucket in
+charts, Slack) takes the person's AND the company's bucket in
 one step; sending an email takes `limit_email`. Slack, webhooks and the
 MCP host are not limited. Chat answers being written at once are places
 (`take_place`, leased so a dead server's free themselves): a person's own cap is

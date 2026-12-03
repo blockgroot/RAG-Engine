@@ -33,7 +33,7 @@ Needs a `@syvora.com` Workspace account that can create Cloud projects.
 
 - [ ] Handbook: **Sources → Your company's apps → Google app → Set up**. Keep this page open; it has every value to copy.
 - [ ] `console.cloud.google.com/projectcreate` → project **Handbook**.
-- [ ] Enable **Drive**, **Docs**, **Sheets** and **Forms** APIs (links in Handbook).
+- [ ] Enable **Drive**, **Docs** and **Sheets** APIs (links in Handbook).
 - [ ] **Google Auth Platform → Get started**: name **Handbook**, **Audience: Internal**, your email → **Create**.
 - [ ] **Clients → Create client** → **Web application** → add **both** redirect URIs from Handbook → **Create**.
 - [ ] Paste **Client ID** and **Client secret** into Handbook → **Save**. Card shows **Ready**.

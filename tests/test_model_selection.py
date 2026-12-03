@@ -374,12 +374,9 @@ def test_machinery_call_sites_pin_the_default_model():
         )
 
 
-def test_ingestion_and_setup_chat_use_the_unrouted_aux_provider():
-    """Neither may follow a member's pick, and both are guaranteed structurally.
-
-    Ingest contextualization must write one corpus with one model; the setup
-    chat is slot-filling, not prose.
-    """
+def test_ingestion_uses_the_unrouted_aux_provider():
+    """Ingest contextualization must write one corpus with one model, so it
+    never follows a member's pick, guaranteed structurally."""
     import inspect
 
     import app.ingestion.pipeline as ingest

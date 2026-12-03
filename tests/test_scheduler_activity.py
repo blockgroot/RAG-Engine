@@ -446,13 +446,3 @@ def test_the_first_run_looks_back_further_than_its_cadence():
     assert window_start(ran) == ran.last_run_at
 
 
-def test_the_setup_chat_tool_offers_every_frequency():
-    """The chat-driven setup path validates against FREQUENCIES, so a cadence
-    absent from the tool enum can be created by the form but never by chat."""
-    from app.schedulers.prompts import CREATE_SCHEDULER_TOOL
-    from app.schedulers.store import FREQUENCIES
-
-    enum = CREATE_SCHEDULER_TOOL["function"]["parameters"]["properties"]["frequency"][
-        "enum"
-    ]
-    assert set(enum) == set(FREQUENCIES)

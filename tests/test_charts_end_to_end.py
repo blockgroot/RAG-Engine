@@ -286,7 +286,7 @@ def _specs(seeded, metric):
     del chart
 
 
-METRICS = [m for m in registry.METRICS.values() if m.key != "sentiment_by_theme"]
+METRICS = list(registry.METRICS.values())
 
 
 @pytest.mark.parametrize("metric", METRICS, ids=lambda m: m.key)
@@ -338,8 +338,8 @@ def test_a_trend_has_every_period_from_its_first_item(seeded):
     assert all((b - a).days == 7 for a, b in zip(weeks, weeks[1:])), buckets
 
 
-def test_forms_sentiment_keeps_its_floor(seeded):
-    """Owners only, floor of 5 per theme: a theme with fewer responses is
+def test_a_protected_metric_keeps_its_floor(seeded, protected_metric):
+    """Owners only, floor of 5 per topic: a topic with fewer responses is
     never drawn, however it is split."""
     now = seeded["now"]
     with get_connection() as conn:
@@ -347,14 +347,14 @@ def test_forms_sentiment_keeps_its_floor(seeded):
             for i in range(n):
                 conn.execute(
                     "INSERT INTO activity_facts (org_id, provider, kind, subject, state, "
-                    "occurred_at, external_id) VALUES (%s, 'forms', 'sentiment', %s, %s, %s, %s)",
+                    "occurred_at, external_id) VALUES (%s, 'survey', 'survey', %s, %s, %s, %s)",
                     (seeded["org"], theme, ("positive", "negative")[i % 2],
                      now - timedelta(days=i), uuid.uuid4().hex),
                 )
         conn.commit()
     response = InsightsAgent().answer(
         "e2e", seeded["org"], viewer=SANA, user_id="u", role="admin",
-        spec=ChartSpec(metric="sentiment_by_theme", group_by="subject",
+        spec=ChartSpec(metric=protected_metric.key, group_by="subject",
                        period="quarter", chart="diverging_bar"),
     )
     assert response.chart is not None, response.answer
@@ -362,7 +362,7 @@ def test_forms_sentiment_keeps_its_floor(seeded):
     assert groups == {"Pay"}
     member = InsightsAgent().answer(
         "e2e", seeded["org"], viewer=SANA, user_id="u", role="member",
-        spec=ChartSpec(metric="sentiment_by_theme", group_by="subject",
+        spec=ChartSpec(metric=protected_metric.key, group_by="subject",
                        period="quarter", chart="diverging_bar"),
     )
     assert member.chart is None

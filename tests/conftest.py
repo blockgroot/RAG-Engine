@@ -312,3 +312,19 @@ def quiet_shared_queues():
     if jobs or runs:
         pytest.skip(f"shared queue busy ({jobs} job(s), {runs} due run(s) not ours); "
                     "these tests would take them")
+
+
+@pytest.fixture
+def protected_metric(monkeypatch):
+    """A metric carrying every anonymity guard (floor, owners only, a fixed
+    second grouping), registered for one test. No production metric uses the
+    guards today; this keeps them tested for the next one that does."""
+    from app.insights import registry
+
+    metric = registry.Metric(
+        key="test_protected", provider="survey", label="Responses by topic",
+        chart="diverging_bar", kind="survey", dims=("subject",),
+        series_by="state", unit="responses", min_group_count=5, owners_only=True,
+    )
+    monkeypatch.setitem(registry.METRICS, metric.key, metric)
+    return metric

@@ -39,7 +39,6 @@ from . import feedback as feedback_router
 from . import slack_events as slack_events_router
 from . import webhooks as webhooks_router
 from . import orgs as orgs_router
-from . import insights as insights_router
 from . import schedulers as schedulers_router
 from . import workspaces as workspaces_router
 from . import updates as updates_router
@@ -249,7 +248,6 @@ def create_app() -> FastAPI:
         feedback_router,
         workspaces_router,
         schedulers_router,
-        insights_router,
         notifications_router,
         account_router,
         actions_router,
@@ -257,7 +255,7 @@ def create_app() -> FastAPI:
         ask_friend_router,
     ):
         app.include_router(router.router, dependencies=[Depends(limit_request)])
-    # Not a person: the cron tick, our MCP servers and signed webhooks.
+    # Not a person: our MCP servers and signed webhooks.
     # Per-IP limits would drop real events.
     app.include_router(mcp_host_router.router)
     app.include_router(slack_act_router.router)

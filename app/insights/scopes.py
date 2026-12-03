@@ -35,16 +35,6 @@ def may_see_metric(metric, *, role: str, workspace_id: str | None, org_id: str, 
 
 
 @dataclass(frozen=True)
-class Scope:
-    """One thing the scope picker can offer. ``id`` is ``None`` for the
-    company, as ``workspace_id IS NULL`` everywhere else."""
-
-    id: str | None
-    name: str
-    providers: list[str]
-
-
-@dataclass(frozen=True)
 class Freshness:
     """One connector's currency. ``needs_reauth`` is separate: auto-sync skips a
     dead token, so "last synced 6 days ago" would invite waiting forever."""
@@ -52,47 +42,6 @@ class Freshness:
     provider: str
     last_sync_at: datetime | None
     needs_reauth: bool
-
-
-def member_scopes(org_id: str, user_id: str) -> list[Scope]:
-    """The company, plus every space this member belongs to. A space with
-    nothing connected is kept (empty ``providers``) so it does not vanish."""
-    try:
-        with get_connection() as conn:
-            org_providers = [
-                row[0] for row in conn.execute(
-                    """
-                    SELECT DISTINCT provider FROM oauth_connections
-                     WHERE org_id = %s AND workspace_id IS NULL
-                     ORDER BY provider
-                    """,
-                    (org_id,),
-                ).fetchall()
-            ]
-            # The join is the boundary: a space this user is not a member of
-            # produces no row at all.
-            rows = conn.execute(
-                """
-                SELECT w.id::text, w.name, c.provider
-                  FROM workspaces w
-                  JOIN workspace_members wm
-                    ON wm.workspace_id = w.id AND wm.user_id = %s
-                  LEFT JOIN oauth_connections c ON c.workspace_id = w.id
-                 WHERE w.org_id = %s
-                 ORDER BY w.name, c.provider
-                """,
-                (user_id, org_id),
-            ).fetchall()
-    except Exception as exc:  # noqa: BLE001
-        raise ProviderError("insights: could not resolve scopes", cause=exc) from exc
-
-    spaces: dict[str, Scope] = {}
-    for space_id, name, provider in rows:
-        scope = spaces.setdefault(space_id, Scope(space_id, name, []))
-        if provider and provider not in scope.providers:
-            scope.providers.append(provider)
-
-    return [Scope(None, "The company", org_providers), *spaces.values()]
 
 
 def freshness(

@@ -81,14 +81,14 @@ class Metric:
     #: upstream filter, an item cap), say so here -- a partial chart that looks
     #: complete is the failure that matters.
     caveat: str = ""
-    #: Suppress any group with fewer facts: what makes an anonymous survey
-    #: anonymous. Applied in SQL (HAVING), so no call site can show the rows.
+    #: Suppress any group with fewer facts, so a small group cannot identify
+    #: people. Applied in SQL (HAVING), so no call site can show the rows.
     min_group_count: int = 0
-    #: A fixed second grouping for two-dimension charts (diverging bar: topic
-    #: BY sentiment). Whitelisted through ``DIMENSIONS``; never caller text.
+    #: A fixed second grouping for two-dimension charts (a diverging bar).
+    #: Whitelisted through ``DIMENSIONS``; never caller text.
     series_by: str = ""
-    #: Org admins and space owners only: for metrics reading people's opinions,
-    #: a different claim about colleagues than a page count.
+    #: Org admins and space owners only: for metrics about people that are a
+    #: different claim about colleagues than a page count.
     owners_only: bool = False
 
 
@@ -107,7 +107,6 @@ SUBJECT_LABELS = {
     "slack": "channel",
     "linear": "team",
     "github": "repository",
-    "forms": "topic",
 }
 
 
@@ -300,39 +299,6 @@ _add(Metric(
     dims=("subject", "actor"),
     unit="conversations",
     caveat=_SLACK_CAP,
-))
-
-# ---------------------------------------------------------------------------
-# Google Forms sentiment: the one metric whose numbers begin with an LLM. Each
-# response is classified once in the background; the label is then counted in
-# SQL. `min_group_count=5` (in SQL) and `owners_only` keep people
-# unidentifiable. No single company-wide score: one number invites managing it.
-# ---------------------------------------------------------------------------
-
-#: Below this, a bucket can identify individuals. Five is not tuned -- it is
-#: the conventional floor for reporting survey data, and it is a floor rather
-#: than a default because raising it is safe and lowering it is not.
-SENTIMENT_MIN_RESPONSES = 5
-
-_add(Metric(
-    key="sentiment_by_theme",
-    provider="forms",
-    label="How people feel, by topic",
-    # Diverging stacked bar: neutral centred, positive right, negative left,
-    # so the lean is readable across many topics at once. The standard for
-    # Likert data, and the only shape where every topic shares a baseline.
-    chart="diverging_bar",
-    kind="sentiment",
-    dims=("subject",),
-    series_by="state",
-    unit="responses",
-    min_group_count=SENTIMENT_MIN_RESPONSES,
-    owners_only=True,
-    caveat=(
-        f"Topics with fewer than {SENTIMENT_MIN_RESPONSES} responses are "
-        "hidden so nobody can be identified. Each response is classified by a "
-        "model, so read the shape, not the exact counts."
-    ),
 ))
 
 # Not here yet: `doc_staleness` and `open_pr_age` need the latest fact per
