@@ -340,7 +340,7 @@ def test_slack_refreshes_channel_labels_before_reading(store, org, monkeypatch):
 
     called: list[tuple] = []
     monkeypatch.setattr(
-        activity_slack_utils := __import__(
+        __import__(
             "app.sources.slack_utils", fromlist=["refresh_channel_names"]
         ),
         "refresh_channel_names",

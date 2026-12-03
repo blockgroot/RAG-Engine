@@ -164,7 +164,7 @@ GitHub; employees get answers from *their* data.
   The link is `documents.source_uri` from sync (Notion page, Drive file, Slack
   thread, Linear issue), http(s) only, never a URL the model wrote.
 - The web chat shows **one source as a single line under the answer**. Two or more
-  sources keep a gray superscript plus that list (`frontend/components/AnswerText.tsx`).
+  sources keep a gray superscript plus that list (`frontend/components/chat/AnswerText.tsx`).
   The `cited` list is stored on the turn and sent again when that chat is opened.
   So is the chart (`conversation_turns.chart`), as drawn: a snapshot, not a spec,
   so a reopened chart never disagrees with the answer beside it.
@@ -641,7 +641,7 @@ An answer on the company's OWN key (Admin > Model) is never checked against or c
 
 **Also hold.** The answer prompt sees the last `MEMORY_ANSWER_TURNS` (2) turns, after CONTEXT, fenced, never evidence, old markers removed; an earlier ANSWER is shown only while every document it cited is readable, in scope and unchanged, else the question alone (`pipeline._shown_turns`). Reusing the last turn (its passages, or its answer reshaped for "shorter" / "as a table", `rag/reshape.py`) re-checks first that every source is still the asker's to read, in scope, and not re-synced since; any doubt searches fresh. A reshape adds no fact, link or citation the old answer lacked. GitHub embeds nothing. A live read runs after the gate, at most two
 items, and withholds the indexed copy only on not-found or permission. The "live" chip is shown only for a
-live read the answer cites (`api/chat.py::_shown_live`). Personal
+live read the answer cites (`api/chat_stream.py::_shown_live`). Personal
 memory is written only from the asker's own question, is never evidence, and is
 web chat only. A confirmed email change keeps the old address as an alias.
 `GOOGLE_GROUPS_ENABLED` stays off unless the connecting account is a Workspace

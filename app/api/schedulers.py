@@ -7,7 +7,6 @@ the session, so nobody touches another person's schedulers.
 
 from __future__ import annotations
 
-import re
 
 import json
 import logging

@@ -485,12 +485,6 @@ class LinearAdapter(SourceAdapter):
             meta=_issue_meta(issue),
         )
 
-    def get_last_modified(self, external_id: str) -> datetime | None:
-        issue = self._query(_ISSUE_QUERY, {"id": external_id})["issue"]
-        if issue is None:
-            raise SourceError(f"Linear issue {external_id} not found or not accessible")
-        return _parse_dt(issue["updatedAt"])
-
 
 def validate_linear_teams(token: str, team_ids: list[str]) -> dict:
     """The picked teams as a connection's config: ``{team_ids, team_names}``.

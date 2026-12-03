@@ -936,57 +936,6 @@ def test_a_date_breakdown_stays_the_axis_wherever_its_column_sits():
     assert (pick.group_by, pick.split_by) == (_col(ref, "Closed"), _col(ref, "Region"))
 
 
-@requires_db
-def test_a_table_stored_with_five_samples_is_resampled_from_its_rows(org):
-    """Tables indexed before 2026-11 kept five values per category column, and
-    "Won" was not among a Stage column's. The one-time fix in schema.sql
-    re-reads them from the stored rows; this runs that exact statement."""
-    from pathlib import Path
-
-    sql = Path(__file__).resolve().parents[1].joinpath("app/db/schema.sql").read_text()
-    statement = sql.split("-- category_samples_twelve:begin")[1].split(
-        "-- category_samples_twelve:end")[0]
-    _sheet(org, ["sana@acme.test"])
-    with get_connection() as conn:
-        (table_id, columns), = conn.execute(
-            "SELECT id, columns FROM doc_tables WHERE org_id = %s", (org,)).fetchall()
-        stage = next(c for c in columns if c["name"] == "Stage")
-        assert stage["samples"] == ["Lost", "New", "Won"]
-        stage["samples"] = ["Lost", "New"]  # what an old ingest kept
-        conn.execute("UPDATE doc_tables SET columns = %s::jsonb WHERE id = %s",
-                     (json.dumps(columns), table_id))
-        conn.execute(statement)
-        (after,), = conn.execute("SELECT columns FROM doc_tables WHERE id = %s",
-                                 (table_id,)).fetchall()
-        conn.commit()
-    assert next(c for c in after if c["name"] == "Stage")["samples"] == ["Lost", "New", "Won"]
-    # Every other column is as it was, in order.
-    assert [c["key"] for c in after] == [c["key"] for c in columns]
-
-
-@requires_db
-def test_a_date_column_stored_without_its_span_gets_it_from_its_rows(org):
-    from pathlib import Path
-
-    sql = Path(__file__).resolve().parents[1].joinpath("app/db/schema.sql").read_text()
-    statement = sql.split("-- date_column_span:begin")[1].split("-- date_column_span:end")[0]
-    _sheet(org, ["sana@acme.test"])
-    with get_connection() as conn:
-        (table_id, columns), = conn.execute(
-            "SELECT id, columns FROM doc_tables WHERE org_id = %s", (org,)).fetchall()
-        created = next(c for c in columns if c["name"] == "Created")
-        span = (created.pop("first"), created.pop("last"))  # what an old ingest kept
-        conn.execute("UPDATE doc_tables SET columns = %s::jsonb WHERE id = %s",
-                     (json.dumps(columns), table_id))
-        conn.execute(statement)
-        (after,), = conn.execute("SELECT columns FROM doc_tables WHERE id = %s",
-                                 (table_id,)).fetchall()
-        conn.commit()
-    fixed = next(c for c in after if c["name"] == "Created")
-    assert (fixed["first"], fixed["last"]) == span
-    assert [c["key"] for c in after] == [c["key"] for c in columns]
-
-
 def test_a_named_row_reaches_the_reranker_when_sub_questions_crowd_fusion(monkeypatch):
     """Staging, Sonnet: "who does Rohan Mehta report to, and what is their
     email?" was split in two; every sheet description came back from each
@@ -1190,7 +1139,7 @@ def test_a_lookup_phrase_is_every_whole_word_stretch_of_the_question():
 def test_a_counted_answer_over_several_periods_states_the_total():
     from types import SimpleNamespace
 
-    from app.api.chat import _counted_answer
+    from app.api.chat_stream import _counted_answer
 
     chart = {"measure": "count", "unit": "", "points": [
         {"bucket": "2026-10-01", "group": None, "series": None, "value": 102.0},

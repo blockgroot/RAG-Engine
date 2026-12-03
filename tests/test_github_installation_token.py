@@ -20,7 +20,6 @@ import pytest
 
 from app.auth import OAuthTokens, save_connection, set_connection_config
 from app.auth.credentials import get_live_connection_token
-from app.core.exceptions import ConfigurationError
 from app.security import encrypt  # noqa: F401  (ensures the module imports cleanly)
 
 from .conftest import requires_db

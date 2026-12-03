@@ -321,7 +321,7 @@ def test_chunks_at_drops_chunks_written_after_unchanged_since():
     before that write hides them and after it keeps them."""
     import os
     import uuid
-    from datetime import datetime, timedelta, timezone
+    from datetime import timedelta
 
     import pytest
 

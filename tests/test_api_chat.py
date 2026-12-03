@@ -97,8 +97,8 @@ def client_and_session(store, org_cleanup, monkeypatch):
     workspace = _fake_workspace_agent(org_id, memory=memory)
     # Chat loads agents lazily via get_* (no FastAPI Depends) — monkeypatch so
     # tests never construct the real embedding/reranker singletons.
-    monkeypatch.setattr("app.api.chat.get_policy_agent", lambda: policy)
-    monkeypatch.setattr("app.api.chat.get_workspace_agent", lambda: workspace)
+    monkeypatch.setattr("app.api.chat_stream.get_policy_agent", lambda: policy)
+    monkeypatch.setattr("app.api.chat_stream.get_workspace_agent", lambda: workspace)
     monkeypatch.setattr("app.agent.routing._try_question_route", lambda *a, **k: None)
 
     client = TestClient(app)
@@ -226,7 +226,7 @@ def test_chat_stream_emits_error_event_when_llm_is_rate_limited(client_and_sessi
                 "LLM API error: Error code: 429 - All models exhausted"
             )
 
-    monkeypatch.setattr("app.api.chat.get_policy_agent", lambda: _BoomAgent())
+    monkeypatch.setattr("app.api.chat_stream.get_policy_agent", lambda: _BoomAgent())
 
     response = client.post(
         "/chat/stream",
@@ -245,7 +245,7 @@ def test_chat_stream_emits_error_event_when_llm_is_rate_limited(client_and_sessi
 
 
 def test_user_facing_llm_error_detects_exhausted_routes():
-    from app.api.chat import _user_facing_llm_error
+    from app.api.chat_stream import _user_facing_llm_error
     from app.core.exceptions import LLMProviderError
 
     msg = _user_facing_llm_error(
@@ -417,7 +417,7 @@ def test_an_absurdly_long_question_is_rejected_before_it_reaches_the_embedder(
     INPUT_TOKEN_LIMIT_EXCEEDED from the embedding endpoint, which would surface
     here as an opaque 500 mid-stream rather than something the user can act on.
     """
-    from app.api.chat import MAX_QUESTION_CHARS
+    from app.api.chat_stream import MAX_QUESTION_CHARS
 
     client, cookies, _org_id, _ = client_and_session
     response = client.post(
@@ -527,7 +527,7 @@ def test_suggestions_from_connected_sources(client_and_session, store):
 
 
 def test_word_chunks_keeps_trailing_whitespace():
-    from app.api.chat import _word_chunks
+    from app.api.chat_stream import _word_chunks
 
     assert list(_word_chunks("Hello world. ")) == ["Hello ", "world. "]
     assert list(_word_chunks("")) == []
@@ -568,7 +568,7 @@ def test_a_visual_question_streams_a_chart_not_rag(client_and_session, monkeypat
         "measured_since": None,
     }
     monkeypatch.setattr(
-        "app.api.chat.choose_agent",
+        "app.api.chat_stream.choose_agent",
         lambda *a, **k: RoutingDecision("insights", "chart", chart_spec=spec),
     )
 
@@ -588,7 +588,7 @@ def test_a_visual_question_streams_a_chart_not_rag(client_and_session, monkeypat
             list(chunks)
             return response
 
-    monkeypatch.setattr("app.api.chat.get_insights_agent", lambda: _FakeInsights())
+    monkeypatch.setattr("app.api.chat_stream.get_insights_agent", lambda: _FakeInsights())
 
     response = client.post(
         "/chat/stream",
@@ -622,7 +622,7 @@ def test_a_chart_intent_that_cannot_chart_does_not_fall_through_to_rag(
 
     client, cookies, org_id, _ = client_and_session
     monkeypatch.setattr(
-        "app.api.chat.choose_agent",
+        "app.api.chat_stream.choose_agent",
         lambda *a, **k: RoutingDecision(
             "insights",
             "chart-refuse",
@@ -632,7 +632,7 @@ def test_a_chart_intent_that_cannot_chart_does_not_fall_through_to_rag(
             ),
         ),
     )
-    monkeypatch.setattr("app.api.chat.get_insights_agent", InsightsAgent)
+    monkeypatch.setattr("app.api.chat_stream.get_insights_agent", InsightsAgent)
 
     response = client.post(
         "/chat/stream",
@@ -655,7 +655,7 @@ def test_a_chart_asked_in_normal_ask_points_to_chart_mode(client_and_session, mo
 
     client, cookies, _, _ = client_and_session
     monkeypatch.setattr(
-        "app.api.chat.choose_agent",
+        "app.api.chat_stream.choose_agent",
         lambda *a, **k: RoutingDecision("insights", "chart-mode-off", chart_refusal=CHART_MODE_HINT),
     )
     response = client.post("/chat/stream", json={"question": "show me PRs as a graph"},
@@ -679,17 +679,17 @@ def _reshape_setup(monkeypatch, rewritten):
 
     last = ConversationTurnRow(0, "What is the leave policy?", "25 days [1].", None,
                                [{"n": 1, "document_id": "d"}], None, {"source": "notion"})
-    monkeypatch.setattr("app.api.chat.choose_agent", choose)
-    monkeypatch.setattr("app.api.chat._last_turn", lambda *a, **k: last)
-    monkeypatch.setattr("app.api.chat.reshape_answers.reshapeable", lambda *a, **k: True)
-    monkeypatch.setattr("app.api.chat.reshape_answers.reshape", lambda *a, **k: rewritten)
+    monkeypatch.setattr("app.api.chat_stream.choose_agent", choose)
+    monkeypatch.setattr("app.api.chat_stream._last_turn", lambda *a, **k: last)
+    monkeypatch.setattr("app.api.chat_stream.reshape_answers.reshapeable", lambda *a, **k: True)
+    monkeypatch.setattr("app.api.chat_stream.reshape_answers.reshape", lambda *a, **k: rewritten)
     return calls
 
 
 def test_a_reshape_answers_from_the_last_turn_without_searching(client_and_session, monkeypatch):
     client, cookies, _, _ = client_and_session
     calls = _reshape_setup(monkeypatch, ("Short: 25 days [1].", [{"n": 1, "document_id": "d"}]))
-    monkeypatch.setattr("app.api.chat._invoke_with_plan",
+    monkeypatch.setattr("app.api.chat_stream._invoke_with_plan",
                         lambda *a, **k: pytest.fail("a reshape must not search"))
     response = client.post("/chat/stream", json={"question": "make it shorter"}, cookies=cookies)
     done = json.loads([d for e, d in _parse_sse(response.text) if e == "done"][0])
@@ -719,7 +719,7 @@ def test_chart_mode_reaches_routing(client_and_session, monkeypatch):
         seen.update(k)
         return RoutingDecision("insights", "chart-refuse", chart_refusal="no")
 
-    monkeypatch.setattr("app.api.chat.choose_agent", choose)
+    monkeypatch.setattr("app.api.chat_stream.choose_agent", choose)
     client.post("/chat/stream", json={"question": "PRs by label", "mode": "chart"},
                 cookies=cookies)
     assert seen["chart_mode"] is True
@@ -727,12 +727,12 @@ def test_chart_mode_reaches_routing(client_and_session, monkeypatch):
 
 def test_the_done_event_labels_the_saved_turn(monkeypatch):
     """A reopened chat draws the pill from what the turn kept."""
-    from app.api import chat
+    from app.api import chat_stream
 
     seen = {}
-    monkeypatch.setattr(chat.conversation_store, "set_last_turn_meta",
+    monkeypatch.setattr(chat_stream.conversation_store, "set_last_turn_meta",
                         lambda cid, q, meta: seen.update(cid=cid, q=q, meta=meta))
-    event = chat._done_event("conv-1", "what is the leave policy?",
+    event = chat_stream._done_event("conv-1", "what is the leave policy?",
                              {"source": "notion", "agent": "notion", "citations": [{}]})
     assert event.startswith("event: done")
     assert seen == {"cid": "conv-1", "q": "what is the leave policy?",
@@ -740,20 +740,20 @@ def test_the_done_event_labels_the_saved_turn(monkeypatch):
 
 
 def test_a_failed_label_never_costs_the_answer(monkeypatch):
-    from app.api import chat
+    from app.api import chat_stream
 
     def boom(*a, **k):
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(chat.conversation_store, "set_last_turn_meta", boom)
-    assert chat._done_event("conv-1", "q", {"source": "none"}).startswith("event: done")
+    monkeypatch.setattr(chat_stream.conversation_store, "set_last_turn_meta", boom)
+    assert chat_stream._done_event("conv-1", "q", {"source": "none"}).startswith("event: done")
 
 
 def test_live_is_claimed_only_for_a_read_the_answer_cites():
     """"Notion · live" showed beside an answer whose sources were all Slack."""
     from types import SimpleNamespace
 
-    from app.api.chat import _shown_live
+    from app.api.chat_stream import _shown_live
 
     reads = [{"provider": "notion", "fetched_at": "t1", "document_id": "n1"},
              {"provider": "linear", "fetched_at": "t2", "document_id": "l1"},
@@ -768,7 +768,7 @@ def test_live_is_claimed_only_for_a_read_the_answer_cites():
 def test_chart_starters_come_from_what_the_scope_can_chart():
     """Never page copy: a metric's own label, by a field the data holds, or
     over time, each naming a chart type no earlier starter used."""
-    from app.api.chat import chart_starters
+    from app.api.chat_starters import chart_starters
     from app.insights import registry
 
     priority = next(a for a in registry.ATTRS if a.key == "priority_label")
@@ -784,7 +784,7 @@ def test_chart_starters_cover_each_source_and_its_document_tables():
     """Document tables are offered by their own columns and page title, a
     metric with nothing recorded is not offered, and every source gets a turn
     before any repeats."""
-    from app.api.chat import chart_starters
+    from app.api.chat_starters import chart_starters
     from app.doctables.store import TableRef
     from app.insights import registry
 
@@ -818,7 +818,7 @@ def test_chart_starters_cover_each_source_and_its_document_tables():
 def test_chart_starters_show_three_when_a_scope_has_two_things():
     """A space with one table and one metric still shows three starters: a
     source is asked for again in a chart type no earlier starter used."""
-    from app.api.chat import chart_starters
+    from app.api.chat_starters import chart_starters
     from app.doctables.store import TableRef
     from app.insights import registry
 

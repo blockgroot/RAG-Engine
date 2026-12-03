@@ -1,6 +1,6 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 /**
  * Admin-only: which Handbook version this copy runs, and what is newer.
  *
@@ -10,8 +10,8 @@ import { PageLoader } from "@/components/PageLoader";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { useMe } from "@/lib/useMe";
 import { ApiError, api, type Release, type UpdateInfo, type UpdateProgress } from "@/lib/api";
 

@@ -157,37 +157,6 @@ class GitHubAppProvider(OAuthProvider):
             str(installation_id),
         )
 
-    def exchange_code_resolve_installation(
-        self,
-        code: str,
-        *,
-        prefer_user_account: bool = False,
-    ) -> tuple[OAuthTokens, str] | None:
-        """Exchange ``code`` and pick one of the user's installations.
-
-        For tests and offline callers; the HTTP callback uses the chooser instead.
-        ``prefer_user_account=True`` (space connect) prefers a User install over an
-        Organization one.
-        """
-        access_token, refresh_token, expires_at, installations = (
-            self.exchange_code_list_installations(code)
-        )
-        if not installations:
-            return None
-
-        chosen = self._pick_installation(
-            installations, prefer_user_account=prefer_user_account
-        )
-        if chosen is None:
-            return None
-
-        return self.tokens_for_installation(
-            access_token,
-            str(chosen.get("id")),
-            refresh_token=refresh_token,
-            expires_at=expires_at,
-        )
-
     def refresh(self, refresh_token: str) -> OAuthTokens:
         """Refresh the user token (repo reads use installation tokens, never refreshed)."""
         try:
@@ -227,24 +196,6 @@ class GitHubAppProvider(OAuthProvider):
         Reads ``/user`` once and discards the token: linking needs proof, not access.
         """
         return self._user(self._user_access_token(self._post_token_exchange(code)))
-
-    def exchange_user_code(self, code: str) -> tuple[OAuthTokens, str, str | None]:
-        """The person's own user-to-server token, kept, for Agent mode.
-
-        Returns ``(tokens, login, display_name)``; it expires in eight hours with a
-        single-use refresh token.
-        """
-        payload = self._post_token_exchange(code)
-        token = self._user_access_token(payload)
-        login, name = self._user(token)
-        tokens = OAuthTokens(
-            access_token=token,
-            refresh_token=payload.get("refresh_token"),
-            expires_at=compute_expires_at(payload.get("expires_in")),
-            external_workspace_id=login,
-            external_workspace_name=name,
-        )
-        return tokens, login, name
 
     @staticmethod
     def _user_access_token(payload: dict) -> str:
@@ -316,27 +267,6 @@ class GitHubAppProvider(OAuthProvider):
             ) from exc
         return list(response.json().get("installations", []) or [])
 
-    @staticmethod
-    def _pick_installation(
-        installations: list[dict], *, prefer_user_account: bool
-    ) -> dict | None:
-        if not installations:
-            return None
-        preferred_type = "User" if prefer_user_account else "Organization"
-        for installation in installations:
-            account = installation.get("account") or {}
-            if account.get("type") == preferred_type:
-                return installation
-
-        if prefer_user_account:
-            # A space connect means "my personal GitHub": falling back to an Organization
-            # install exposed the company org, so return None and send them to install.
-            return None
-
-        # Org-wide connect: prefer an Organization installation but accept any,
-        # since a small company may only ever have a User-account install.
-        return installations[0]
-
     def _verify_installation(
         self, user_access_token: str, installation_id: str
     ) -> tuple[str, str | None]:
@@ -362,4 +292,3 @@ class GitHubAppProvider(OAuthProvider):
             "account that authorized this connection. Reconnect from the "
             "organization you intend to link."
         )
-

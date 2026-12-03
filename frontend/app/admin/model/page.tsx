@@ -10,11 +10,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
-import { PageLoader } from "@/components/PageLoader";
-import { Icon, IconInput, ModelChips, ProviderGrid, TypedModelIds } from "@/components/ModelSetup";
-import { ProviderLogo } from "@/components/ProviderPicker";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
+import { PageLoader } from "@/components/shell/PageLoader";
+import { Icon, IconInput, ModelChips, ProviderGrid, TypedModelIds } from "@/components/admin/ModelSetup";
+import { ProviderLogo } from "@/components/admin/ProviderPicker";
 import { useMe } from "@/lib/useMe";
 import { ApiError, api, type ModelPreset, type OrgLimits, type OrgModel } from "@/lib/api";
 

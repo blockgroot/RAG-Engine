@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
-import { PageLoader } from "@/components/PageLoader";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { ApiError, api, type AskFriendReplyPage } from "@/lib/api";
 import { useMe } from "@/lib/useMe";
 

@@ -11,7 +11,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from app.auth import ROLE_ADMIN, create_admin
+from app.auth import create_admin
 from app.db.connection import get_connection
 
 from .conftest import requires_db
@@ -588,7 +588,6 @@ def test_workspace_oauth_callback_saves_connection_scoped_to_workspace(
     client, store, org_cleanup, monkeypatch
 ):
     """Full authorize -> callback roundtrip for a workspace connect flow."""
-    from app.auth import create_session_token
     from app.auth.oauth_state import create_state
     from app.workspaces import create_workspace
 

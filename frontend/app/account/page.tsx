@@ -1,17 +1,17 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { clearMeCache, useMe } from "@/lib/useMe";
 import { ApiError, LinkedIdentities, LinkedIdentity, api } from "@/lib/api";
-import { ActPanel } from "@/components/ActPanel";
-import { MemoryPanel } from "@/components/MemoryPanel";
-import { SignInEmailPanel } from "@/components/SignInEmailPanel";
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
-import { spaceStyle } from "@/components/SpaceMark";
+import { ActPanel } from "@/components/account/ActPanel";
+import { MemoryPanel } from "@/components/account/MemoryPanel";
+import { SignInEmailPanel } from "@/components/account/SignInEmailPanel";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
+import { spaceStyle } from "@/components/brand/SpaceMark";
 
 const TOOL_NAMES: Record<string, string> = {
   github: "GitHub",

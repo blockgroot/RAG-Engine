@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 
-from app.api import chat
+from app.api import chat_stream
 from app.config.settings import RateLimitSettings
 
 TOKEN = "event: token\ndata: \"hi\"\n\n"
@@ -27,7 +27,7 @@ def _settings(n: int, wait: float = 0.05, per_person: int = 0) -> RateLimitSetti
 
 
 def _slot(settings: RateLimitSettings, user: str = "u1"):
-    return chat._in_a_slot(_answer(), settings, user)
+    return chat_stream._in_a_slot(_answer(), settings, user)
 
 
 async def _collect(stream) -> list[str]:

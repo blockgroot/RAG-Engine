@@ -123,12 +123,12 @@ def test_an_old_row_offers_its_one_model():
 
 
 def test_a_model_that_cannot_do_this_mode_says_pick_another():
-    from app.api import actions, chat
+    from app.api import actions, chat_stream
 
     tools = LLMProviderError("Error code: 400 - tools are not supported for this model")
-    assert "Pick another model" in chat._user_facing_llm_error(tools)
+    assert "Pick another model" in chat_stream._user_facing_llm_error(tools)
     assert actions._model_down(tools) == actions._NO_TOOLS
-    assert "couldn't reach" in chat._user_facing_llm_error(LLMProviderError("Error code: 500 - boom"))
+    assert "couldn't reach" in chat_stream._user_facing_llm_error(LLMProviderError("Error code: 500 - boom"))
 
 
 def test_the_model_page_routes_exist():

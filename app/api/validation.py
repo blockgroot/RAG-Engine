@@ -8,7 +8,7 @@ escape via ``html.escape``, and Python's ``EmailMessage`` refuses a newline in a
 header — verified), so this is about size and about a UI that a single field can
 make unusable, not about script execution.
 
-``app/api/chat.py``'s ``MAX_QUESTION_CHARS`` set this precedent for the one field
+``app/api/chat_stream.py``'s ``MAX_QUESTION_CHARS`` set this precedent for the one field
 where an oversized value caused a hard failure (the embedding model 400s). These
 are the same idea applied to the fields that were simply never checked. Limits
 are generous — comfortably above any real value — because the point is to have a
@@ -25,8 +25,6 @@ MAX_NAME_CHARS = 200
 MAX_EMAIL_CHARS = 320
 # A pasted Drive folder URL. Real ones are ~100 chars; query strings can add.
 MAX_URL_CHARS = 2000
-# A free-text rejection reason recorded on a signup request.
-MAX_REASON_CHARS = 2000
 
 
 def bounded(

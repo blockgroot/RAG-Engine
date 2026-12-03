@@ -100,7 +100,7 @@ class LiveRefresh:
     def sources(self) -> list[dict]:
         """``done.live_sources``: which connectors answered live, and when.
         ``document_id`` lets the chat show "live" only for a cited read
-        (``api.chat._shown_live``); it is dropped before the browser."""
+        (``api.chat_stream._shown_live``); it is dropped before the browser."""
         return [
             {"provider": r.provider, "fetched_at": r.fetched_at.isoformat(),
              "document_id": r.document_id}

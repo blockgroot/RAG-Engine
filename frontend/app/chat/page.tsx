@@ -1,18 +1,18 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
-import { ModelPicker } from "@/components/ModelPicker";
-import { UsageRing } from "@/components/UsageRing";
+import { PageLoader } from "@/components/shell/PageLoader";
+import { ModelPicker } from "@/components/chat/ModelPicker";
+import { UsageRing } from "@/components/chat/UsageRing";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useParams, useRouter, useSearchParams } from "next/navigation";
-import { AppShell } from "@/components/AppShell";
-import { ReleaseChip } from "@/components/ReleaseChip";
-import { AgentIntro, AskGreeting, ChartThumb, chartKind, ModeSwitch, SOURCE_GLYPH, modelName, useTypedPlaceholder, type AskMode } from "@/components/AskHome";
-import { BrandGlyph } from "@/components/BrandGlyph";
-import { ActionCard } from "@/components/ActionCard";
-import { ActIcon, ChartIcon, ChatMessageView, DeepIcon, Message } from "@/components/ChatMessage";
-import { SpacePanel } from "@/components/SpacePanel";
+import { AppShell } from "@/components/shell/AppShell";
+import { ReleaseChip } from "@/components/chat/ReleaseChip";
+import { AgentIntro, AskGreeting, ChartThumb, chartKind, ModeSwitch, SOURCE_GLYPH, modelName, useTypedPlaceholder, type AskMode } from "@/components/chat/AskHome";
+import { BrandGlyph } from "@/components/brand/BrandGlyph";
+import { ActionCard } from "@/components/chat/ActionCard";
+import { ChatMessageView, DeepIcon, Message } from "@/components/chat/ChatMessage";
+import { SpacePanel } from "@/components/chat/SpacePanel";
 import { useMe } from "@/lib/useMe";
 import { streamAct, streamChat } from "@/lib/sse";
 import { api, ApiError, Attachment, ModelChoice } from "@/lib/api";
@@ -77,12 +77,6 @@ function ChipIcon({ kind }: { kind: "policy" | "code" | "chart" }) {
 }
 
 
-/** "Notion", "Notion and Slack", "Notion, Slack and GitHub" — a readable list
- *  rather than a template that only ever handled one or two names. */
-function listCopy(names: string[]): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
 
 export default function ChatPage() {
   const workspaceId = useParams<{ id?: string }>().id ?? null;
@@ -181,7 +175,6 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
   const linearAvailable = workspaceId ? workspaceLinear : Boolean(me?.linear_ready);
   const notionAvailable = workspaceId ? workspaceNotion : Boolean(me?.notion_ready);
   const driveAvailable = workspaceId ? workspaceDrive : Boolean(me?.drive_ready);
-  const policiesReady = readyToAsk !== false;
   const policyReady = workspaceId ? workspacePolicyReady : Boolean(me?.policy_ready);
   const policyFallbackAvailable = !notionAvailable && !driveAvailable && policyReady;
   const connectedSourceCount = [
@@ -840,15 +833,6 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
       </AppShell>
     );
   }
-
-  // One box, one set of copy: what the reader gets, not how routing works.
-  const connectedNames = [
-    notionAvailable && "Notion",
-    driveAvailable && "Drive",
-    slackAvailable && "Slack",
-    linearAvailable && "Linear",
-    codeAvailable && "GitHub",
-  ].filter(Boolean) as string[];
 
   const emptyTitle = actMode
     ? "Ask Handbook to do it"

@@ -16,7 +16,6 @@ serves an arbitrarily wide/deep block tree from in-memory dicts.
 
 from __future__ import annotations
 
-import pytest
 
 from app.config.settings import NotionSettings
 from app.sources.notion import NotionAdapter, _TRUNCATION_MARKER

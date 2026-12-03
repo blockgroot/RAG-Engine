@@ -43,7 +43,7 @@ def _guard(
 
     Reuses `chat._conversation_belongs_to_scope` so the rule has one copy.
     """
-    from .chat import _conversation_belongs_to_scope
+    from .chat_stream import _conversation_belongs_to_scope
 
     if workspace_id is not None:
         try:

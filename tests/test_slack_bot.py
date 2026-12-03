@@ -731,7 +731,7 @@ def test_the_channel_talk_joins_the_answer_like_an_attached_file(monkeypatch):
             from app.rag.pipeline import RagResult
             return RagResult(answer="summary", answered=True, source="linear", sources=[])
 
-    monkeypatch.setattr("app.api.chat._agent_getters",
+    monkeypatch.setattr("app.api.chat_stream._agent_getters",
                         lambda: {"insights": lambda: type("A", (), {"pipeline": _Pipe()})()})
     room = Viewer(public_only=True, channels=("C9",))
     talk = ("this Slack thread", "<@U1>: ship friday?", False)
@@ -962,7 +962,7 @@ def test_a_github_answer_in_a_channel_reads_the_conversation_too(monkeypatch):
             return AgentResponse(answer="PR 12 adds retries; the thread agreed to ship Friday.",
                                  grounded=True, source="github", citations=[])
 
-    monkeypatch.setattr("app.api.chat._agent_getters", lambda: {"github": lambda: _GitHub()})
+    monkeypatch.setattr("app.api.chat_stream._agent_getters", lambda: {"github": lambda: _GitHub()})
     room = Viewer(public_only=True, channels=("C9",))
     reply = slack_events._answer(
         "summarise this and PR 12", "org-1", None, [channel_tag("C9")], None, viewer=room,
@@ -991,7 +991,7 @@ def test_a_refusal_keeps_what_the_thread_answers_and_says_what_is_missing(monkey
             return RagResult(answer="The thread agreed to fix ENG-2 first and ship Friday.",
                              answered=True, source="policy", sources=[])
 
-    monkeypatch.setattr("app.api.chat._agent_getters", lambda: {
+    monkeypatch.setattr("app.api.chat_stream._agent_getters", lambda: {
         "policy": lambda: type("A", (), {"pipeline": _Policy()})()})
     reply = slack_events._answer(
         "Summarise this thread and what the rag-engine repo does", "org-1", None,
@@ -1012,6 +1012,6 @@ def test_a_thread_that_answers_nothing_leaves_the_refusal_alone(monkeypatch):
         def answer_from_conversation(self, *a, **kw):
             return RagResult(answer="I don't know.", answered=False, source="none", sources=[])
 
-    monkeypatch.setattr("app.api.chat._agent_getters", lambda: {
+    monkeypatch.setattr("app.api.chat_stream._agent_getters", lambda: {
         "policy": lambda: type("A", (), {"pipeline": _Policy()})()})
     assert slack_events._thread_and_the_rest("q", "o", ("t", "x", False), refused) is refused

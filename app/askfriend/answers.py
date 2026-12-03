@@ -140,11 +140,6 @@ def _record(session: SessionClaims, body: dict) -> tuple[dict, object]:
     return record, turn
 
 
-def colleague_reply(token: str, dm: str, friend_slack: str, after: str, question: str) -> str:
-    """The colleague's reply as text (see ``reply_parts``)."""
-    return reply_parts(token, dm, friend_slack, after, question)[0]
-
-
 def reply_parts(token: str, dm: str, friend_slack: str, after: str,
                 question: str) -> tuple[str, list[dict]]:
     """The colleague's messages after the note (DM and threads, oldest first) that
@@ -460,7 +455,6 @@ def friend_decides(org_id: str, answer_id: str, share: bool, *, user_id: str | N
     moved = _move(org_id, answer_id, "awaiting_friend", "awaiting_review" if share else "declined",
                   where=f"AND {who} AND {_LIVE_ASK}", params=(value,))
     return moved
-
 
 
 def friend_web(session: SessionClaims, answer_id: str, body: dict) -> dict:

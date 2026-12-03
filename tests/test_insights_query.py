@@ -174,13 +174,6 @@ def test_the_catalogue_offers_slots_only_where_they_apply():
     assert "split_by: actor, subject" in merged
 
 
-def test_patching_away_the_grouping_drops_the_split():
-    spec = ChartSpec(metric="prs_merged", group_by="actor", period="month",
-                     chart="bar", split_by="subject")
-    assert resolve.patch_spec(spec, group_by=None).split_by is None
-    assert resolve.patch_spec(spec, group_by="subject").split_by is None
-
-
 def test_a_spec_survives_the_agent_graph_state_focus_included():
     """Chat and Slack built this dict by hand and dropped `focus`, so
     "commits in the DAO repo" charted every repository."""

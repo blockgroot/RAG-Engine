@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BrandGlyph } from "@/components/BrandGlyph";
+import { BrandGlyph } from "@/components/brand/BrandGlyph";
 
 type App = "google" | "slack";
 
-/* The in-app setup's steps (components/OwnAppSetup.tsx), each with one line of what to do. */
+/* The in-app setup's steps (components/admin/OwnAppSetup.tsx), each with one line of what to do. */
 const APPS: Record<App, { name: string; source: string; steps: Array<[string, string]> }> = {
   google: {
     name: "Google app",

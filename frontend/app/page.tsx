@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { LandingShell } from "@/components/LandingShell";
+import { LandingShell } from "@/components/shell/LandingShell";
 import { AnswerFigure, AskSteps } from "@/components/site/AnswerFigure";
 import { HeroFigure } from "@/components/site/HeroFigure";
 import { HeroFacts } from "@/components/site/HeroFacts";

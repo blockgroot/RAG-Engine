@@ -75,7 +75,7 @@ export interface ChatDonePayload {
   github_link_hint?: boolean;
 }
 
-export interface ChatStreamHandlers {
+interface ChatStreamHandlers {
   onToken: (chunk: string) => void;
   /** A step the answer is taking right now ("Searching Notion"), from the server. */
   onStatus?: (line: string) => void;
@@ -200,7 +200,7 @@ async function* sseEvents(
   }
 }
 
-export interface ActReply {
+interface ActReply {
   reply: string;
   action: ActCard | null;
   actions?: ActCard[];

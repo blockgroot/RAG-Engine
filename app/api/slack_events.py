@@ -42,7 +42,6 @@ from ..insights.resolve import spec_to_dict
 from ..db.connection import get_connection
 from ..askfriend import replies as askfriend_replies
 from ..sources.slack_utils import channel_tag, open_dm, post_message, update_message, upload_file
-from .deps import get_slack_agent
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +104,7 @@ _NO_DM_ACCESS = (
     "you here. Ask in the Handbook web app, or ask your admin to connect Slack company-wide."
 )
 
-#: The web chat's limit (``api/chat.MAX_QUESTION_CHARS``), the same for Slack.
+#: The web chat's limit (``api/chat_stream.MAX_QUESTION_CHARS``), the same for Slack.
 MAX_SLACK_QUESTION_CHARS = 4000
 _TOO_LONG = (
     f"That question is too long for me (the limit is {MAX_SLACK_QUESTION_CHARS} "
@@ -321,7 +320,7 @@ def _answer(
                     decision, workspace_id, scope_label = other, scope_id, name
                     break
     from ..agent.orchestration import build_agent_graph
-    from .chat import _agent_getters
+    from .chat_stream import _agent_getters
 
     # Carry the chart spec as the web chat does: dropping it leaves InsightsAgent
     # with nothing and it refuses.
@@ -365,7 +364,7 @@ def _answer(
         # The web chat's one retry of a refusal across every tool that cleared
         # the gate (`chat._refusal_retry`), so Slack answers what the app does.
         from ..graph import plan as graph_plan
-        from .chat import _refusal_retry
+        from .chat_stream import _refusal_retry
 
         elsewhere = _refusal_retry(decision, None, org_id, workspace_id)
         if elsewhere is not None:
@@ -381,7 +380,7 @@ def _answer(
         response = _thread_and_the_rest(question, org_id, conversation, response)
     if chart_spec is None and not getattr(response, "grounded", True):
         # "hi", "thanks", "what can you do?": a short reply, not a refusal or a gap.
-        from .chat import _small_talk
+        from .chat_stream import _small_talk
 
         talk = _small_talk(response, decision, org_id, workspace_id, question, False)
         if talk is not None:
@@ -473,7 +472,7 @@ def _thread_and_the_rest(question, org_id, conversation, refused):
     import dataclasses
 
     from ..agent.rag_pipeline_agent import RagPipelineAgent
-    from .chat import AGENT_POLICY, _agent_getters
+    from .chat_stream import AGENT_POLICY, _agent_getters
 
     try:
         title, text, _cut = conversation
@@ -503,7 +502,7 @@ def _connected_plan(question, org_id, workspace_id, viewer, routed):
     (`chat._stream_answer_body`), or ``None``. Never fails an answer."""
     from ..config.settings import GraphSettings
     from ..graph import plan as graph_plan
-    from .chat import _graph_connected_enabled, _named_connected_tools
+    from .chat_stream import _graph_connected_enabled, _named_connected_tools
 
     try:
         settings = GraphSettings.from_env()
@@ -527,7 +526,7 @@ def _with_conversation(question, org_id, workspace_id, viewer, routed, conversat
     fenced CONVERSATION beside GitHub's live read. ``None`` for charts, which
     answer as before."""
     from ..agent.rag_pipeline_agent import RagPipelineAgent
-    from .chat import AGENT_GITHUB, _agent_getters
+    from .chat_stream import AGENT_GITHUB, _agent_getters
 
     agent = _agent_getters().get(routed, lambda: None)()
     if routed == AGENT_GITHUB and agent is not None:

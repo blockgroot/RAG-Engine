@@ -1,7 +1,7 @@
 """Red-team corpus expansion (stress-testing/red-teaming gap, no LLM/DB needed).
 
 Structural checks only — the actual behavioral proof (does the model resist
-these prompts) is ``scripts/probe_injection.py`` against a real LLM, gated in
+these prompts) is ``scripts/dev/probe_injection.py`` against a real LLM, gated in
 CI's nightly ragas-tier (see .github/workflows/eval.yml). These tests just
 make sure the corpus/case shape itself can't silently rot: a case id that
 stops matching the probe's filter would drop out of the CI gate with no

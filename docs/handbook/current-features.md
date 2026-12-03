@@ -12,8 +12,8 @@ tool already lets them see.
 
 | #   | Feature                                           | Status                                                                                                                    | Main code                                                  |
 | --- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| 1   | Ask: grounded answers                             | Live                                                                                                                      | `app/rag/`, `app/api/chat.py`                              |
-| 1b  | Citations on an answer                            | Live                                                                                                                      | `app/rag/cite.py`, `frontend/components/AnswerText.tsx`    |
+| 1   | Ask: grounded answers                             | Live                                                                                                                      | `app/rag/`, `app/api/chat*.py`                            |
+| 1b  | Citations on an answer                            | Live                                                                                                                      | `app/rag/cite.py`, `frontend/components/chat/AnswerText.tsx`    |
 | 2   | Smart routing between tools                       | Live                                                                                                                      | `app/agent/routing.py`                                     |
 | 3   | Connectors (Notion, Drive, Slack, Linear, GitHub) | Live                                                                                                                      | `app/sources/`, `app/githublive/`                          |
 | 4   | Personal Spaces                                   | Live                                                                                                                      | `app/workspaces/`                                          |
@@ -33,7 +33,7 @@ tool already lets them see.
 | 18  | Instant updates (webhooks)                        | Live                                                                                                                      | `app/api/webhooks.py`, `app/sources/drive_watch.py`        |
 | 19  | Prompt-injection protection                       | Live                                                                                                                      | `app/security/`, `app/guard/`                              |
 | 20  | Sign-in, email delivery and email change          | Live                                                                                                                      | `app/auth/`                                                |
-| 21  | Chat history (rename, pin)                        | Live                                                                                                                      | `frontend/components/RailChats.tsx`                        |
+| 21  | Chat history (rename, pin)                        | Live                                                                                                                      | `frontend/components/shell/RailChats.tsx`                        |
 | 22  | Google Groups access                              | Built, switched off                                                                                                       | `app/sources/google_groups.py`                             |
 | 23  | Google Forms sentiment                            | Built, not tested live                                                                                                    | `app/sources/google_forms.py`, `app/insights/sentiment.py` |
 | 24  | Answer fact-checker                               | Built, switched off                                                                                                       | `app/rag/audit.py`                                         |
@@ -43,8 +43,8 @@ tool already lets them see.
 | 28  | Personal identifiers masked                       | Built, on `main`                                                                                                          | `app/privacy/`                                             |
 | 29  | Answers worked out from sheet rows                | Row lookup on; worked figures built, switched off                                                                         | `app/doctables/store.py`, `app/insights/table_answers.py`  |
 | 30  | Self-hosted install and Updates                   | Released (0.2.0 to 0.4.1)                                                                                                 | `deploy/selfhost/`, `app/updates/`                         |
-| 31  | Release notes and the new-version pill            | Built, on `main`                                                                                                          | `release-notes/`, `frontend/components/NewVersionPill.tsx` |
-| 32  | Ask a friend                                      | Live on `main` (PR #75, #78, #79)                                                                                        | `app/askfriend/`, `frontend/components/AskFriend.tsx`      |
+| 31  | Release notes and the new-version pill            | Built, on `main`                                                                                                          | `release-notes/`, `frontend/components/shell/NewVersionPill.tsx` |
+| 32  | Ask a friend                                      | Live on `main` (PR #75, #78, #79)                                                                                        | `app/askfriend/`, `frontend/components/chat/AskFriend.tsx`      |
 
 
 ---
@@ -89,7 +89,7 @@ list, because it is stored on the turn.
 - Very broad questions asked company-wide use the top passages, not every document.
 - Summaries are capped at 120 passages or 60,000 characters, oldest dropped first.
 
-**Code:** `app/rag/pipeline.py`, `app/rag/cite.py`, `frontend/components/AnswerText.tsx`, `app/rag/retrieval.py`, `app/rag/access_notice.py`, `app/api/chat.py`
+**Code:** `app/rag/pipeline.py`, `app/rag/cite.py`, `frontend/components/chat/AnswerText.tsx`, `app/rag/retrieval.py`, `app/rag/access_notice.py`, `app/api/chat_stream.py`
 
 ## 2. Smart routing between tools
 
@@ -309,7 +309,7 @@ use only the token limits the admin sets, never Handbook's budget.
 Background work (sync context lines, paragraph figures, follow-up rewrites, the running summary,
 gap grouping) runs on a separate model nobody picks and nobody is charged for.
 
-**Code:** `app/llm/catalog.py`, `app/llm/routed.py`, `app/llm/org_model.py`, `frontend/components/ModelPicker.tsx`
+**Code:** `app/llm/catalog.py`, `app/llm/routed.py`, `app/llm/org_model.py`, `frontend/components/chat/ModelPicker.tsx`
 
 ## 15. Feedback and documentation gaps
 
@@ -350,7 +350,7 @@ review" for the admin or space owner (see §32).
 An item can be dismissed, or all cleared at once. A dismissal is kept in that browser until the
 problem changes.
 
-**Code:** `app/api/notifications.py`, `frontend/components/NotificationBell.tsx`
+**Code:** `app/api/notifications.py`, `frontend/components/shell/NotificationBell.tsx`
 
 ## 17. Automatic sync (hourly)
 
@@ -432,7 +432,7 @@ top or deleted from its ⋯ menu, and is private to its owner.
 
 **Limitation:** there are no automated browser tests.
 
-**Code:** `frontend/components/RailChats.tsx`, `frontend/lib/chatsCache.ts`
+**Code:** `frontend/components/shell/RailChats.tsx`, `frontend/lib/chatsCache.ts`
 
 ## 22. Google Groups access
 
@@ -502,7 +502,7 @@ requires the company's own app; a self-hosted install can keep using the app in 
 Saving an app asks for that tool's connections to be reconnected, because a token belongs to the
 app that issued it.
 
-**Code:** `app/auth/org_apps.py`, `app/api/connector_apps.py`, `frontend/components/OwnAppSetup.tsx`
+**Code:** `app/auth/org_apps.py`, `app/api/connector_apps.py`, `frontend/components/admin/OwnAppSetup.tsx`
 
 ## 27. Usage limits
 
@@ -571,7 +571,7 @@ Each release has notes in `release-notes/<version>.md`. A tab that is open when 
 live shows a "new version is ready" pill with Refresh (and What's new, for admins). Admins also see a
 short notice beside the chat modes when a new version is out.
 
-**Code:** `release-notes/`, `frontend/components/NewVersionPill.tsx`, `frontend/components/ReleaseChip.tsx`
+**Code:** `release-notes/`, `frontend/components/shell/NewVersionPill.tsx`, `frontend/components/chat/ReleaseChip.tsx`
 
 ## 32. Ask a friend
 
@@ -590,8 +590,8 @@ When the web chat says "No answer found", the person can ask one colleague inste
 **Limitations:** web chat only; 20 sends a day per person; the Slack app needs user scopes
 `im:history` and `files:read` and the user event `message.im`.
 
-**Code:** `app/askfriend/`, `app/api/ask_friend.py`, `frontend/components/AskFriend.tsx`,
-`frontend/components/SuggestedAnswers.tsx`
+**Code:** `app/askfriend/`, `app/api/ask_friend.py`, `frontend/components/chat/AskFriend.tsx`,
+`frontend/components/admin/SuggestedAnswers.tsx`
 
 ---
 

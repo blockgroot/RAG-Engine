@@ -220,7 +220,7 @@ def _named_repo(question: str, org_id: str, workspace_id: str | None) -> str | N
     return _repo_named_in(question, config.get("repos"))
 
 
-#: ``probe_best_scope`` found nothing indexed. Distinct because ``None`` is
+#: Scope probing found nothing indexed. Distinct because ``None`` is
 #: org-wide.
 _NO_MATCH = object()
 
@@ -399,14 +399,6 @@ def choose_scope(
         return code
 
     return best[0] if best is not None else _NO_MATCH
-
-
-def probe_best_scope(
-    question: str, org_id: str, workspace_ids: list[str | None]
-) -> str | None | object:
-    """The best-scoring scope, or ``_NO_MATCH``. Score-free wrapper."""
-    best = _probe_scope_best(question, org_id, workspace_ids)
-    return _NO_MATCH if best is None else best[0]
 
 
 def _probe_scope_best(

@@ -220,9 +220,6 @@ class _FakeAdapter:
             last_modified=None,
         )
 
-    def get_last_modified(self, external_id: str):
-        return None
-
 
 class _FakeStore:
     def __init__(self):

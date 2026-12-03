@@ -8,8 +8,7 @@ import json
 from types import SimpleNamespace
 
 from app.agent.base import AgentResponse
-from app.api import chat
-from app.rag import small_talk
+from app.api import chat, chat_stream
 from app.rag.small_talk import conversation_reply   # before conftest stubs it
 
 
@@ -49,22 +48,22 @@ def test_only_a_refusal_is_tried(monkeypatch):
     monkeypatch.setattr("app.agent.routing._connected_providers", lambda org, ws: {"notion"})
     monkeypatch.setattr("app.rag.small_talk.conversation_reply", lambda q, tools, **k: "Hi there!")  # over conftest
     decision = SimpleNamespace(reason="probe")
-    talk = chat._small_talk(_refused(0.1), decision, "org", None, "hi", False)
+    talk = chat_stream._small_talk(_refused(0.1), decision, "org", None, "hi", False)
     assert talk.answer == "Hi there!" and talk.source == "chat" and talk.citations == []
-    assert chat._small_talk(_refused(0.9), decision, "org", None, "hi", False).answer == "Hi there!"  # refused past the gate
-    assert chat._small_talk(_refused(0.1), decision, "org", None, "hi", True) is None       # Chart mode
+    assert chat_stream._small_talk(_refused(0.9), decision, "org", None, "hi", False).answer == "Hi there!"  # refused past the gate
+    assert chat_stream._small_talk(_refused(0.1), decision, "org", None, "hi", True) is None       # Chart mode
     grounded = AgentResponse(answer="Leave is 4 weeks.", grounded=True)
-    assert chat._small_talk(grounded, decision, "org", None, "hi", False) is None
+    assert chat_stream._small_talk(grounded, decision, "org", None, "hi", False) is None
 
 
 def test_small_talk_is_labelled_handbook():
-    sse = chat._done_event(None, "hi", {"grounded": False, "source": "chat", "agent": "notion", "cited": []})
+    sse = chat_stream._done_event(None, "hi", {"grounded": False, "source": "chat", "agent": "notion", "cited": []})
     assert json.loads(sse.split("data: ", 1)[1])["agent"] == "chat"
 
 
 def test_a_malformed_conversation_id_is_not_found():
-    assert chat._is_uuid("11111111-2222-3333-4444-555555555555") and not chat._is_uuid("null")
-    assert chat._conversation_belongs_to_scope("null", "org", None, "user") is False   # no DB call
+    assert chat_stream._is_uuid("11111111-2222-3333-4444-555555555555") and not chat_stream._is_uuid("null")
+    assert chat_stream._conversation_belongs_to_scope("null", "org", None, "user") is False   # no DB call
     import pytest
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as e:

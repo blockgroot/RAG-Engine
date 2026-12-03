@@ -106,8 +106,3 @@ class SourceAdapter(ABC):
     def fetch_document(self, external_id: str) -> SourceDocument:
         """Fetch one document by id and return it as clean plain text."""
         raise NotImplementedError
-
-    @abstractmethod
-    def get_last_modified(self, external_id: str) -> datetime | None:
-        """Return when the document was last edited (for incremental sync)."""
-        raise NotImplementedError

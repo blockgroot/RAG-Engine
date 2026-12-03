@@ -71,7 +71,7 @@ Prerequisites are the same as the test suite: `DATABASE_URL` (Postgres+pgvector)
 and a configured LLM (`LLM_ADAPTER` / `LLM_MODEL` / `LLM_API_KEY`, see `.env.example`).
 In CI the LLM values (`LLM_MODEL` / `LLM_API_KEY` / `LLM_BASE_URL`) come from repository
 **secrets**; without them only the no-LLM checks run — see `.github/workflows/eval.yml`.
-The nightly job also runs the prompt-injection probe (`scripts/probe_injection.py --fail-on-leak`).
+The nightly job also runs the prompt-injection probe (`scripts/dev/probe_injection.py --fail-on-leak`).
 
 ## The report
 

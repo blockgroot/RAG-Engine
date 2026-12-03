@@ -1,9 +1,9 @@
 "use client";
 
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
-import { PageLoader } from "@/components/PageLoader";
-import { SuggestedAnswers } from "@/components/SuggestedAnswers";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
+import { PageLoader } from "@/components/shell/PageLoader";
+import { SuggestedAnswers } from "@/components/admin/SuggestedAnswers";
 import { useMe } from "@/lib/useMe";
 
 /**

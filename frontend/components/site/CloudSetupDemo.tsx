@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
 
 const STEPS = ["Request access", "Connect your tools", "Invite your team"];
 const STEP_MS = 3800;

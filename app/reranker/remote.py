@@ -13,7 +13,6 @@ from ..privacy import redact
 from ..vectorstore.base import RetrievedChunk
 from .base import Reranker
 
-DEFAULT_REMOTE_MODEL = "jina-reranker-v3"
 DEFAULT_REMOTE_BASE_URL = "https://api.jina.ai/v1"
 DEFAULT_TIMEOUT = 30.0
 

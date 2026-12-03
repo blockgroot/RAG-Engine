@@ -1,13 +1,13 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AppShell } from "@/components/AppShell";
+import { AppShell } from "@/components/shell/AppShell";
 import { useMe } from "@/lib/useMe";
 import { api, WorkspaceDetail, WorkspaceRecord } from "@/lib/api";
-import { SourceLogos, SpaceMark, spaceSources, spaceStyle } from "@/components/SpaceMark";
+import { SourceLogos, SpaceMark, spaceSources, spaceStyle } from "@/components/brand/SpaceMark";
 
 const STEP_SVG = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
 

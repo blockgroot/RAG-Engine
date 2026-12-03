@@ -11,7 +11,7 @@ export function syncPhaseHeadline(job: JobRecord | undefined): string {
 }
 
 /** What one synced item is called in each tool, for "12 of 40 issues done". */
-export const SYNC_UNIT: Record<string, [string, string]> = {
+const SYNC_UNIT: Record<string, [string, string]> = {
   notion: ["page", "pages"],
   google: ["file", "files"],
   slack: ["conversation", "conversations"],
@@ -55,4 +55,14 @@ export function syncPercent(job: JobRecord | undefined): number | null {
   if (total == null || total <= 0) return null;
   const done = job?.processed_documents ?? 0;
   return Math.min(100, Math.round((done / total) * 100));
+}
+
+/** The newest job of each connection, by connection id. */
+export function latestJobByConnection(jobs: JobRecord[]): Record<string, JobRecord> {
+  const latest: Record<string, JobRecord> = {};
+  for (const job of jobs) {
+    const current = latest[job.connection_id];
+    if (!current || job.created_at > current.created_at) latest[job.connection_id] = job;
+  }
+  return latest;
 }

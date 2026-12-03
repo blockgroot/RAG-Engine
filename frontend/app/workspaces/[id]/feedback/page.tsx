@@ -1,12 +1,12 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
-import { AppShell } from "@/components/AppShell";
-import { GapTopics } from "@/components/GapTopics";
-import { PageHeader } from "@/components/PageHeader";
+import { AppShell } from "@/components/shell/AppShell";
+import { GapTopics } from "@/components/admin/GapTopics";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { api } from "@/lib/api";
 import { useMe } from "@/lib/useMe";
 

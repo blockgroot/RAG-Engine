@@ -35,7 +35,6 @@ CATEGORY_SAMPLES = 12
 #: Of those, how many the embedded description names.
 DESCRIBED_SAMPLES = 5
 
-COLUMN_TYPES = ("number", "date", "category", "text")
 #: A cell that names a period (Q1, H2, FY26, 2026). Format, not intent: it
 #: decides which column of a sentence-table is the axis.
 PERIOD_TOKEN = re.compile(r"^(?:q[1-4]|h[12]|fy\s?\d{2,4}|(?:19|20)\d{2})$", re.I)

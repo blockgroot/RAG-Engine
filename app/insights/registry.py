@@ -389,11 +389,6 @@ def attrs_for(metric: "Metric") -> tuple[Attr, ...]:
     )
 
 
-def attr(metric: "Metric", key: str, attrs=None) -> Attr | None:
-    pool = attrs_for(metric) if attrs is None else attrs
-    return next((a for a in pool if a.key == key), None)
-
-
 def get(key: str) -> Metric:
     """Look one up, raising ``KeyError`` rather than inventing: the ask box
     turns it into a refusal naming what it can chart."""

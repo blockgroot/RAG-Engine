@@ -1,17 +1,17 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
-import { ConnectionCard } from "@/components/ConnectionCard";
-import { OwnAppSetup } from "@/components/OwnAppSetup";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
+import { ConnectionCard } from "@/components/admin/ConnectionCard";
+import { OwnAppSetup } from "@/components/admin/OwnAppSetup";
 import { useMe } from "@/lib/useMe";
 import { api, ApiError, ConnectionRecord, ConnectorApp, JobRecord, SyncChanges } from "@/lib/api";
 import { ACTIVE_JOB_STATUSES, useJobPolling } from "@/lib/jobPoll";
 import { clearedSyncChanges } from "@/lib/syncChanges";
-import { syncPagesDetail, syncPhaseHeadline, updateCompleteMessage } from "@/lib/syncProgress";
+import { latestJobByConnection, syncPagesDetail, syncPhaseHeadline, updateCompleteMessage } from "@/lib/syncProgress";
 import { invalidateSuggestionsCache } from "@/lib/suggestionsCache";
 
 const PROVIDERS: ("notion" | "google" | "github" | "slack" | "linear")[] = [
@@ -22,17 +22,6 @@ const PROVIDERS: ("notion" | "google" | "github" | "slack" | "linear")[] = [
   "linear",
 ];
 const ACTIVE_STATUSES = ACTIVE_JOB_STATUSES;
-
-function latestJobByConnection(jobs: JobRecord[]): Record<string, JobRecord> {
-  const latest: Record<string, JobRecord> = {};
-  for (const job of jobs) {
-    const current = latest[job.connection_id];
-    if (!current || job.created_at > current.created_at) {
-      latest[job.connection_id] = job;
-    }
-  }
-  return latest;
-}
 
 export default function ConnectionsPage() {
   return (

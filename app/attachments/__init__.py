@@ -19,7 +19,6 @@ from .extract import (
     kind_for,
 )
 from .store import (
-    list_orphan_objects,
     DEFAULT_ATTACHMENT_TTL_HOURS,
     Attachment,
     count_attachments,
@@ -46,7 +45,6 @@ __all__ = [
     "remove_attachment_row",
     "delete_object",
     "list_keys",
-    "list_orphan_objects",
     "plaintext_key",
     "signed_url",
     "extract_text",

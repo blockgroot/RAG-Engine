@@ -296,7 +296,7 @@ def test_colleague_reply_keeps_only_their_messages_in_order(monkeypatch):
         {"bot_id": "B1", "user": "U_PRIYA", "ts": "105.0", "text": "bot"},
     ])
     monkeypatch.setattr(answers, "thread_messages", lambda token, channel, ts: [])
-    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0", QUESTION) == "Ravi signs,\n\nthen the CFO."
+    assert answers.reply_parts("xoxp", "T1:D9", "U_PRIYA", "100.0", QUESTION)[0] == "Ravi signs,\n\nthen the CFO."
 
 
 def test_colleague_reply_includes_thread_replies(monkeypatch):
@@ -313,7 +313,7 @@ def test_colleague_reply_includes_thread_replies(monkeypatch):
     asked = []
     monkeypatch.setattr(answers, "thread_messages",
                         lambda token, channel, ts: asked.append(ts) or threads.get(ts, []))
-    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0", QUESTION) == "Ravi signs,\n\nthen the CFO."
+    assert answers.reply_parts("xoxp", "T1:D9", "U_PRIYA", "100.0", QUESTION)[0] == "Ravi signs,\n\nthen the CFO."
     assert asked == ["100.0", "102.0"]
 
 
@@ -326,7 +326,7 @@ def test_a_missing_thread_does_not_stop_the_read(monkeypatch):
     def gone(token, channel, ts):
         raise SourceError("thread_not_found")
     monkeypatch.setattr(answers, "thread_messages", gone)
-    assert answers.colleague_reply("xoxp", "T1:D9", "U_PRIYA", "100.0", QUESTION) == "Ravi."
+    assert answers.reply_parts("xoxp", "T1:D9", "U_PRIYA", "100.0", QUESTION)[0] == "Ravi."
 
 
 def test_prepare_fills_the_box_from_the_slack_reply(client, world, monkeypatch):
@@ -585,7 +585,7 @@ def test_slack_formatting_is_made_readable():
 def test_an_answer_from_saved_answers_only_credits_them():
     import json as _json
 
-    from app.api.chat import _done_event
+    from app.api.chat_stream import _done_event
 
     def done(cited):
         sse = _done_event(None, "q", {"grounded": True, "source": "notion", "agent": "notion", "cited": cited})

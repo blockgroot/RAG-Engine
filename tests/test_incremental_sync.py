@@ -46,9 +46,6 @@ def test_detect_source_changes_metadata_only():
         def fetch_document(self, external_id: str):
             raise AssertionError("detect must not fetch content")
 
-        def get_last_modified(self, external_id: str):
-            raise AssertionError("detect must not fetch per-page")
-
     class FakeStore:
         def list_source_documents(self, org_id: str, provider: str, workspace_id: str | None = None):
             assert provider == "notion"
@@ -79,9 +76,6 @@ def test_detect_source_changes_partitions_by_provider():
 
         def fetch_document(self, external_id: str):
             raise AssertionError("detect must not fetch content")
-
-        def get_last_modified(self, external_id: str):
-            raise AssertionError("detect must not fetch per-page")
 
     class FakeStore:
         def __init__(self):
@@ -158,9 +152,6 @@ class _FakeAdapter:
             access=DocAccess.scope_public(),
         )
 
-    def get_last_modified(self, external_id: str):
-        return _dt("2026-01-01T00:00:00")
-
 
 class _EmptyAdapter:
     """Duck-typed ``SourceAdapter`` with no remote documents at all."""
@@ -170,9 +161,6 @@ class _EmptyAdapter:
 
     def fetch_document(self, external_id: str):
         raise AssertionError("nothing to fetch")
-
-    def get_last_modified(self, external_id: str):
-        raise AssertionError("nothing to check")
 
 
 @requires_db

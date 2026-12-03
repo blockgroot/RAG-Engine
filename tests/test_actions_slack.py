@@ -34,7 +34,6 @@ from app.actions.store import ActionRow
 from app.api import slack_act, slack_events
 from app.config.settings import ActionsSettings
 from app.core.exceptions import ActionConflict, NotFoundError
-from app.sources.slack_utils import channel_tag
 from app.vectorstore.base import Viewer
 
 from .conftest import requires_db

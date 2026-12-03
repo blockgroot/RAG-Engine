@@ -1,11 +1,11 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AppShell } from "@/components/AppShell";
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
-import { SpaceMark } from "@/components/SpaceMark";
+import { AppShell } from "@/components/shell/AppShell";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
+import { SpaceMark } from "@/components/brand/SpaceMark";
 import { useMe } from "@/lib/useMe";
 import {
   api,

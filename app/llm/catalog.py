@@ -2,7 +2,7 @@
 
 A hardcoded, verified list, not a live ``GET /models``: grounding depends
 on behaviour an id cannot promise (the ``MODE:`` tag, the exact fallback,
-function calling). ``scripts/verify_models.py`` revalidates it.
+function calling). ``scripts/dev/verify_models.py`` revalidates it.
 
 ``AUTO`` is not a model: it means "no override", the configured default.
 """
@@ -45,7 +45,7 @@ class ModelChoice:
     extra_body: dict | None = None
 
 
-# Free-tier OpenRouter ids must pass scripts/verify_models.py against a live
+# Free-tier OpenRouter ids must pass scripts/dev/verify_models.py against a live
 # key (content, a parseable MODE tag, a real tool-call round trip). Excluded
 # classes: ids refused by ``data_collection: "deny"`` (they train on prompts),
 # REASONING models that spend the answer cap and return empty content
@@ -57,7 +57,7 @@ MODELS: tuple[ModelChoice, ...] = ()
 
 #: Groq, Gemini and Ollama: none offered. Production answers on Claude only;
 #: background work runs on Gemini as the AUX model, never picked here. The
-#: backends stay for re-adding a model verified by scripts/verify_models.py.
+#: backends stay for re-adding a model verified by scripts/dev/verify_models.py.
 GROQ_MODELS: tuple[ModelChoice, ...] = ()
 GEMINI_MODELS: tuple[ModelChoice, ...] = ()
 OLLAMA_MODELS: tuple[ModelChoice, ...] = ()

@@ -84,7 +84,7 @@ def ask_search(user_id: str):
     from ..config.settings import GraphSettings
     from ..graph import plan as graph_plan
     from ..rag.deep import reset_deep_read, use_deep_read
-    from . import chat, deps
+    from . import chat_stream, deps
 
     per_source = {"slack": deps.get_slack_agent, "linear": deps.get_linear_agent,
                   "notion": deps.get_notion_agent, "google": deps.get_drive_agent}
@@ -130,7 +130,7 @@ def ask_search(user_id: str):
         except Exception:  # noqa: BLE001 - routing is a narrowing, never a requirement
             logger.warning("Act routing failed; searching everything", exc_info=True)
             key = None
-        named = set(chat._named_connected_tools(text, org_id, workspace_id))
+        named = set(chat_stream._named_connected_tools(text, org_id, workspace_id))
         named |= named_providers(text, ("github",))
         tools = sorted(named) if len(named) > 1 else [key]
         if plan is not None and GraphSettings.from_env().connected_enabled:
@@ -363,7 +363,7 @@ def act_stream(body: ActRequest, session: SessionClaims = Depends(get_session)):
     same reply as ``done``. The lines come from steps that ran, never the model."""
     from fastapi.responses import StreamingResponse
 
-    from .chat import _sse_event, _with_progress
+    from .chat_stream import _sse_event, _with_progress
 
     args = _act_args(body, session)
 
@@ -414,7 +414,7 @@ def continue_stream(action_id: str, session: SessionClaims = Depends(get_session
     null when nothing continues)."""
     from fastapi.responses import StreamingResponse
 
-    from .chat import _sse_event, _with_progress
+    from .chat_stream import _sse_event, _with_progress
 
     _require_on(session.org_id)
     return StreamingResponse(_with_progress(lambda: iter([_sse_event("done", _continue(session, action_id))])),

@@ -265,15 +265,6 @@ class NotionAdapter(SourceAdapter):
         self._editor_names[user_id] = name
         return name or None
 
-    def get_last_modified(self, external_id: str) -> datetime | None:
-        try:
-            page = self._client.pages.retrieve(page_id=external_id)
-        except Exception as exc:
-            raise SourceError(
-                f"Notion get_last_modified({external_id}) failed: {exc}", cause=exc
-            ) from exc
-        return _parse_dt(page.get("last_edited_time"))
-
     def _render_children_text(self, block_id: str, sink: dict | None = None) -> str:
         """Render a page or block's children into structured plain text."""
         from notion_client.helpers import iterate_paginated_api

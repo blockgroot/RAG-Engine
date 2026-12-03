@@ -1,4 +1,4 @@
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
 
 const DOCS: Array<[BrandName, string]> = [
   ["drive", "Q3 budget"],

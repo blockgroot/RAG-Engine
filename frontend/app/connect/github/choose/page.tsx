@@ -1,9 +1,9 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { BrandGlyph } from "@/components/BrandGlyph";
+import { BrandGlyph } from "@/components/brand/BrandGlyph";
 import { api, ApiError } from "@/lib/api";
 
 type InstallChoice = {

@@ -11,7 +11,6 @@ from __future__ import annotations
 import html
 import logging
 import smtplib
-from collections.abc import Sequence
 from email.message import EmailMessage
 from email.utils import parseaddr
 

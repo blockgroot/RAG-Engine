@@ -96,7 +96,7 @@ def test_chat_rate_limit_returns_429(store, org_cleanup, monkeypatch):
 
     app = create_app()
     fake = _fake_agent(org_id)
-    monkeypatch.setattr("app.api.chat.get_policy_agent", lambda: fake)
+    monkeypatch.setattr("app.api.chat_stream.get_policy_agent", lambda: fake)
     client = TestClient(app)
 
     for _ in range(2):

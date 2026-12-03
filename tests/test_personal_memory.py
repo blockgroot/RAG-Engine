@@ -144,7 +144,7 @@ def test_without_facts_nothing_changes():
 def test_the_chat_edge_hands_facts_in_and_announces_what_it_saved(monkeypatch):
     import json
 
-    from app.api import chat
+    from app.api import chat_stream
 
     seen = {}
     saved = [personal.Fact("f-1", "context", "Works in the Bangalore office", False)]
@@ -156,11 +156,11 @@ def test_the_chat_edge_hands_facts_in_and_announces_what_it_saved(monkeypatch):
 
     def body(question, org_id, conversation_id, workspace_id, requested_agent, model, session, memory_turn, **_):
         seen["facts"] = personal.current_asker_facts()
-        yield "event: done\ndata: " + json.dumps({"remembered": chat._remembered(memory_turn)}) + "\n\n"
+        yield "event: done\ndata: " + json.dumps({"remembered": chat_stream._remembered(memory_turn)}) + "\n\n"
 
-    monkeypatch.setattr(chat, "_stream_answer_body", body)
+    monkeypatch.setattr(chat_stream, "_stream_answer_body", body)
     session = SimpleNamespace(user_id="user-1", role="member")
-    out = list(chat._stream_answer("I work in the Bangalore office — office hours?", "org-1",
+    out = list(chat_stream._stream_answer("I work in the Bangalore office — office hours?", "org-1",
                                    "conv-1", session=session))
 
     assert seen["facts"] == ("Prefers short answers",)
@@ -173,17 +173,17 @@ def test_the_chat_edge_hands_facts_in_and_announces_what_it_saved(monkeypatch):
 
 def test_a_fact_saved_too_late_is_announced_on_the_next_answer(monkeypatch):
     """The answer waits 1.5 s at most; a slower save must not stay silent."""
-    from app.api import chat
+    from app.api import chat_stream
 
     late = personal.Fact("f-9", "context", "Works in the Pune office", False, announced=False)
     monkeypatch.setattr(personal, "is_active", lambda org, user: True)
     monkeypatch.setattr(personal, "list_facts", lambda org, user: [late])
     marked = []
     monkeypatch.setattr(personal, "mark_announced", lambda org, user, ids: marked.extend(ids))
-    facts, turn = chat._start_personal_memory("What is the leave policy?", "org-1", "c-2",
+    facts, turn = chat_stream._start_personal_memory("What is the leave policy?", "org-1", "c-2",
                                               SimpleNamespace(user_id="u"))
     assert turn.future is None  # nothing new to read in this question
-    assert chat._remembered(turn) == [{"id": "f-9", "text": "Works in the Pune office"}]
+    assert chat_stream._remembered(turn) == [{"id": "f-9", "text": "Works in the Pune office"}]
     assert marked == ["f-9"]
 
 
@@ -198,12 +198,12 @@ def test_a_question_with_no_chat_saves_nothing(monkeypatch):
 
 
 def test_memory_off_means_no_facts_and_no_extraction(monkeypatch):
-    from app.api import chat
+    from app.api import chat_stream
 
     monkeypatch.setattr(personal, "is_active", lambda org, user: False)
     monkeypatch.setattr(personal, "remember_from_question",
                         lambda *a, **k: pytest.fail("no extraction when off"))
-    facts, turn = chat._start_personal_memory("I'm on payments", "org-1", "c", SimpleNamespace(user_id="u"))
+    facts, turn = chat_stream._start_personal_memory("I'm on payments", "org-1", "c", SimpleNamespace(user_id="u"))
     assert facts == [] and turn is None
 
 

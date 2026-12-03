@@ -11,7 +11,7 @@ from __future__ import annotations
 from ..vectorstore.base import Viewer
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 
 from ..core.exceptions import ConfigurationError, SourceError
@@ -21,8 +21,6 @@ logger = logging.getLogger(__name__)
 # Per-repo commit cap: a busy monorepo would otherwise build an unbounded prompt.
 MAX_COMMITS_PER_REPO = 30
 MAX_REPOS = 20
-MAX_SLACK_MESSAGES = 300
-MAX_LINEAR_ISSUES = 300
 
 # Bound characters, not item counts: three real Slack messages were 6.6k
 # chars. The per-entry cap stops one giant item eating the budget.

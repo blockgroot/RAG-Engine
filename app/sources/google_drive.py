@@ -282,17 +282,6 @@ class GoogleDriveAdapter(SourceAdapter):
             tables=tables,
         )
 
-    def get_last_modified(self, external_id: str) -> datetime | None:
-        try:
-            meta = self._get_file_metadata(external_id, fields="modifiedTime")
-        except SourceError:
-            raise
-        except Exception as exc:
-            raise SourceError(
-                f"Google Drive get_last_modified({external_id}) failed: {exc}", cause=exc
-            ) from exc
-        return _parse_dt(meta.get("modifiedTime"))
-
     # -- HTTP helpers --------------------------------------------------------
 
     def _account_email(self) -> str | None:

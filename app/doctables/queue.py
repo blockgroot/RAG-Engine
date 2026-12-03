@@ -20,7 +20,7 @@ def mark_read(document_id: str, *, org_id: str, workspace_id: str | None,
                 (document_id, org_id, workspace_id, origin, external_id, title, status)
             VALUES (%s, %s, %s, 'text', %s, %s, 'done')
             ON CONFLICT (document_id) DO UPDATE
-               SET status = 'done', text = NULL, claimed_at = NULL, updated_at = now()
+               SET status = 'done', updated_at = now()
             """,
             (document_id, org_id, workspace_id, external_id, (title or "")[:300]),
         )

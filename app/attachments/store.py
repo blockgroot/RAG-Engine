@@ -373,21 +373,3 @@ def purge_expired_attachments(
     # Nothing else would ever reclaim these assets.
     _drop_objects([r[0] for r in rows])
     return len(rows)
-
-
-def list_orphan_objects() -> list[str]:
-    """Stored keys with no row pointing at them. Reports, never deletes.
-
-    Another deployment sharing the folder would look orphaned too; each
-    environment needs its own `CLOUDINARY_FOLDER`.
-    """
-    known: set[str] = set()
-    with get_connection() as conn:
-        for (key,) in conn.execute(
-            "SELECT storage_key FROM conversation_attachments "
-            "WHERE storage_key IS NOT NULL"
-        ).fetchall():
-            known.add(key)
-            known.add(blobstore.plaintext_key(key))
-
-    return sorted(key for key in blobstore.list_keys() if key not in known)

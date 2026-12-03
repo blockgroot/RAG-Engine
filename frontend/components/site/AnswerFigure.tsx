@@ -1,5 +1,4 @@
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
-import { AskIcon, DeepIcon } from "@/components/ModeIcons";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
 
 const LINKS: Array<{ name: BrandName; title: string; meta: string }> = [
   { name: "notion", title: "Leave policy", meta: "Notion · People" },

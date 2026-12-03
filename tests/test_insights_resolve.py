@@ -200,26 +200,6 @@ def test_a_nonsense_period_falls_back_instead_of_reaching_sql():
     assert spec.period in ("week", "month", "quarter")
 
 
-def test_a_follow_up_patches_the_previous_spec_without_asking_again():
-    """One turn, no conversation: "now by month" adjusts the last spec rather
-    than re-resolving, so a follow-up cannot silently change the metric."""
-    previous = resolve.ChartSpec(
-        metric="issues_completed", group_by="subject", period="week", chart="bar"
-    )
-    patched = resolve.patch_spec(previous, period="month")
-    assert patched.metric == "issues_completed"
-    assert patched.group_by == "subject"
-    assert patched.period == "month"
-
-
-def test_a_follow_up_cannot_patch_in_an_unknown_dimension():
-    previous = resolve.ChartSpec(
-        metric="issues_completed", group_by=None, period="month", chart="line"
-    )
-    with pytest.raises(resolve.CannotChart):
-        resolve.patch_spec(previous, group_by="; DROP TABLE activity_facts")
-
-
 # --------------------------------------------------------------------------
 # Ask chat: classifier, not keywords
 # --------------------------------------------------------------------------

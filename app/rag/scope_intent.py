@@ -20,8 +20,6 @@ SPECIFIC = "specific"
 #: About the documents AS A WHOLE (summary, overview, themes): needs breadth.
 OVERVIEW = "overview"
 
-_INTENTS = frozenset({SPECIFIC, OVERVIEW})
-
 MAX_TOKENS = 8
 
 _PROMPT = """Classify what a search over a document collection must return to answer this question.

@@ -417,7 +417,7 @@ def test_a_starter_chip_never_names_a_document_you_cannot_open():
     a broken product on top of the leak."""
     import uuid
 
-    from app.api.chat import _titles_for_scope_by_provider
+    from app.api.chat_starters import _titles_for_scope_by_provider
     from app.db.connection import get_connection
     from app.vectorstore.pgvector_store import PgVectorStore
 
@@ -1066,9 +1066,6 @@ def test_an_edited_document_whose_sharing_went_dark_is_frozen_not_narrowed():
 
         def fetch_document(self, external_id):
             return SourceDocument("dark", "Edited", "new body", last_modified=new, access=dark)
-
-        def get_last_modified(self, external_id):
-            return new
 
     class _Store:
         def list_source_documents(self, org_id, provider, workspace_id=None):

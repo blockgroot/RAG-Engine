@@ -8,7 +8,7 @@ deliberately unused.
 
 Agents come from injected zero-arg getters, invoked only on the routed
 path, so unused agents never load their models. Entry point:
-``build_agent_graph`` (``api/chat.py``, ``api/slack_events.py``).
+``build_agent_graph`` (``api/chat_stream.py``, ``api/slack_events.py``).
 """
 
 from __future__ import annotations

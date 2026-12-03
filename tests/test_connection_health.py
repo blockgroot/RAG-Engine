@@ -21,7 +21,7 @@ from app.auth.credentials import (
     looks_like_auth_failure,
     mark_needs_reauth,
 )
-from app.core.exceptions import OAuthReauthRequiredError, SourceError
+from app.core.exceptions import SourceError
 
 from .conftest import requires_db
 

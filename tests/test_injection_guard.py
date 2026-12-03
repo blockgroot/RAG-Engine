@@ -114,9 +114,6 @@ class _Adapter:
                               source_uri="https://example.com/d1", last_modified=_T,
                               access=DocAccess.scope_public())
 
-    def get_last_modified(self, external_id):
-        return _T
-
 
 class _Store:
     def __init__(self) -> None:

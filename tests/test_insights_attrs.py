@@ -20,7 +20,6 @@ be charted. Now the writers keep every SIMPLE field (`insights/fields.py`) and
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import datetime, timedelta, timezone
 

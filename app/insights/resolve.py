@@ -13,7 +13,6 @@ import logging
 import re
 from dataclasses import dataclass, replace
 
-from ..core.exceptions import ProviderError
 from ..security.untrusted import UNTRUSTED_POLICY, UNTRUSTED_REMINDER, scrub_untrusted_text
 from . import query, registry
 from . import tables as doc_tables
@@ -1909,44 +1908,3 @@ def _parse_filters(raw) -> tuple[tuple[str, str], ...]:
         if isinstance(dim, str) and value is not None:
             out.append((dim, value[:120]))
     return tuple(sorted(out))
-
-
-def patch_spec(
-    spec: ChartSpec,
-    *,
-    group_by: str | None = ...,  # type: ignore[assignment]
-    period: str | None = None,
-) -> ChartSpec:
-    """Adjust an existing spec without re-resolving.
-
-    A follow-up must not change WHICH metric is shown. Validated like model
-    output: the caller is still a request body.
-    """
-    metric = registry.get(spec.metric)
-
-    if group_by is not ...:
-        if group_by is not None and group_by not in query.group_dims(metric):
-            raise CannotChart(
-                f"{metric.label} cannot be grouped that way. "
-                f"Options: {', '.join(query.group_dims(metric)) or 'none'}."
-            )
-        split_by = spec.split_by
-        if group_by is None or split_by == group_by:
-            # A split rides on the first grouping; without it (or merged into
-            # it) there is nothing left to split.
-            split_by = None
-        spec = replace(
-            spec,
-            group_by=group_by,
-            split_by=split_by,
-            chart=_pick_chart(metric, group_by, spec.chart),
-        )
-
-    if period is not None:
-        if period not in registry.PERIODS:
-            raise CannotChart(
-                f"Unknown period. Expected one of: {', '.join(registry.PERIODS)}."
-            )
-        spec = replace(spec, period=period)
-
-    return spec

@@ -401,65 +401,6 @@ class SlackAdapter(SourceAdapter):
                 )
         return refs
 
-    def channel_labels(self) -> list[str]:
-        """The channels this adapter reads, so a report states its coverage (never the whole workspace)."""
-        return [self._channel_label(cid) for cid in self._channel_ids]
-
-    def fetch_recent_messages(
-        self, since: float, *, max_messages: int = 300
-    ) -> tuple[list[dict], list[str]]:
-        """Messages posted since ``since`` (unix seconds), as an activity feed (not ingestion).
-
-        Returns ``(messages, truncated_channels)`` so the caller discloses partial coverage.
-        ``max_messages`` is split per channel so one busy channel cannot starve the rest;
-        history is newest-first, so a cap drops the oldest end.
-        """
-        channel_ids = list(self._channel_ids)
-        if not channel_ids:
-            return [], []
-        per_channel = max(1, max_messages // len(channel_ids))
-
-        collected: list[dict] = []
-        truncated: list[str] = []
-        for channel_id in channel_ids:
-            kept = 0
-            cursor = None
-            while True:
-                params = {"channel": channel_id, "oldest": since, "limit": 200}
-                if cursor:
-                    params["cursor"] = cursor
-                data = self._get("conversations.history", params)
-                for message in data.get("messages", []):
-                    ts = message.get("ts")
-                    text = _plain_text((message.get("text") or "").strip())
-                    # Skip system events and empty posts.
-                    if not ts or message.get("subtype") or not text:
-                        continue
-                    if self._is_bot_traffic(message):
-                        continue
-                    if kept >= per_channel:
-                        truncated.append(self._channel_label(channel_id))
-                        break
-                    collected.append(
-                        {
-                            "channel": self._channel_label(channel_id),
-                            "channel_id": channel_id,
-                            "user": self._display_name(message.get("user")),
-                            "text": text,
-                            "at": _ts_to_dt(ts),
-                            "reply_count": message.get("reply_count", 0),
-                            # Built from channel_id + ts: chat.getPermalink would be one call per message.
-                            "permalink": _thread_uri(channel_id, ts),
-                        }
-                    )
-                    kept += 1
-                else:
-                    cursor = (data.get("response_metadata") or {}).get("next_cursor")
-                    if cursor:
-                        continue
-                break
-        return collected, truncated
-
     def _fetch_thread_messages(self, channel_id: str, thread_ts: str) -> tuple[list[dict], bool]:
         """Return (messages, truncated) for one thread, newest-kept if oversized."""
         messages: list[dict] = []
@@ -567,12 +508,3 @@ class SlackAdapter(SourceAdapter):
                 container("slack", "channel", channel_id, self._channel_label(channel_id))
             ],
         )
-
-    def get_last_modified(self, external_id: str) -> datetime | None:
-        channel_id, _, thread_ts = external_id.partition(":")
-        if not channel_id or not thread_ts:
-            raise SourceError(f"Malformed Slack external_id: {external_id!r}")
-        messages, _ = self._fetch_thread_messages(channel_id, thread_ts)
-        if not messages:
-            return None
-        return _ts_to_dt(messages[-1].get("ts"))

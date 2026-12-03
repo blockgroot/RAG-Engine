@@ -15,7 +15,7 @@ import pytest
 from app.auth import build_oauth_provider, get_connection_token, list_connections, save_connection
 from app.auth.base import OAuthTokens
 from app.auth.notion_oauth import NotionOAuthProvider
-from app.config.settings import AuthSettings, NotionSettings
+from app.config.settings import NotionSettings
 from app.core.exceptions import ConfigurationError, OAuthError
 
 from .conftest import requires_db
@@ -238,8 +238,6 @@ def test_reconnect_replaces_existing_connection(store, org_cleanup):
 
 
 def test_compute_expires_at_converts_seconds_to_an_absolute_deadline():
-    from datetime import datetime, timezone
-
     from app.auth.base import compute_expires_at
 
     before = datetime.now(timezone.utc)

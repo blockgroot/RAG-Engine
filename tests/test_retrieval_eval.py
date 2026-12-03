@@ -12,7 +12,6 @@ import pytest
 from app.db import get_connection
 from evaluation.retrieval_eval import (
     RETRIEVAL_EVAL_CASES,
-    RetrievalEvalCase,
     run_retrieval_case,
     run_retrieval_suite,
     seed_eval_corpus,

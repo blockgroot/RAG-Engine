@@ -470,7 +470,7 @@ class AuditSettings:
     lettuce_url: str | None = None
     lettuce_token: str | None = None
     # Best balanced-accuracy cutoff measured on 60 RAGTruth-QA examples
-    # (scripts/bench_answer_check.py) was 0.61; re-measure on your own labels.
+    # (scripts/dev/bench_answer_check.py) was 0.61; re-measure on your own labels.
     lettuce_threshold: float = 0.6
     lettuce_timeout: float = 8.0
 

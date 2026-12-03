@@ -148,7 +148,6 @@ def test_aux_provider_is_not_routable():
     authored by different models would end up ranked against each other in one
     index.
     """
-    from app.llm.factory import build_aux_llm_provider
 
     import app.llm.factory as factory_module
     source = __import__("inspect").getsource(factory_module.build_aux_llm_provider)

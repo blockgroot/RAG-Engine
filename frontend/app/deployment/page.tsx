@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { LandingShell } from "@/components/LandingShell";
+import { LandingShell } from "@/components/shell/LandingShell";
 import { ContactLink } from "@/components/site/ContactLink";
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
 import { DeployHero } from "@/components/site/DeployHero";
 import { DeployChecklist } from "@/components/site/DeployChecklist";
 import { CloudSetupDemo } from "@/components/site/CloudSetupDemo";

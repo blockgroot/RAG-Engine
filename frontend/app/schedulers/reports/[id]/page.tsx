@@ -1,11 +1,11 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AnswerText } from "@/components/AnswerText";
-import { AppShell } from "@/components/AppShell";
+import { AnswerText } from "@/components/chat/AnswerText";
+import { AppShell } from "@/components/shell/AppShell";
 import { useMe } from "@/lib/useMe";
 import { api, ReportDetail } from "@/lib/api";
 
