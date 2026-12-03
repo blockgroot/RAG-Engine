@@ -1062,8 +1062,8 @@ async def _receive(
     org_id: str | None = None,
 ):
     if not secret:
-        # Same posture as INTERNAL_TICK_SECRET: an unconfigured secret closes
-        # the route rather than leaving an unauthenticated one open.
+        # An unconfigured secret closes the route rather than leaving an
+        # unauthenticated one open.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
     body = await request.body()

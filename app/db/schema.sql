@@ -514,7 +514,6 @@ CREATE TABLE IF NOT EXISTS conversation_attachments (
     user_id         UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     filename        TEXT NOT NULL,
     content_type    TEXT NOT NULL,
-    content         TEXT,
     char_count      INT  NOT NULL,
     truncated       BOOLEAN NOT NULL DEFAULT false,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -627,6 +626,23 @@ CREATE TABLE IF NOT EXISTS schema_marks (
     name       TEXT PRIMARY KEY,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Upload text lives only in the object store (no keys = uploads off). Uploads
+-- whose text was kept in Postgres lose it with the column below, so they are
+-- removed once rather than left reading as empty; an hour old at least, so an
+-- upload in flight is never taken.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'attachments_text_out_of_postgres') THEN
+        IF EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'conversation_attachments' AND column_name = 'content') THEN
+            DELETE FROM conversation_attachments
+             WHERE storage_key IS NULL AND created_at < now() - interval '1 hour';
+        END IF;
+        INSERT INTO schema_marks (name) VALUES ('attachments_text_out_of_postgres');
+    END IF;
+END $$;
+ALTER TABLE conversation_attachments DROP COLUMN IF EXISTS content;
 
 -- A chart a member kept: personal `(org_id, user_id)`, never shared. Stores
 -- the SPEC, so it stays current (unlike `scheduler_reports`, a snapshot).

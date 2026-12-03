@@ -55,7 +55,7 @@ A **multi-tenant Retrieval-Augmented Generation (RAG) platform for company Q&A o
 | Sources | Notion, Google Drive, Slack, Linear (indexed); GitHub (live, never embedded); Google Forms (sentiment labels only) | One `SourceAdapter` per indexed source. GitHub and Forms are not adapters. |
 | Access | Document sharing captured at sync | Drive per file, Slack per private channel, Linear per private team, GitHub per private repo. Notion is per space. One SQL predicate (`security/visibility.py`). |
 | Web search | **DuckDuckGo** via `ddgs` (keyless) | Tavily is the documented production swap |
-| Files | Cloudinary, or Postgres | Chat uploads: original bytes and extracted text as private authenticated assets; with no Cloudinary keys the text is kept in Postgres |
+| Files | Cloudinary | Chat uploads: original bytes and extracted text as private authenticated assets; with no Cloudinary keys uploads are off |
 | Email | SMTP, Resend or SendGrid | `EMAIL_SENDER=console` prints links locally and is not a production sender |
 | Safety | Prompt policy, scrubber, link provenance, canary, safeguard model, identifier masking | `app/security/`, `app/guard/`, `app/privacy/` |
 | Writes into tools | MCP (Model Context Protocol) | Agent mode only, through servers an admin adds; Slack and Google through Handbook's own MCP servers (`app/mcphost/`) |
@@ -72,7 +72,6 @@ flowchart TB
         WEB["Next.js portal → FastAPI /chat (streaming)"]
         SLK["Slack bot — /slack/events"]
         HOOK["Webhooks — /webhooks/{notion,linear,google}"]
-        TICK["External tick — /internal/tick"]
         CLI["scripts/cli.py"]
         ACT["Agent mode — /actions, /slack/interactivity"]
         AF["Ask a friend — /ask-friend, Slack user events"]
@@ -111,7 +110,7 @@ flowchart TB
     SRCA --> PIPE --> GRAPH & LIVE & PMEM
     PIPE --> DB
     INS --> DB
-    HOOK & TICK --> JOBS --> IPIPE --> SRC
+    HOOK --> JOBS --> IPIPE --> SRC
     IPIPE --> DB
     ACT --> LOOP --> MCP
     LOOP --> SRCA
@@ -124,7 +123,7 @@ There are **two end-to-end flows**: the **write path** (ingestion) and the **rea
 
 ## 5. END-TO-END FLOW A — Ingestion (the write path)
 
-**Entrypoints:** the Sources page (OAuth connect, then folder or channel scope), webhooks (`app/api/webhooks.py`, Slack events), and the external tick (`POST /internal/tick`). `scripts/ingest_notion.py` remains a one-off CLI. The worker is `app/jobs/`.
+**Entrypoints:** the Sources page (OAuth connect, then folder or channel scope), webhooks (`app/api/webhooks.py`, Slack events), and the worker's own timers. `scripts/ingest_notion.py` remains a one-off CLI. The worker is `app/jobs/`.
 
 **Orchestrator:** `app/ingestion/pipeline.py`, always for one explicit `provider`. A Google sync must not delete Notion documents.
 
@@ -257,7 +256,7 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 | `insights/` | — | `registry`, `query`, `resolve`, `store`, `tables`, `describe`, `attr_catalog`, `pins`, `table_answers` | Chart specs, validation and SQL over `activity_facts` and document tables; worked figures for Ask. |
 | `doctables/` | `DatasetAdapter` | `table_adapter.py`, `text_adapter.py`, `store.py`, `uploads.py` | Tables inside documents and uploads, saved as typed rows for charts. |
 | `chartrender/` | `ChartRenderer` | `matplotlib_renderer.py` | PNG charts for Slack. |
-| `attachments/` | — | `extract`, `limits`, `store`, `blobstore` | Chat uploads; bytes + extracted text in Cloudinary, or text in Postgres without it. |
+| `attachments/` | — | `extract`, `limits`, `store`, `blobstore` | Chat uploads; bytes + extracted text in Cloudinary; off without it. |
 | `actions/` | `base.py` | `loop`, `service`, `mcp*`, `policy`, `exposure`, `store` | Agent mode (§6.5). |
 | `mcphost/` | `base.py` | `slack.py`, `google.py` | Handbook's own MCP servers over Slack's and Google's regular APIs. |
 | `feedback/` | — | `store.py`, `topics.py` | Answer ratings and documentation gaps, grouped into topics. |
@@ -347,8 +346,8 @@ All read in `app/config/` and imported through `app/config/settings.py`. The ann
 | **Agent mode** | `ACTION_TTL_SECONDS` (900), `ACTION_RATE_PER_HOUR` (100), `ACTIONS_BLOCK_WIDER` (false), `MCP_*`, `HANDBOOK_MCP_URL` |
 | **Email** | `EMAIL_SENDER` (`console` in code; `smtp`, `resend` or `sendgrid` for real mail) |
 | **Install** | `HANDBOOK_DEPLOYMENT` (`cloud` or `selfhosted`), `HANDBOOK_VERSION`, `UPDATE_CHECK_ENABLED`, `UPDATER_URL` + `UPDATER_TOKEN`, `SIGNUP_ENABLED` (off in the self-hosted compose) |
-| **Freshness** | `INTERNAL_TICK_SECRET`; webhook secrets for Slack, Linear, Notion; `DRIVE_PUSH_BASE_URL` |
-| **Files** | Cloudinary cloud, key and secret — all set, or none (text then kept in Postgres) |
+| **Freshness** | Webhook secrets for Slack, Linear, Notion; `DRIVE_PUSH_BASE_URL` |
+| **Files** | Cloudinary cloud, key and secret — all three, or uploads are off |
 
 ---
 

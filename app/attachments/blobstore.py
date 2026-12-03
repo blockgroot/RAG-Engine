@@ -38,7 +38,7 @@ def plaintext_key(key: str) -> str:
 
 
 def configured() -> bool:
-    """False when no object store is set up: the caller keeps text in Postgres."""
+    """False when no object store is set up: uploads are then off."""
     return CloudinarySettings.from_env().configured
 
 

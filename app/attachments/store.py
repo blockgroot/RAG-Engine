@@ -30,6 +30,20 @@ class Attachment:
     injection_score: float | None = None
 
 
+UPLOADS_OFF_MESSAGE = (
+    "File uploads aren't set up yet. Ask your admin to add Cloudinary to upload files."
+)
+
+
+class UploadsNotConfigured(AttachmentStorageError):
+    """No object store: uploads are off rather than kept in Postgres."""
+
+
+def uploads_enabled() -> bool:
+    """Whether a member may upload: only with an object store configured."""
+    return blobstore.configured()
+
+
 def save_attachment(
     *,
     org_id: str,
@@ -47,38 +61,17 @@ def save_attachment(
     Insert the row (it mints the key), upload, then stamp the key. A failed
     upload deletes the row and raises, or it would read as an empty file.
     ``data`` (original bytes) is optional; without it only the download is
-    missing. With no object store, the text goes in ``content``.
+    missing. With no object store it refuses: uploads need Cloudinary.
     """
     if not blobstore.configured():
-        with get_connection() as conn:
-            row = conn.execute(
-                "INSERT INTO conversation_attachments "
-                "(conversation_id, org_id, user_id, filename, content_type, "
-                " content, char_count, truncated, injection_score) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                "RETURNING id::text",
-                (
-                    conversation_id,
-                    org_id,
-                    user_id,
-                    filename,
-                    content_type,
-                    content,
-                    len(content),
-                    truncated,
-                    injection_score,
-                ),
-            ).fetchone()
-        return Attachment(
-            row[0], filename, len(content), truncated, injection_score=injection_score
-        )
+        raise UploadsNotConfigured(UPLOADS_OFF_MESSAGE)
 
     with get_connection() as conn:
         row = conn.execute(
             "INSERT INTO conversation_attachments "
             "(conversation_id, org_id, user_id, filename, content_type, "
-            " content, char_count, truncated, injection_score) "
-            "VALUES (%s, %s, %s, %s, %s, NULL, %s, %s, %s) "
+            " char_count, truncated, injection_score) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
             "RETURNING id::text",
             (
                 conversation_id,
@@ -147,13 +140,12 @@ def load_attachment_texts(
 ) -> list[Attachment]:
     """The attachments with their text, oldest first, for the prompt.
 
-    Text from the cached plaintext asset, else the `content` column, else the
-    original bytes re-extracted. A file with none is omitted, never sent
+    Text from the cached plaintext asset, else the original bytes re-extracted. A file with none is omitted, never sent
     empty (the model would answer "it says nothing").
     """
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT id::text, filename, char_count, truncated, content, storage_key, "
+            "SELECT id::text, filename, char_count, truncated, storage_key, "
             "injection_score "
             "FROM conversation_attachments "
             "WHERE conversation_id = %s AND org_id = %s AND user_id = %s "
@@ -162,8 +154,8 @@ def load_attachment_texts(
         ).fetchall()
 
     loaded: list[Attachment] = []
-    for attachment_id, filename, char_count, truncated, content, storage_key, score in rows:
-        text = _resolve_text(attachment_id, filename, content, storage_key)
+    for attachment_id, filename, char_count, truncated, storage_key, score in rows:
+        text = _resolve_text(attachment_id, filename, storage_key)
         if text:
             loaded.append(
                 Attachment(attachment_id, filename, char_count, truncated, text, score)
@@ -172,7 +164,7 @@ def load_attachment_texts(
 
 
 def _resolve_text(
-    attachment_id: str, filename: str, content: str | None, storage_key: str | None
+    attachment_id: str, filename: str, storage_key: str | None
 ) -> str | None:
     """Text for one attachment, or None when nothing could be recovered."""
     if storage_key:
@@ -184,9 +176,6 @@ def _resolve_text(
                 attachment_id,
                 exc_info=True,
             )
-
-    if content:
-        return content
 
     if storage_key:
         # Last resort: re-parse the original. Expensive, which is exactly why

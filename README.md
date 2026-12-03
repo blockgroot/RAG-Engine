@@ -36,7 +36,7 @@ A plain walk through each feature: [current-features.md](docs/handbook/current-f
   Doc) and runs each only after the person approves its card. Every write goes through an MCP
   server an admin added, with the person's own sign-in.
 - **File uploads in chat** — used together with company documents; stored privately in
-  Cloudinary, or in Postgres when no Cloudinary keys are set.
+  Cloudinary; without Cloudinary keys, uploads are off.
 - **Ask a friend** — when Handbook can't answer in the web chat, it drafts a note the asker edits
   and sends to one colleague, as a Slack DM from their own account or by email. A Slack reply is
   noticed and shown in the bell; with the colleague's yes and an admin's (or space owner's)
@@ -116,7 +116,7 @@ See [CLAUDE.md](CLAUDE.md) for the constraints behind each decision.
   offers Claude Haiku 5.5 only (the default); background work runs on a separate aux model
   (`LLM_AUX_*`, Gemini in production), never pickable or charged. A company can add its own key
   and choose up to 20 of its models for the menu (Admin › Model).
-- **Storage & email:** Cloudinary for uploads (optional); email through SMTP, Resend or SendGrid
+- **Storage & email:** Cloudinary for uploads (required for uploads); email through SMTP, Resend or SendGrid
 - **Frontend:** Next.js (App Router), plain CSS
 
 ## Getting started
@@ -192,7 +192,6 @@ for the full list with inline documentation. The essentials:
 | `FRONTEND_URL` / `API_CORS_ORIGINS` | Frontend origin (magic links, CORS) |
 | `NEXT_PUBLIC_API_BASE_URL` / `API_PROXY_TARGET` | Frontend `/api` rewrite → FastAPI (see `frontend/.env.example`) |
 | `EMAIL_SENDER` | `smtp`, `resend` or `sendgrid` (`console` prints links locally, for development only) |
-| `INTERNAL_TICK_SECRET` | Authenticates the external tick that drives automatic sync |
 | `SLACK_SIGNING_SECRET`, `LINEAR_WEBHOOK_SECRET`, `NOTION_WEBHOOK_VERIFICATION_TOKEN`, `DRIVE_PUSH_BASE_URL` | Instant updates; each receiver is closed until set. Notion's token needs no env var: it is stored when Notion sends it; read it with `python scripts/notion_webhook_token.py` for Notion's Verify form |
 | `GUARD_MODE` / `GUARD_API_KEY` / `GUARD_BASE_URL` | Prompt-injection guard, on its own account if set |
 | `MASK_IDENTIFIERS` | On by default; `false` is the kill switch for identifier masking |

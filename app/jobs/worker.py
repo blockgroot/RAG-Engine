@@ -310,12 +310,10 @@ def run_facts_tick() -> int:
 def run_upkeep() -> dict[str, int]:
     """The background work that must not wait for an outside cron.
 
-    Run by ``run_external_tick`` (the cron, and the separate worker) and by the
-    worker inside the API about hourly while the server is awake
-    (``app/api/main.py``): on a free host that sleeps when idle there is no
-    cron, and without this a sleeping-and-waking server never polled, let
-    Drive's push channels lapse, and kept chats past their retention. Each
-    step is bounded and never raises.
+    Run by ``run_external_tick`` (the separate worker) and by the worker inside
+    the API about hourly (``app/api/main.py``): without it nothing polled, let
+    Drive's push channels lapse, or kept chats past their retention. Each step
+    is bounded and never raises.
     """
     synced = run_sync_tick()
     facts = run_facts_tick()
@@ -413,11 +411,10 @@ def run_upkeep() -> dict[str, int]:
 
 
 def run_external_tick() -> dict[str, int]:
-    """One externally-driven pass: reap, upkeep, backfills, run schedulers.
+    """One background pass: reap, upkeep, backfills, run schedulers.
 
-    ``POST /internal/tick`` from an outside cron both wakes a host that sleeps
-    without inbound traffic and does the work. ``run_maintenance`` is hourly
-    and not run here. Returns per-step counts.
+    Called by the worker loop every ``tick_interval``. ``run_maintenance`` is
+    hourly and not run here. Returns per-step counts.
     """
     from ..config.settings import SchedulerSettings
 
@@ -500,8 +497,8 @@ def run_forever(
     """Poll for queued jobs forever, with interleaved timers for reaping,
     pushes, maintenance, syncs and schedulers (same as the in-API worker).
 
-    Also runs ``run_external_tick``: a self-hosted install has no cron
-    calling ``/internal/tick``. Each step is safe to repeat.
+    Also runs ``run_external_tick`` every ``tick_interval``. Each step is safe
+    to repeat.
     """
     import time
 

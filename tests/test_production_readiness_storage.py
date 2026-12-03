@@ -23,8 +23,8 @@ def _chat_with_upload(org_id: str) -> tuple[str, str]:
         ).fetchone()[0]
         conn.execute(
             "INSERT INTO conversation_attachments (conversation_id, org_id, user_id, filename, "
-            "content_type, content, char_count, storage_key) "
-            "VALUES (%s::uuid, %s::uuid, %s::uuid, 'a.pdf', 'application/pdf', '', 0, %s)",
+            "content_type, char_count, storage_key) "
+            "VALUES (%s::uuid, %s::uuid, %s::uuid, 'a.pdf', 'application/pdf', 0, %s)",
             (conversation_id, org_id, user_id, key),
         )
     return conversation_id, key

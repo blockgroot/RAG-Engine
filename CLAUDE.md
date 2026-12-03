@@ -513,7 +513,7 @@ responses are never indexed.
 **Runtime.** Import heavy libraries inside functions. Chunking uses the heuristic
 counter, not the BGE tokenizer. `CHUNK_MAX_CHARS=4000`. The browser calls this
 origin at `/api`; Next rewrites to FastAPI. Do not point `NEXT_PUBLIC_API_BASE_URL`
-at Render. `render.yaml` does not configure production Hand-Book. Supabase uses the
+at Render. Supabase uses the
 session pooler (5432).
 
 **Act (writes).** Users see it as **Agent mode** (chat chip "Agent", Account → Agent,
@@ -615,7 +615,7 @@ first one kept wins.
 set, else per process. Which buckets a request takes is `security/rate_limit.py`
 only: every router a person calls takes `limit_request`; a question (chat, Agent,
 charts, scheduler setup, Slack) takes the person's AND the company's bucket in
-one step; sending an email takes `limit_email`. Slack, webhooks, the cron and the
+one step; sending an email takes `limit_email`. Slack, webhooks and the
 MCP host are not limited. Chat answers being written at once are places
 (`take_place`, leased so a dead server's free themselves): a person's own cap is
 refused at once, the shared cap waits. Every refusal is logged with the limit's
@@ -648,6 +648,8 @@ web chat only. A confirmed email change keeps the old address as an alias.
 admin; a missing optional scope must not fail the Drive connect. Indexed reports
 describe current content, never a diff. `sync_requested_at` is a flag, not a queue.
 A table that only grows (tokens, drafts, sync jobs, reports, questions) gets a rule in `jobs/retention.py`, run by `run_upkeep`: bounded per pass, never the company's data, and it keeps each connection's latest job and each schedule's latest report.
+An upload's bytes and text live only in Cloudinary: with no keys uploads are off (503,
+attach button hidden, `attachments.store.uploads_enabled`), never kept in Postgres.
 Removing an attachment is idempotent (`deleted: false` for one already gone,
 never a 404) and answers on the row delete; the object-store purge runs after
 the response. Every deleted attachment row queues its stored files by trigger

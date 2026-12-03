@@ -1,7 +1,7 @@
 """In-chat file attachments: extract text, keep it with the conversation.
 
 Never embedded and never written to `documents`; the uploader's own, in that
-chat. Bytes and text live in the object store when one is configured.
+chat. Bytes and text live only in the object store; without one, uploads are off.
 """
 
 from .blobstore import (

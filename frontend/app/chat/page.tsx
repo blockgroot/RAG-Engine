@@ -170,6 +170,14 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
   const [pending, setPending] = useState<string[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // Null until known: uploads need Cloudinary on the server; without it the
+  // attach button is hidden and a dropped file gets this message instead.
+  const [uploadsOff, setUploadsOff] = useState<string | null>(null);
+  useEffect(() => {
+    api.chatUploads()
+      .then((r) => setUploadsOff(r.enabled ? null : r.message))
+      .catch(() => undefined);
+  }, []);
   const codeAvailable = workspaceId ? workspaceGithub : Boolean(me?.github_connected);
   const slackAvailable = workspaceId ? workspaceSlack : Boolean(me?.slack_ready);
   const linearAvailable = workspaceId ? workspaceLinear : Boolean(me?.linear_ready);
@@ -552,6 +560,10 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
 
   async function attach(files: FileList | null) {
     if (!files?.length || uploading) return;
+    if (uploadsOff) {
+      window.alert(uploadsOff);
+      return;
+    }
     setUploadError(null);
     setUploading(true);
     setPending(Array.from(files).map((f) => f.name));
@@ -1208,7 +1220,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
             onChange={(e) => attach(e.target.files)}
           />
           <div className="composer-tools">
-            <button
+            {!uploadsOff && <button
               type="button"
               className="chat-composer-attach"
               onClick={() => fileInput.current?.click()}
@@ -1217,7 +1229,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
               title="Add files"
             >
               {uploading ? <span className="composer-spinner" aria-hidden /> : <PlusIcon />}
-            </button>
+            </button>}
           </div>
           <textarea
             ref={askInputRef}

@@ -24,7 +24,6 @@ from ..rag import shutdown_summary_folds
 from ..security.rate_limit import limit_request, report_store
 from . import admin as admin_router
 from . import connector_apps as connector_apps_router
-from . import internal as internal_router
 from . import account as account_router
 from . import actions as actions_router
 from . import mcp_actions as mcp_actions_router
@@ -260,7 +259,6 @@ def create_app() -> FastAPI:
         app.include_router(router.router, dependencies=[Depends(limit_request)])
     # Not a person: the cron tick, our MCP servers and signed webhooks.
     # Per-IP limits would drop real events.
-    app.include_router(internal_router.router)
     app.include_router(mcp_host_router.router)
     app.include_router(slack_act_router.router)
     app.include_router(slack_events_router.router)

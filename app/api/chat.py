@@ -76,6 +76,15 @@ def ai_usage(model: str | None = None, session: SessionClaims = Depends(get_sess
     return usage(session.user_id, session.org_id, model)
 
 
+@router.get("/uploads")
+def uploads_status(session: SessionClaims = Depends(get_session)):
+    """Whether file uploads are on (an object store is configured), so the
+    chat hides its attach button instead of failing after the pick."""
+    from ..attachments import store as attach_store
+
+    return {"enabled": attach_store.uploads_enabled(), "message": attach_store.UPLOADS_OFF_MESSAGE}
+
+
 @router.get("/models")
 def list_models(session: SessionClaims = Depends(get_session)):
     """The models a member may pick, plus the default's identity.

@@ -474,9 +474,6 @@ class AutoSyncSettings:
     # start 40 ingests at once); raise it, not the interval, when schedules slip.
     interval_hours: int = 1
     batch_size: int = 5
-    #: Secret for ``POST /internal/tick``. Unset disables it: an open tick spends
-    #: every tenant's provider quota.
-    tick_secret: str | None = None
 
     @classmethod
     def from_env(cls) -> "AutoSyncSettings":
@@ -496,7 +493,6 @@ class AutoSyncSettings:
                     os.getenv("AUTO_SYNC_BATCH_SIZE") or cls.batch_size
                 ),
             ),
-            tick_secret=(os.getenv("INTERNAL_TICK_SECRET") or None),
         )
 
 

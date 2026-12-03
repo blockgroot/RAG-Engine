@@ -144,6 +144,7 @@ export const chatApi = {
 
   chatUsage: (model: string) =>
     request<AiUsage>(`/chat/usage?model=${encodeURIComponent(model)}`),
+  chatUploads: () => request<{ enabled: boolean; message: string }>("/chat/uploads"),
   chatModels: () =>
     request<{ default: string; default_label: string; models: ModelChoice[] }>(
       "/chat/models",

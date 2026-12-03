@@ -87,8 +87,7 @@ services:
       retries: 30
       start_period: 30s
 
-  # Same image as api. Runs every background job, including the ones Cloud
-  # gets from its /internal/tick cron. Waits for api so the schema is
+  # Same image as api. Runs every background job. Waits for api so the schema is
   # applied once, not by two processes at the same time.
   worker:
     <<: *backend
