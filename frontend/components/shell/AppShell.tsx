@@ -110,6 +110,16 @@ function IconAnswers() {
   );
 }
 
+function IconDuplicates() {
+  // Two overlapping pages: copies of one document.
+  return (
+    <RailIcon>
+      <path d="M8.5 4.5h9a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 7 16V6a1.5 1.5 0 0 1 1.5-1.5z" {...SOFT} {...LINE} />
+      <path d="M5 8v10.5A1.5 1.5 0 0 0 6.5 20H15" {...LINE} />
+    </RailIcon>
+  );
+}
+
 function IconPeople() {
   return (
     <RailIcon>
@@ -356,6 +366,21 @@ export function AppShell({
                   <span className="rail-link-copy">
                     <span className="rail-link-title">Colleague answers</span>
                     <span className="rail-link-hint">Saved from Ask a friend</span>
+                  </span>
+                </Link>
+                {/* Always shown to admins: this is where they turn it on. */}
+                <Link
+                  href="/admin/organise"
+                  className="rail-link"
+                  data-active={pathname.startsWith("/admin/organise") ? "true" : "false"}
+                  aria-current={pathname.startsWith("/admin/organise") ? "page" : undefined}
+                >
+                  <span className="rail-ico">
+                    <IconDuplicates />
+                  </span>
+                  <span className="rail-link-copy">
+                    <span className="rail-link-title">Duplicates</span>
+                    <span className="rail-link-hint">Copies of one document</span>
                   </span>
                 </Link>
                 {/* Always shown to admins: this is where they turn Act on. */}

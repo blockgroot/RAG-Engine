@@ -291,3 +291,18 @@
 .room-sources .source-row-actions { align-self: stretch; margin-left: 0; width: auto; }
 .room-sources .source-live-copy p { font-size: 0.82rem; color: var(--ink-muted); }
 .room-sources .room-add-grid .source-row-actions .button { line-height: 1.25; }
+
+/* Organise duplicates (components/admin/DuplicateGroups.tsx): reuses the gap list. */
+.dup-changes { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.dup-changes li { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.dup-changes span { padding: 0.45rem 0.6rem; border-radius: 8px; background: #fff; color: var(--ink); overflow-wrap: anywhere; }
+.dup-changes small { display: block; font-size: 0.68rem; font-weight: 650; color: var(--ink-muted); margin-bottom: 0.15rem; }
+.dup-docs { border: 0; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.dup-doc { display: flex; align-items: center; gap: 0.7rem; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.dup-doc:has(input:checked) { border-color: var(--accent); }
+.dup-doc > span { flex: 1; min-width: 0; display: grid; gap: 0.1rem; }
+.dup-doc b { font-size: 0.88rem; overflow-wrap: anywhere; }
+.dup-doc small { font-size: 0.74rem; }
+.dup-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.dup-kept { padding: 0.7rem 0.9rem; border-radius: 10px; background: #ecfdf3; color: #054f31; font-size: 0.86rem; line-height: 1.5; }
+@media (max-width: 640px) { .dup-changes li { grid-template-columns: 1fr; } }

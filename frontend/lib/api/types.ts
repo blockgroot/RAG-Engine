@@ -753,7 +753,7 @@ export type UpdateProgress = {
 };
 
 export type Notification = {
-  kind: "reauth" | "scope" | "injection" | "gap" | "update" | "reply" | "answer";
+  kind: "reauth" | "scope" | "injection" | "gap" | "update" | "reply" | "answer" | "duplicates";
   /** A reply: the turn it answers, so opening it marks it seen. */
   ref?: { conversation_id: string; turn_index: number };
   severity: "high" | "medium";
@@ -763,4 +763,33 @@ export type Notification = {
   detail: string;
   action: string;
   href: string;
+};
+
+/** One document in a group of copies (`/admin/organise`). */
+export type DuplicateDocument = {
+  id: string;
+  title: string;
+  provider: string;
+  /** Link to the file in its tool, http(s) only, or null. */
+  uri: string | null;
+  last_modified: string | null;
+  last_editor: string | null;
+};
+
+/** Copies of one document: `duplicate` (each holds the other) or `contained`
+ * (one is part of the other). `changed` pairs sentences that differ slightly. */
+export type DuplicateGroup = {
+  id: string;
+  /** Most recently edited first. */
+  documents: DuplicateDocument[];
+  pairs: { a: string; b: string; verdict: "duplicate" | "contained"; changed: [string, string][] }[];
+};
+
+export type OrganisePage = {
+  enabled: boolean;
+  company_enabled: boolean;
+  groups: DuplicateGroup[];
+  /** Groups holding a document this reviewer cannot open: counted, never named. */
+  hidden: number;
+  more: boolean;
 };

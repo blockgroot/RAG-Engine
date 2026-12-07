@@ -26,7 +26,9 @@ function KindIcon({ kind }: { kind: Notification["kind"] }) {
           ? "m6.5 10.5 2.5 2.5 4.5-5"
           : kind === "reply"
             ? "M4.5 5.5h11v7h-6l-3.5 3v-3H4.5z"
-            : "M10 6v4.5M10 14v.01";
+            : kind === "duplicates"
+              ? "M7 4.5h7.5v9.5H7zM5 7v8.5h7"
+              : "M10 6v4.5M10 14v.01";
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
       <path d={d} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
