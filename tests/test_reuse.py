@@ -138,28 +138,33 @@ def test_reuse_never_crosses_a_tenant_boundary():
 
 @requires_db  # uses the real BGE-M3 embedder fixture (loaded once per session)
 def test_reuse_threshold_separates_same_fact_from_new_topic_on_real_embeddings(embedder):
-    """Validate the 0.60 starting threshold against real BGE-M3 similarities.
+    """Validate the reuse threshold against the configured embedder's real
+    similarities (Jina v3 today; 0.72 was tuned on BGE-M3 and reused the wrong
+    passages under Jina).
 
-    A repeat/clarification about the already-retrieved fact must embed CLOSER to the
-    stored chunk than the reuse threshold, while a genuinely new-topic follow-up
-    embeds FURTHER — otherwise 0.60 would over- or under-trigger reuse in practice.
-    This is the empirical check behind the documented threshold (see CLAUDE.md §4).
+    A repeat about the already-retrieved fact must embed CLOSER to the stored chunk
+    than the threshold, and DIFFERENT follow-ups (another kind of leave, another
+    group of employees) FURTHER, or reuse answers them from the wrong passage.
+    This is the empirical check behind the documented threshold (CLAUDE.md §4).
     """
     threshold = ReuseSettings().threshold
     chunk = "Full-time employees are entitled to 25 days of paid annual leave per year."
     same_fact = "How many paid annual leave days do full-time employees get?"
-    new_topic = "How many paid sick days do employees get?"
+    different = (
+        "How many paid sick days do employees get?",
+        "How many leave days do part-time employees get?",  # 0.81 under Jina v3
+    )
 
-    cvec, same_vec, new_vec = embedder.embed([chunk, same_fact, new_topic])
+    cvec, same_vec, *new_vecs = embedder.embed([chunk, same_fact, *different])
     same_sim = RagPipeline._cosine(same_vec, cvec)
-    new_sim = RagPipeline._cosine(new_vec, cvec)
-
     assert same_sim >= threshold, (
         f"same-fact follow-up should reuse (sim {same_sim:.3f} >= {threshold})"
     )
-    assert new_sim < threshold, (
-        f"new-topic follow-up should retrieve fresh (sim {new_sim:.3f} < {threshold})"
-    )
+    for question, vec in zip(different, new_vecs):
+        sim = RagPipeline._cosine(vec, cvec)
+        assert sim < threshold, (
+            f"{question!r} should retrieve fresh (sim {sim:.3f} < {threshold})"
+        )
 
 
 class _LongInputRejectingEmbedder(KeywordEmbedder):
@@ -227,3 +232,116 @@ def test_a_turn_with_its_own_worked_figures_never_reuses_the_last_turns_chunks()
     finally:
         reset_answers(token)
     assert r2.retrieval_reused is False and store.query_calls == 2
+
+
+# -- the reuse re-check: access and freshness --------------------------------
+# Sharing can be revoked and a page edited between two questions; reusing the
+# remembered chunk then would quote what the asker may no longer read, or an
+# old version. Each case must search fresh instead.
+
+
+def _two_turns(store, *, between=lambda store, memory, cid: None):
+    llm = RecordingLLM(rewrite="How many paid annual leave days do we get?")
+    memory = InMemoryConversationStore()
+    pipe = _pipeline(llm, store, memory)
+    cid = memory.create_conversation(ORG)
+    pipe.answer("How many annual leave days do we get?", ORG, conversation_id=cid)
+    between(store, memory, cid)
+    return pipe.answer("sorry, can you repeat that?", ORG, conversation_id=cid)
+
+
+def test_reuse_still_fires_when_the_chunk_is_readable_and_unchanged():
+    store = RecordingVectorStore(ORG, content="leave: full-time employees get 25 days")
+    r2 = _two_turns(store)
+    assert r2.retrieval_reused is True and store.query_calls == 1
+
+
+def test_a_document_the_asker_can_no_longer_open_is_not_reused():
+    store = RecordingVectorStore(ORG, content="leave: full-time employees get 25 days")
+
+    def revoke(store, memory, cid):
+        store.hidden = True
+
+    r2 = _two_turns(store, between=revoke)
+    assert r2.retrieval_reused is False and store.query_calls == 2
+
+
+def test_a_document_re_synced_since_the_last_turn_is_not_reused():
+    from datetime import datetime, timedelta, timezone
+
+    store = RecordingVectorStore(ORG, content="leave: full-time employees get 25 days")
+
+    def resync(store, memory, cid):
+        store.resynced_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+
+    r2 = _two_turns(store, between=resync)
+    assert r2.retrieval_reused is False and store.query_calls == 2
+
+
+def test_a_remembered_chunk_without_a_save_time_is_not_reused():
+    from dataclasses import replace
+
+    store = RecordingVectorStore(ORG, content="leave: full-time employees get 25 days")
+
+    def forget_time(store, memory, cid):
+        memory._last[cid] = [replace(r, stored_at=None) for r in memory._last[cid]]
+
+    r2 = _two_turns(store, between=forget_time)
+    assert r2.retrieval_reused is False and store.query_calls == 2
+
+
+def test_the_re_check_passes_the_asker_and_scope_to_the_store():
+    from app.vectorstore.base import Viewer
+
+    seen = {}
+    store = RecordingVectorStore(ORG, content="leave: full-time employees get 25 days")
+    real = store.chunks_at
+
+    def spy(org_id, positions, *, workspace_id=None, viewer=None, unchanged_since=None):
+        seen.update(workspace_id=workspace_id, viewer=viewer, since=unchanged_since)
+        return real(org_id, positions, workspace_id=workspace_id, viewer=viewer,
+                    unchanged_since=unchanged_since)
+
+    store.chunks_at = spy
+    llm = RecordingLLM(rewrite="How many paid annual leave days do we get?")
+    memory = InMemoryConversationStore()
+    pipe = _pipeline(llm, store, memory)
+    cid = memory.create_conversation(ORG)
+    asker = Viewer(email="a@example.com")
+    pipe.answer("How many annual leave days do we get?", ORG, conversation_id=cid,
+                workspace_id="ws-1", viewer=asker)
+    pipe.answer("sorry, can you repeat that?", ORG, conversation_id=cid,
+                workspace_id="ws-1", viewer=asker)
+    assert seen["workspace_id"] == "ws-1" and seen["viewer"] == asker
+    assert seen["since"] is not None
+
+
+def test_chunks_at_drops_chunks_written_after_unchanged_since():
+    """Real SQL: a re-sync rewrites a document's chunks, so ``unchanged_since``
+    before that write hides them and after it keeps them."""
+    import os
+    import uuid
+    from datetime import timedelta
+
+    import pytest
+
+    if not os.getenv("DATABASE_URL"):
+        pytest.skip("needs a database")
+    from app.db.connection import get_connection
+    from app.vectorstore.pgvector_store import PgVectorStore
+
+    store = PgVectorStore()
+    vector = [0.0] * int(os.getenv("EMBEDDING_DIM", "1024"))
+    vector[0] = 1.0
+    org = store.create_organization(f"reuse-test-{uuid.uuid4().hex[:8]}")
+    try:
+        doc = store.add_document(org, "Leave", ["leave: 25 days"], [vector])
+        positions = [(doc, 0)]
+        with get_connection() as conn:
+            db_now = conn.execute("SELECT now()").fetchone()[0]
+        assert store.chunks_at(org, positions, unchanged_since=db_now + timedelta(hours=1))
+        assert store.chunks_at(org, positions, unchanged_since=db_now - timedelta(hours=1)) == []
+        assert store.chunks_at(org, positions)  # no bound: unchanged behaviour
+    finally:
+        with get_connection() as conn:
+            conn.execute("DELETE FROM organizations WHERE id = %s::uuid", (org,))

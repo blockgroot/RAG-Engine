@@ -2,7 +2,7 @@
 
 Lists every issue the Linear API key can see, flattens description + comments
 to text, chunks + embeds it, and stores it under a freshly-created org. Same
-per-org-token pattern as ``ingest_notion.py`` (Phase 9): each org gets its own
+per-org-token pattern as ``ingest_notion.py``: each org gets its own
 personal API key in ``LINEAR_TOKEN_<NAME>``.
 
 Setup:

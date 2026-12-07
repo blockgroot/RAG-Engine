@@ -1,31 +1,21 @@
-"""Act from Slack: ask the bot, in plain words, to do something in a tool.
+"""Act from Slack: ask the bot in plain words to do something in a tool.
 
-``@Handbook create a Linear issue in Platform about this thread`` in a channel,
-or the same words in a DM. A separate mode from answering: one small model
-check reads whether the message ASKS for an action and quotes the words that
-do; code keeps the verdict only when that quote is in the message
-(``slack_request``). A question, or a failed check, is answered exactly as
-before. ``act <request>`` still forces a draft without the check. Either way
-the result is only a draft: nothing runs until the asker approves. Each
-place is handled apart, because each is a different permission decision:
+A model check reads whether a message ASKS for an action; kept only when its
+quoted words are in the message (``slack_request``). ``act <request>`` skips
+the check. Either way it is a draft until the asker approves.
 
-* **DM** -- the person's own surface. The draft may read company-wide content
-  as THEM (their ``Viewer``), like the web Act page. The approval card is a
-  message in the DM.
-* **Channel** (public or private) -- other people are in the room. The draft
-  may read only THAT channel's own content as the room's viewer (public-only
-  plus that channel), exactly like a channel answer, so it can never carry the
-  asker's private documents into the room. The card is ephemeral: only the
-  asker sees the draft and the buttons. A Slack post from a channel can only
-  be a reply in the same thread.
+* DM: drafts as the person (their ``Viewer``); the card is a DM message.
+* Channel: drafts from every tool as the ROOM (``surface_viewer``: only what
+every member can open), so no private document enters the room; the card is
+ephemeral and a post can only reply in the same thread.
 
-An admin turns each surface on apart (Admin › Actions). Approve works only for
-the person who asked, and only for the payload that was shown. The click is
-verified like every Slack request, acknowledged at once, and handled after.
+Each surface has its own admin switch. Approve works only for the asker and
+the payload shown.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -40,6 +30,7 @@ from ..actions.factory import get_action
 from ..actions.draft import asked_for
 from ..actions.exposure import NEEDS_ACK
 from ..actions.store import ActionRow
+from ..askfriend import answers
 from ..auth.credentials import get_live_connection_token
 from ..auth.users import get_member_by_address
 from ..config.settings import SlackSettings
@@ -55,6 +46,7 @@ from ..core.exceptions import (
 from ..security.untrusted import UNTRUSTED_POLICY, UNTRUSTED_REMINDER, scrub_untrusted_text
 from ..sources.slack_utils import channel_tag
 from ..vectorstore.base import Viewer
+from . import ask_friend as ask_friend_api
 
 logger = logging.getLogger("actions.slack")
 
@@ -64,11 +56,12 @@ API = "https://slack.com/api"
 _TIMEOUT = 15.0
 _SECTION_LIMIT = 2900  # Slack's section text limit is 3000
 
-_MENTION = re.compile(r"<@[A-Z0-9]+(?:\|[^>]*)?>")
 _ACT = re.compile(r"^\s*(?:agent|act)\b[\s:,\-]*(.*)$", re.IGNORECASE | re.DOTALL)
 _CHANNEL_REF = re.compile(r"<#[A-Z0-9]+\|([^>]*)>")
 _USER_REF = re.compile(r"<@[A-Z0-9]+\|([^>]*)>")
 _LINK = re.compile(r"<((?:https?|mailto):[^|>]+)(?:\|[^>]*)?>")
+_LEADING_MENTIONS = re.compile(r"^\s*(?:<@[A-Z0-9]+(?:\|[^>]*)?>\s*)+")
+_BARE_USER_REF = re.compile(r"<@([UW][A-Z0-9]+)>")
 
 USAGE = (
     "Tell me what to do after `act`, for example: "
@@ -77,11 +70,11 @@ USAGE = (
 
 
 def act_request(text: str) -> str | None:
-    """The request after an explicit ``act`` command, or ``None`` when the
-    message is not one. Bot mentions are dropped first, so both
-    ``@Handbook act …`` and a DM's ``act …`` count. An exact command word,
-    not a guess at intent: a question is never turned into a write."""
-    match = _ACT.match(_MENTION.sub(" ", text or "").strip())
+    """The request after an explicit ``act`` command, or ``None``.
+
+    Bot mentions are dropped first. An exact command word, never a guess at intent.
+    """
+    match = _ACT.match(_LEADING_MENTIONS.sub("", text or "").strip())
     if not match:
         return None
     return plain_slack_text(match.group(1)).strip()
@@ -132,9 +125,8 @@ def asks_to_act(text: str, *, llm=None) -> bool:
 def slack_request(text: str, *, org_id: str, is_dm: bool, llm=None) -> str | None:
     """The request to draft from this message, or ``None`` to answer it.
 
-    Nothing is a request until an admin allowed Act for the company. Then
-    ``act …`` is always one. Plain words are one only where an admin
-    switched Act on for this surface, so nobody pays for the check otherwise.
+    Needs the company's Act switch; plain words count only where that surface is
+    on, so nobody pays for the check otherwise.
     """
     try:
         if not policy.act_on(org_id):
@@ -151,7 +143,7 @@ def slack_request(text: str, *, org_id: str, is_dm: bool, llm=None) -> str | Non
     if not policy.surface_enabled(org_id, kind):
         logger.info("slack.act org=%s: not a request (%s is off)", org_id, kind)
         return None
-    words = plain_slack_text(_MENTION.sub(" ", text)).strip()
+    words = plain_slack_text(_LEADING_MENTIONS.sub("", text)).strip()
     asked = bool(words) and asks_to_act(words, llm=llm)
     # Logged so "why was this answered, not drafted?" has an answer in the logs.
     logger.info("slack.act org=%s: %s (plain words, %s)", org_id,
@@ -163,7 +155,10 @@ def plain_slack_text(text: str) -> str:
     """The asker's words as they typed them: ``#eng``, not ``<#C1|eng>``."""
     text = _CHANNEL_REF.sub(lambda m: f"#{m.group(1)}", text)
     text = _USER_REF.sub(lambda m: f"@{m.group(1)}", text)
-    text = _MENTION.sub("", text)
+    # Only the bot's leading mention addresses Handbook; any other "<@U…>" is a
+    # person the request names ("DM @Raj"). Kept as "@U…", which the Slack host
+    # resolves; dropping it left "send the summary to" with no recipient.
+    text = _BARE_USER_REF.sub(lambda m: f"@{m.group(1)}", text)
     # A typed email arrives as <mailto:a@b|a@b>: keep the address as typed.
     text = _LINK.sub(lambda m: m.group(1).removeprefix("mailto:"), text)
     return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
@@ -184,14 +179,17 @@ def _post(token: str, method: str, payload: dict) -> dict | None:
 
 
 _DRAFTING = "_Drafting that for you… nothing is sent until you approve._"
+_DRAFTING_LATE = "_Thank you for your patience. Drafting that for you now… nothing is sent until you approve._"
 
 
-def _drafting(token: str, *, channel: str, user: str, thread_ts: str | None, is_dm: bool) -> str | None:
+def _drafting(token: str, *, channel: str, user: str, thread_ts: str | None, is_dm: bool,
+              waited: bool = False) -> str | None:
     """Say a draft is on its way. Returns the DM message's ts, to edit into the reply."""
+    note = _DRAFTING_LATE if waited else _DRAFTING
     if is_dm:
-        sent = _post(token, "chat.postMessage", {"channel": channel, "text": _DRAFTING})
+        sent = _post(token, "chat.postMessage", {"channel": channel, "text": note})
         return (sent or {}).get("ts")
-    _say(token, channel=channel, user=user, thread_ts=thread_ts, is_dm=False, text=_DRAFTING)
+    _say(token, channel=channel, user=user, thread_ts=thread_ts, is_dm=False, text=note)
     return None
 
 
@@ -289,11 +287,11 @@ def card_blocks(row: ActionRow, *, audience_size: int | None, outsiders: int | N
 
 
 def handle_act(*, request: str, org_id: str, token: str, user, slack_user: str, channel: str, thread_ts: str | None, is_dm: bool,
-               in_thread: bool = False) -> None:
-    """Propose one write for a Slack ``act`` command and show the card. Never raises.
+               in_thread: bool = False, waited: bool = False) -> None:
+    """Propose one write for a Slack request and show the card; never raises.
 
-    Asked inside a channel THREAD, a draft that refers to it reads that thread
-    live (``thread_context``), never a search of the channel."""
+    Inside a channel thread, the thread is read live (``thread_context``), never a channel search.
+    """
     send = lambda text, blocks=None: _say(  # noqa: E731
         token, channel=channel, user=slack_user, thread_ts=thread_ts, is_dm=is_dm,
         text=text, blocks=blocks)
@@ -301,10 +299,10 @@ def handle_act(*, request: str, org_id: str, token: str, user, slack_user: str, 
     if not request:
         send(USAGE)
         return
-    # Drafting reads documents and calls the model: seconds of silence that
-    # read as "ignored". In a DM the note becomes the first reply (edited in
-    # place); an ephemeral one cannot be edited, so in a channel it stays.
-    placeholder = [_drafting(token, channel=channel, user=slack_user, thread_ts=thread_ts, is_dm=is_dm)]
+    # Drafting takes seconds; show a note. In a DM it is edited into the reply;
+    # an ephemeral one cannot be edited, so in a channel it stays.
+    placeholder = [_drafting(token, channel=channel, user=slack_user, thread_ts=thread_ts, is_dm=is_dm,
+                             waited=waited)]
 
     def say(text, blocks=None):
         ts, placeholder[0] = placeholder[0], None
@@ -312,9 +310,7 @@ def handle_act(*, request: str, org_id: str, token: str, user, slack_user: str, 
                                                      **({"blocks": blocks} if blocks else {})})):
             send(text, blocks)
 
-    # A space's Slack connection carries the same bot: which connection posts
-    # never decides what a draft may read (a DM reads as the person, a channel
-    # only that channel, as the room).
+    # Which connection posts never decides what a draft may read.
     if is_dm:
         workspace_id, tags = None, None
         surface = {"kind": "slack_dm", "slack_user": slack_user, "channel": channel}
@@ -324,10 +320,11 @@ def handle_act(*, request: str, org_id: str, token: str, user, slack_user: str, 
         tag = channel_tag(channel)
         resolved = _scope_for_channel(org_id, tag)
         workspace_id = None if resolved is _NO_SCOPE else resolved
-        tags = [tag]
+        # Every tool, as the room (`surface_viewer`), not that channel only.
+        tags = None
         surface = {"kind": "slack_channel", "slack_user": slack_user, "channel": channel,
                    "thread_ts": thread_ts}
-    viewer = surface_viewer(org_id, user.email, surface)
+    viewer = surface_viewer(org_id, user.email, surface, token)
     read_context = None
     if not is_dm and in_thread and thread_ts:
         from ..actions.slack_thread import thread_context
@@ -349,11 +346,18 @@ def handle_act(*, request: str, org_id: str, token: str, user, slack_user: str, 
     _show(outcome, say)
 
 
-def surface_viewer(org_id: str, email: str, surface: dict) -> Viewer:
-    """Who a draft reads as where it was asked: a DM as the person, a channel
-    only that channel, as the room (like a channel reply)."""
+def surface_viewer(org_id: str, email: str, surface: dict, token: str | None = None) -> Viewer:
+    """Who a draft reads as where it was asked: a DM as the person, a channel as
+    its ROOM, like a channel reply (`security.room`: what every member can open).
+    With no ``token`` (approved in the web app) the room as last read, never wider."""
     if surface.get("kind") == "slack_channel":
-        return Viewer(public_only=True, channels=(surface["channel"],))
+        from ..security.room import cached_room_viewer, known_room
+        from ..sources.slack_utils import channel_member_emails
+
+        channel = surface["channel"]
+        if token is None:
+            return known_room(org_id, channel)
+        return cached_room_viewer(org_id, channel, lambda: channel_member_emails(token, channel))
     from ..sources.google_groups import viewer_for_person
 
     return viewer_for_person(org_id, email)
@@ -382,7 +386,7 @@ def continue_chain(*, org_id: str, token: str, user, action_id: str) -> None:
         from .actions import _embedder, _llm
 
         got = service.continue_run(org_id=org_id, user_id=user.id, email=user.email,
-                                   viewer_for=lambda surface: surface_viewer(org_id, user.email, surface),
+                                   viewer_for=lambda surface: surface_viewer(org_id, user.email, surface, token),
                                    action_id=action_id, llm=_llm(), embedder=_embedder())
     except Exception:  # noqa: BLE001 - the approval itself is already reported
         logger.exception("slack.act continue failed")
@@ -430,6 +434,17 @@ def _acked(payload: dict) -> bool:
     return bool((values.get("act_ack") or {}).get("selected_options"))
 
 
+_SENDING = "⏳ Sending… the link appears here when it's done."
+
+
+def _needs_tick(payload: dict) -> bool:
+    """The card has the sharing tick and it is not ticked."""
+    blocks = (payload.get("message") or {}).get("blocks") or []
+    values = (payload.get("state") or {}).get("values") or {}
+    has_tick = "act_ack" in values or any(b.get("block_id") == "act_ack" for b in blocks)
+    return has_tick and not _acked(payload)
+
+
 def _outcome_text(row: ActionRow) -> str:
     result = row.result or {}
     if row.status == "succeeded":
@@ -448,11 +463,12 @@ def _outcome_text(row: ActionRow) -> str:
 
 
 def _clicker(payload: dict, response_url: str | None, container: dict):
-    """Who clicked, and how to answer them where the card is: ``(org_id, token,
-    user, reply)``, or ``None``. ``reply(body, replace=)`` sends a Slack message
-    body (text and/or blocks). A private card in a thread is removed and the
-    answer posted privately in that thread: a response-URL reply to it lands
-    at the bottom of the channel."""
+    """Who clicked and how to answer them: ``(org_id, token, user, reply)``, or ``None``.
+
+    ``reply(body, replace=)`` sends a Slack body. A private card in a thread is
+    removed and the answer posted privately there (a response-URL reply would
+    land at the channel's bottom).
+    """
     from .slack_events import _org_for_team, _slack_email
 
     team_id = (payload.get("team") or {}).get("id") or (payload.get("user") or {}).get("team_id") or ""
@@ -589,9 +605,8 @@ def decide(payload: dict, act: dict) -> None:
     except ProviderError:
         return
     slack_user = (payload.get("user") or {}).get("id") or ""
-    # A private card inside a thread is not replaced in place by Slack: the
-    # response URL's reply lands at the bottom of the channel. So there the
-    # card is removed and the outcome is posted privately in that thread.
+    # A private card in a thread cannot be replaced in place, so remove it and
+    # post the outcome privately in the thread.
     container = payload.get("container") or {}
     in_thread = container.get("is_ephemeral") and container.get("thread_ts") and container.get("channel_id")
 
@@ -603,6 +618,12 @@ def decide(payload: dict, act: dict) -> None:
             _respond_raw(response_url, {"delete_original": True})
         _post(token, "chat.postEphemeral", {"channel": container["channel_id"], "user": slack_user,
                                             "text": text, "thread_ts": container["thread_ts"]})
+
+    # The buttons go at once: a card that stays clickable while the write runs
+    # (seconds) reads as "not working" and gets clicked again. Not when a
+    # required tick is missing: that card must stay, to be ticked.
+    if act.get("action_id") == "act_approve" and not _needs_tick(payload):
+        respond(_SENDING)
 
     email = _slack_email(token, slack_user)
     user = get_member_by_address(email, org_id) if email else None
@@ -654,10 +675,9 @@ async def slack_interactivity(
     x_slack_request_timestamp: str | None = Header(default=None),
     x_slack_signature: str | None = Header(default=None),
 ):
-    """Slack's Interactivity Request URL: Approve / Cancel on an Act card.
+    """Slack's Interactivity URL: Approve / Cancel on an Act card.
 
-    Verified with the signing secret like ``/slack/events``, acknowledged at
-    once (Slack allows three seconds), and decided in the background.
+    Signature-verified, acknowledged within Slack's three seconds, decided in the background.
     """
     return await _interact(
         request, background, x_slack_request_timestamp, x_slack_signature,
@@ -676,7 +696,7 @@ async def slack_interactivity_own_app(
     """The same, from a company's own Slack app (``org_apps``)."""
     from ..auth.org_apps import org_for_app_key
 
-    found = org_for_app_key("slack", app_key)
+    found = await asyncio.to_thread(org_for_app_key, "slack", app_key)
     if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     return await _interact(
@@ -710,7 +730,8 @@ async def _interact(
         # trusted only for a Slack workspace connected to that company.
         team_id = ((payload.get("team") or {}).get("id")
                    or (payload.get("user") or {}).get("team_id") or "")
-        scope = _org_for_team(team_id)
+        # Off the event loop (a pool wait froze the worker past Slack's 3s ack).
+        scope = await asyncio.to_thread(_org_for_team, team_id)
         if scope is None or scope[0] != org_id:
             return {}
     if payload.get("type") == "view_submission" and (payload.get("view") or {}).get(
@@ -718,6 +739,11 @@ async def _interact(
         background.add_task(apply_change, payload)
         return {}                                   # closes the pop-up; the card is redrawn
     if payload.get("type") != "block_actions":
+        return {}
+    shared = next((a for a in payload.get("actions") or []
+                   if a.get("action_id") in (answers.SHARE, answers.DECLINE)), None)
+    if shared is not None:  # Ask a friend: the colleague's Share / Don't share
+        background.add_task(ask_friend_api.slack_decide, payload, shared)
         return {}
     act = next((a for a in payload.get("actions") or []
                 if a.get("action_id") in ("act_approve", "act_cancel", "act_edit", "act_revise")), None)

@@ -9,12 +9,11 @@ Public API:
 from .base import EmbeddingProvider
 from .local import LocalEmbeddingProvider
 from .remote import RemoteEmbeddingProvider
-from .factory import build_embedding_provider, clear_embedding_provider_cache
+from .factory import build_embedding_provider
 
 __all__ = [
     "EmbeddingProvider",
     "LocalEmbeddingProvider",
     "RemoteEmbeddingProvider",
     "build_embedding_provider",
-    "clear_embedding_provider_cache",
 ]

@@ -1,7 +1,6 @@
 # Render Blueprint for the STAGING backend -- deploys the `staging` branch.
 #
-# Separate from `render.yaml` on purpose: that file is the from-scratch recipe
-# for prod (see its header), and prod (Hand-Book) is managed in the dashboard.
+# Prod (Hand-Book) is managed in the Render dashboard, not by a Blueprint.
 # This one creates ONE new service, `handbook-staging`, that tracks `staging`.
 #
 # HOW TO USE
@@ -18,7 +17,6 @@
 #   DATABASE_URL          -- the staging Supabase project (Session pooler, 5432)
 #   AUTH_JWT_SECRET       -- generated below, so a prod cookie never works here
 #   AUTH_ENCRYPTION_KEYS  -- staging's own key (tokens are encrypted with it)
-#   INTERNAL_TICK_SECRET  -- generated below
 #   FRONTEND_URL / API_CORS_ORIGINS / every *_REDIRECT_URI -- the staging
 #                            frontend's address, never prod's
 #   CLOUDINARY_FOLDER     -- a staging folder, set below, so the two
@@ -26,7 +24,8 @@
 #   Slack / GitHub apps   -- one app delivers to ONE address; use separate
 #                            staging apps or leave those keys empty
 #
-# Same DO-NOT-ADD rules as render.yaml: no top-level `region:`, no `previews:`.
+# DO NOT ADD (each failed a sync): a top-level `region:` (not a Blueprint key),
+# or `previews:` (not available on Hobby workspaces).
 # `region:` on the service is fine here ONLY because this creates a new service.
 
 services:
@@ -243,12 +242,8 @@ services:
         value: "25"
 
       # ================================================================
-      # Automatic sync. The free instance sleeps after ~15 min with no
-      # request; prod is woken by .github/workflows/tick.yml, which only
-      # calls prod. For staging, point a free cron (e.g. cron-job.org) at
-      # POST https://<this-service>.onrender.com/internal/tick with header
-      # `X-Tick-Secret: <INTERNAL_TICK_SECRET>` every 10 minutes, or accept
-      # that staging only syncs while someone is using it.
+      # Automatic sync. Runs in the server's own worker; a free instance
+      # that sleeps when idle syncs only while it is awake.
       # ================================================================
       - key: AUTO_SYNC_ENABLED
         value: "true"
@@ -256,8 +251,6 @@ services:
         value: "1"
       - key: AUTO_SYNC_BATCH_SIZE
         value: "5"
-      - key: INTERNAL_TICK_SECRET
-        generateValue: true
       - key: SCHEDULER_ENABLED
         value: "true"
 

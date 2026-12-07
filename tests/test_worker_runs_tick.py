@@ -1,9 +1,8 @@
 """The standalone worker runs the tick's jobs itself.
 
 Drive watch renewal, backfills and expiry purges live only in
-``run_external_tick``. A self-hosted install has no cron calling
-``/internal/tick``, so if the worker loop stopped calling it, Drive pushes
-would lapse within a week and expired chats would never be deleted.
+``run_external_tick``. Nothing else calls it, so if the worker loop stopped,
+Drive pushes would lapse within a week and expired chats would never be deleted.
 """
 
 from __future__ import annotations

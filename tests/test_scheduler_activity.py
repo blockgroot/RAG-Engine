@@ -1,6 +1,6 @@
 """Prompt-Driven Activity Scheduler, Phase 2: per-service activity fetchers.
 
-No real network, no real tokens, no DB: the Slack/GitHub HTTP layers are
+No real network, no real tokens, no DB: the GitHub HTTP layer are
 faked so these assert the two things that actually matter —
 (1) the caller's ``since`` reaches the outgoing request (a fetcher that
 silently ignored it would report the same window forever), and
@@ -22,95 +22,8 @@ from app.githublive.repos import InstallationScope, RepoRef
 from app.schedulers import activity
 from app.schedulers.activity import ActivityItem
 from app.sources.linear import LinearAdapter
-from app.sources.slack import SlackAdapter
 
 SINCE = datetime(2026, 8, 1, 12, 0, tzinfo=timezone.utc)
-
-
-# --------------------------------------------------------------------------
-# Slack
-# --------------------------------------------------------------------------
-
-
-class _FakeSlack(SlackAdapter):
-    """SlackAdapter with its HTTP layer replaced, recording every call."""
-
-    def __init__(self, pages: dict[str, list[dict]]):
-        super().__init__(token="xoxb-fake", channel_ids=list(pages))
-        self._pages = pages
-        self.calls: list[dict] = []
-
-    def _get(self, method: str, params: dict) -> dict:  # type: ignore[override]
-        self.calls.append({"method": method, **params})
-        if method == "conversations.history":
-            return {"ok": True, "messages": self._pages[params["channel"]]}
-        raise AssertionError(f"unexpected Slack call: {method}")
-
-    def _display_name(self, user_id):  # type: ignore[override]
-        return user_id or "unknown"
-
-    def _channel_label(self, channel_id):  # type: ignore[override]
-        return channel_id
-
-
-def _message(ts: str, text: str, **extra) -> dict:
-    return {"ts": ts, "text": text, "user": "U1", **extra}
-
-
-def test_slack_fetch_passes_the_callers_since_to_the_api():
-    adapter = _FakeSlack({"C1": [_message("1750000000.0", "shipped the thing")]})
-
-    adapter.fetch_recent_messages(SINCE.timestamp())
-
-    assert adapter.calls[0]["method"] == "conversations.history"
-    assert adapter.calls[0]["oldest"] == SINCE.timestamp()
-
-
-def test_slack_fetch_skips_system_events_and_empty_posts():
-    adapter = _FakeSlack(
-        {
-            "C1": [
-                _message("1.0", "real message"),
-                _message("2.0", "joined", subtype="channel_join"),
-                _message("3.0", "   "),
-            ]
-        }
-    )
-
-    messages, truncated = adapter.fetch_recent_messages(SINCE.timestamp())
-
-    assert [m["text"] for m in messages] == ["real message"]
-    assert truncated == []
-
-
-def test_slack_fetch_budget_is_split_per_channel_and_truncation_disclosed():
-    """A busy channel must not starve every later one out of the report."""
-    adapter = _FakeSlack(
-        {
-            "C1": [_message(f"{i}.0", f"m{i}") for i in range(10)],
-            "C2": [_message(f"{i}.0", f"n{i}") for i in range(10)],
-        }
-    )
-
-    messages, truncated = adapter.fetch_recent_messages(
-        SINCE.timestamp(), max_messages=6
-    )
-
-    assert len(messages) == 6
-    # Both channels represented — greedily spending the budget in channel
-    # order would have returned six C1 messages and nothing from C2.
-    assert {m["channel"] for m in messages} == {"C1", "C2"}
-    assert sorted(set(truncated)) == ["C1", "C2"]
-
-
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------
@@ -533,13 +446,3 @@ def test_the_first_run_looks_back_further_than_its_cadence():
     assert window_start(ran) == ran.last_run_at
 
 
-def test_the_setup_chat_tool_offers_every_frequency():
-    """The chat-driven setup path validates against FREQUENCIES, so a cadence
-    absent from the tool enum can be created by the form but never by chat."""
-    from app.schedulers.prompts import CREATE_SCHEDULER_TOOL
-    from app.schedulers.store import FREQUENCIES
-
-    enum = CREATE_SCHEDULER_TOOL["function"]["parameters"]["properties"]["frequency"][
-        "enum"
-    ]
-    assert set(enum) == set(FREQUENCIES)

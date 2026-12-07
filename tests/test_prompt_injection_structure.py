@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import re
 
-import pytest
 
 from app.ingestion.contextualize import _build_prompt as build_contextualize_prompt
 from app.ingestion.contextualize import contextualize_chunk

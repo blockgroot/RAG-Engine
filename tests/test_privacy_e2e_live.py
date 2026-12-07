@@ -392,9 +392,6 @@ def test_indexed_document(ctx, outbound):
                 access=DocAccess.scope_public(),
             )
 
-        def get_last_modified(self, external_id):
-            return when
-
     before = len(outbound)
     ingest_source(_Adapter(), ctx.org, provider="notion")
     hosts = sorted({h for h, _ in outbound[before:]})

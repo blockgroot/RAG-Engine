@@ -295,7 +295,7 @@ def test_put_google_config_parses_url_and_validates_folder(client, admin_org, mo
     listed = client.get("/admin/connections", cookies=cookies).json()
     assert listed[0]["source_config"]["folder_id"] == "1AbCdEfGhIjKlMnOpQrStUvWxYz"
 
-    got = client.get(f"/admin/connections/{connection_id}/config", cookies=cookies).json()
+    got = {"config": next(c for c in client.get("/admin/connections", cookies=cookies).json() if c["id"] == connection_id)["source_config"]}
     assert got["config"]["folder_name"] == "HR Policies"
 
 
@@ -345,7 +345,7 @@ def test_put_google_config_overwrites_existing_folder(client, admin_org, monkeyp
     assert second.json()["config"]["folder_id"] == "folder-new"
     assert second.json()["config"]["folder_name"] == "New Policies"
 
-    got = client.get(f"/admin/connections/{connection_id}/config", cookies=cookies).json()
+    got = {"config": next(c for c in client.get("/admin/connections", cookies=cookies).json() if c["id"] == connection_id)["source_config"]}
     assert got["config"]["folder_id"] == "folder-new"
     assert got["config"]["folder_name"] == "New Policies"
 
@@ -544,7 +544,7 @@ def test_google_config_survives_reconnect(client, admin_org, monkeypatch):
         ),
     )
 
-    got = client.get(f"/admin/connections/{connection_id}/config", cookies=cookies).json()
+    got = {"config": next(c for c in client.get("/admin/connections", cookies=cookies).json() if c["id"] == connection_id)["source_config"]}
     assert got["config"]["folder_id"] == "1FolderPersistIdXX"
     assert got["config"]["folder_name"] == "Policies"
 
@@ -603,3 +603,27 @@ def test_google_changes_with_config_uses_adapter(client, admin_org, monkeypatch)
     assert body["has_changes"] is True
     assert captured["provider"] == "google"
     assert captured["config"]["folder_id"] == "1FolderIdXXXXX"
+
+
+@requires_db
+def test_invite_refuses_an_address_outside_the_company_domain(client, admin_org):
+    """The first admin's domain is the company's: a personal address is refused."""
+    _, cookies = admin_org
+    outside = client.post("/admin/members", json={"email": f"x-{uuid.uuid4().hex[:8]}@gmail.com"}, cookies=cookies)
+    assert outside.status_code == 400
+    assert "@example.com" in outside.json()["detail"]
+    sub = client.post("/admin/members", json={"email": f"x-{uuid.uuid4().hex[:8]}@eng.example.com"}, cookies=cookies)
+    assert sub.status_code == 400
+    same = client.post("/admin/members", json={"email": f"x-{uuid.uuid4().hex[:8]}@Example.com"}, cookies=cookies)
+    assert same.status_code == 200
+
+
+@requires_db
+def test_connect_without_the_tools_keys_lands_on_the_setup_guide(client, admin_org, monkeypatch):
+    """A browser navigation: a JSON 400 showed as a blank page."""
+    _, cookies = admin_org
+    monkeypatch.delenv("NOTION_CLIENT_ID", raising=False)
+    monkeypatch.delenv("NOTION_CLIENT_SECRET", raising=False)
+    response = client.get("/auth/notion/authorize", cookies=cookies, follow_redirects=False)
+    assert response.status_code in (302, 307)
+    assert response.headers["location"].endswith("/connect/setup?provider=notion")

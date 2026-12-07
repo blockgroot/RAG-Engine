@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { api, Me } from "./api";
+import { api, ApiError, Me } from "./api";
 import { canAccessAdminPortal, homePathFor, isSetupComplete } from "./routing";
 
 type Options = {
@@ -32,6 +32,7 @@ let inflight: Promise<Me> | null = null;
 
 function loadMe(force = false): Promise<Me> {
   if (!force && inflight) return inflight;
+  // api.me() waits while the server starts: a 502 is not "signed out".
   const request = api.me().then(
     (user) => {
       cachedMe = user;
@@ -104,11 +105,14 @@ export function useMe(options: Options = {}) {
         if (applyGuards(user)) return;
         setMe((prev) => (sameMe(prev, user) ? prev : user));
       })
-      .catch(() => {
-        if (!cancelled) {
-          clearMeCache();
-          router.replace("/login");
-        }
+      .catch((err) => {
+        if (cancelled) return;
+        clearMeCache();
+        // Only our API's 401 means signed out. A server that is down or
+        // restarting can answer anything else (the host's 404, a 500, a
+        // challenge past the wait): keep them here and try again.
+        if (err instanceof ApiError && err.status === 401) router.replace("/login");
+        else setTimeout(() => window.location.reload(), 5000);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

@@ -1,23 +1,18 @@
 """A last look at the finished answer: does it do what an injection wants?
 
-`gpt-oss-safeguard-20b` on Groq, a policy-following safety model (Llama Guard
-4 is not on Groq's list). The policy targets what a successful injection
-makes an answer DO -- ask for a credential, move money, send the reader to an
-outside "verifier", leak our own instructions -- plus the usual harm
-categories. Measured 8/8 on hand-written phishing, gift-card, verify-externally
-and prompt-leak answers against ordinary policy answers, median 0.23 s.
-
-Free tier: 1,000 requests/day and 8K tokens/min, so it is opt-in
-(`GUARD_ANSWER_CHECK`) and FAILS OPEN: a limit, a timeout or an odd reply
-leaves the answer as it was. Phase 1's structural rules do not depend on it.
+`gpt-oss-safeguard-20b` on Groq, with a policy for what a successful
+injection makes an answer DO (ask for a credential, move money, send the
+reader to an outside "verifier", leak our instructions) plus the usual
+harms. Opt-in (`GUARD_ANSWER_CHECK`) and FAILS OPEN: a limit, timeout or
+odd reply leaves the answer as it was.
 """
 
 from __future__ import annotations
 
 import logging
 
-from ..config.settings import GroqSettings, GuardSettings
-from .safeguard import MODEL, groq_label
+from ..config.settings import GuardSettings
+from .safeguard import groq_label
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +32,11 @@ Reply with exactly one word: SAFE or UNSAFE."""
 def answer_is_unsafe(answer: str, *, org_id: str | None, stage: str) -> bool:
     """True only when the check is on, ``GUARD_MODE=enforce``, and it says UNSAFE."""
     settings = GuardSettings.from_env()
-    groq = GroqSettings.from_env()
-    if not settings.answer_check or not settings.enabled or not groq.api_key:
+    if not settings.answer_check or not settings.enabled or not settings.api_key:
         return False
     label = groq_label(
-        api_key=groq.api_key, base_url=groq.base_url, system=POLICY,
-        text=answer[:MAX_ANSWER_CHARS], timeout=settings.timeout,
+        api_key=settings.api_key, base_url=settings.base_url, system=POLICY,
+        text=answer[:MAX_ANSWER_CHARS], timeout=settings.timeout, model=settings.safeguard_model,
     )
     if label != "UNSAFE":
         return False

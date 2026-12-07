@@ -3,30 +3,49 @@
 import { Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { API_BASE_URL } from "@/lib/api";
+import { apiFetch, useConnecting } from "@/lib/serverWake";
 
 /**
- * The emailed magic link points here (not directly at the API) so the token
- * lives in a frontend-owned URL first. This page's only job is a real browser
- * navigation (not a `fetch`) to the API's verify endpoint, so the browser
- * actually processes the Set-Cookie header and follows the redirect home —
- * a `fetch` would see the cookie in JS metadata but never store it.
+ * Magic-link landing. A real navigation (not `fetch`) to the API's verify
+ * endpoint, so the browser stores the Set-Cookie. Via `/api` the cookie is
+ * first-party; another site (e.g. onrender.com) loses it to SameSite=Lax.
  *
- * With `NEXT_PUBLIC_API_BASE_URL=/api` this navigation stays on the frontend
- * origin (`/api/auth/magic-link/verify` → FastAPI via next.config rewrite),
- * so the cookie is first-party. Do not point this at a different site
- * (e.g. onrender.com) or SameSite=Lax will drop it on later `/me` fetches.
+ * The link is often opened after the API has gone idle, and a navigation to a
+ * sleeping API through the proxy lands on its host's bot challenge, not on the
+ * sign-in. So the page wakes it and waits for /health first.
  */
+
 function VerifyRedirect() {
   const params = useSearchParams();
   const token = params.get("token");
+  const connecting = useConnecting();
 
   useEffect(() => {
-    if (token) {
+    if (!token) return;
+    const go = () =>
       window.location.replace(`${API_BASE_URL}/auth/magic-link/verify?token=${encodeURIComponent(token)}`);
-    }
+    // Still not answering after the wait: try anyway, the verify page says what failed.
+    apiFetch("/api/health", { cache: "no-store" }).then(go, go);
   }, [token]);
 
-  return <p>{token ? "Signing you in…" : "This link is missing a token."}</p>;
+  if (!token) {
+    return (
+      <p>
+        This sign-in link is incomplete. <a href="/login">Ask for a new one</a>.
+      </p>
+    );
+  }
+  return (
+    <>
+      <p>{connecting ? "Connecting…" : "Signing you in…"}</p>
+      {connecting && (
+        <p className="muted">
+          This is taking longer than usual. Please keep this page open; you will be signed in as soon
+          as the connection completes.
+        </p>
+      )}
+    </>
+  );
 }
 
 export default function VerifyPage() {

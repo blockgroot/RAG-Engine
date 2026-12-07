@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AuthShell } from "@/components/AuthShell";
-import { api, ApiError, MagicLinkResponse } from "@/lib/api";
+import { AuthShell } from "@/components/shell/AuthShell";
+import { api, MagicLinkResponse } from "@/lib/api";
+import { useServerSubmit } from "@/lib/useServerSubmit";
 
 function SuccessMark() {
   return (
@@ -26,21 +27,18 @@ export default function LoginPage() {
   const [result, setResult] = useState<MagicLinkResponse | null>(null);
   const [sentTo, setSentTo] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const server = useServerSubmit();
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setLoading(true);
-    try {
-      const response = await api.requestMagicLink(email);
-      setSentTo(email);
-      setResult(response);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong.");
-    } finally {
-      setLoading(false);
-    }
+    setError(
+      await server.submit(async () => {
+        const response = await api.requestMagicLink(email);
+        setSentTo(email);
+        setResult(response);
+      }),
+    );
   }
 
   function reset() {
@@ -81,15 +79,9 @@ export default function LoginPage() {
         </div>
       ) : result?.status === "no_account" ? (
         /*
-          The case this whole change exists for. Previously this rendered the
-          same "check your inbox" as a success, so someone whose company had
-          not onboarded waited for an email that was never sent.
-
-          Note the wording: "no account for this email", NOT "your organisation
-          is not registered". The backend cannot tell those apart — there is no
-          domain-to-org mapping — and the common case is a new hire at a company
-          that IS a customer but has not invited them yet. Both remedies are
-          offered because either may apply.
+          No account for this email: said plainly, never as "check your inbox".
+          The company may not be on Handbook or may not have invited them yet,
+          so both remedies are offered.
         */
         <div className="auth-v2-notfound stack" role="status">
           <div className="auth-v2-notfound-headline">
@@ -141,11 +133,13 @@ export default function LoginPage() {
               {error}
             </p>
           )}
-          <button className="button auth-v2-submit" type="submit" disabled={loading}>
-            {loading ? "Sending…" : "Send sign-in link"}
+          <button className="button auth-v2-submit" type="submit" disabled={server.busy}>
+            {server.label("Send sign-in link", "Sending…")}
           </button>
+          {server.slowNote}
         </form>
       )}
+      {server.toastView}
     </AuthShell>
   );
 }

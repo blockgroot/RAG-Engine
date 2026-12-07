@@ -1,8 +1,7 @@
 """In-chat file attachments: extract text, keep it with the conversation.
 
-Never embedded, never written to `documents`, and the uploaded bytes are
-discarded once parsed -- see the `conversation_attachments` block in
-`app/db/schema.sql` for why each of those is a decision rather than a shortcut.
+Never embedded and never written to `documents`; the uploader's own, in that
+chat. Bytes and text live only in the object store; without one, uploads are off.
 """
 
 from .blobstore import (
@@ -20,7 +19,6 @@ from .extract import (
     kind_for,
 )
 from .store import (
-    list_orphan_objects,
     DEFAULT_ATTACHMENT_TTL_HOURS,
     Attachment,
     count_attachments,
@@ -47,7 +45,6 @@ __all__ = [
     "remove_attachment_row",
     "delete_object",
     "list_keys",
-    "list_orphan_objects",
     "plaintext_key",
     "signed_url",
     "extract_text",

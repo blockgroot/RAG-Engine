@@ -171,3 +171,14 @@ def test_removing_a_file_twice_is_success_and_cleans_up_the_store(client):
     assert aid not in store.objects and f"{aid}__plaintext" not in store.objects
     listed = c.get(f"/chat/conversations/{conv}/attachments", cookies=cookies).json()
     assert listed["attachments"] == []
+
+
+def test_with_no_object_store_uploads_are_off(client, monkeypatch):
+    """Without Cloudinary the route refuses before parsing, and says so."""
+    c, cookies, conv = client
+    monkeypatch.setattr(attach_store.blobstore, "_configured", False)
+    response = _post(c, cookies, conv, [("notes.txt", b"hello there", "text/plain")])
+    assert response.status_code == 503
+    assert "Cloudinary" in response.json()["detail"]
+    status = c.get("/chat/uploads", cookies=cookies).json()
+    assert status["enabled"] is False

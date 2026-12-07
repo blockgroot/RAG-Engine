@@ -25,7 +25,6 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 
-import pytest
 
 from app.config.settings import QueryNormSettings
 from app.rag.query_normalize import CorpusSpellNormalizer

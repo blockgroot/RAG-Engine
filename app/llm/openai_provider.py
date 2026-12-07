@@ -1,33 +1,14 @@
-"""LLM implementation using the official OpenAI Python client.
-
-The ``openai`` client speaks the OpenAI wire format, which most providers expose
-an endpoint for. Switching provider is a config change (``base_url`` + ``model``
-+ key) with no code change:
-
-    OpenAI   -> base_url unset (default),  model=gpt-5
-    Gemini   -> base_url=https://generativelanguage.googleapis.com/v1beta/openai/
-    Claude   -> base_url=https://api.anthropic.com/v1/
-    FreeLLMAPI / self-hosted -> base_url=http://localhost:3001/v1, model=auto
-
-Note: the Anthropic and Gemini OpenAI-compatible endpoints are provider-labelled
-as beta/testing (no prompt caching, some params dropped). If we later need those
-native features, this class can be swapped for a LiteLLM-backed one behind the
-same ``LLMProvider`` interface — nothing downstream changes.
+"""LLM implementation using the official OpenAI client against any
+OpenAI-compatible endpoint (Anthropic, Gemini, OpenRouter, self-hosted).
+Switching provider is config only: ``base_url`` + ``model`` + key.
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 
-from openai import (
-    OpenAI,
-    APIError,
-    APITimeoutError,
-    APIConnectionError,
-    BadRequestError,
-    RateLimitError,
-)
 
 from ..core.exceptions import (
     ConfigurationError,
@@ -39,13 +20,98 @@ from .usage import TokenUsage
 
 logger = logging.getLogger(__name__)
 
+
+def _charge(model: str, usage: TokenUsage, billing: str = "ours") -> None:
+    """Charge the asker for a finished call (``security/ai_spend.py``).
+
+    Here, so no call site can forget. Before the reply is checked: a rejected
+    reply was still billed.
+    """
+    try:
+        from ..security.ai_spend import charge_call
+
+        charge_call(model, usage.input_tokens, usage.output_tokens, billing=billing)
+    except Exception:  # noqa: BLE001 - accounting must never fail a real call
+        logger.warning("Could not charge AI spend", exc_info=True)
+
+
+def _pace() -> None:
+    """Count one request against the shared rate-limit window (``pacing.py``).
+
+    Here, before the request, like ``_charge``: callers that skipped
+    ``log_llm_call`` (Agent, charts, Slack, GitHub) were invisible to the
+    reserve, and a refused (429) request spent the quota too.
+    """
+    try:
+        from .pacing import record
+
+        record()
+    except Exception:  # noqa: BLE001 - accounting must never fail a real call
+        pass
+
 DEFAULT_TIMEOUT = 60.0
 
+#: Output cap for a tool-calling turn when the caller names none. A ceiling, not a
+#: cost: without it the endpoint's own default applies, unbounded on the paid path.
+DEFAULT_TOOL_MAX_TOKENS = 4096
 
-# Providers advertise the wait differently. Gemini's OpenAI-compatible endpoint
-# does not set Retry-After; it puts the delay in the body ("retryDelay": "41s",
-# and prose like "Please retry in 41.35s"). Read the header first, then fall
-# back to the body, so a quota rejection can be honoured rather than guessed at.
+#: Did the last reply made IN THIS CONTEXT stop at its cap? ``last_truncated`` on
+#: the provider is shared by every request; this is per request (and per thread).
+_TRUNCATED: contextvars.ContextVar[bool] = contextvars.ContextVar("llm_truncated", default=False)
+
+
+def last_call_truncated() -> bool:
+    """Whether this request's most recent model reply was cut at its token cap."""
+    return _TRUNCATED.get()
+
+
+#: ``[made, limit]`` for this question, or None outside one. A shared list, so
+#: worker threads that copied the context count into the same total.
+_CALLS: contextvars.ContextVar[list[int] | None] = contextvars.ContextVar(
+    "llm_calls", default=None)
+
+
+def start_call_cap(limit: int) -> None:
+    """Bound the model requests the rest of this question may make (0 = no cap)."""
+    _CALLS.set([0, limit] if limit > 0 else None)
+
+
+#: Refused before sending: about 150k tokens, under every model we offer (Claude
+#: 200k, Gemini 1M) and far over any prompt we build (deep reading ~30k chars).
+#: Prompts are bounded by characters stage by stage; nothing bounded the whole,
+#: so a runaway (history + attachments + context) failed at the provider, paid.
+MAX_PROMPT_CHARS = 600_000
+
+
+def _check_size(messages: list[dict]) -> None:
+    size = 0
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str):
+            size += len(content)
+        elif isinstance(content, list):  # content parts
+            size += sum(len(str(part.get("text", ""))) for part in content if isinstance(part, dict))
+    if size > MAX_PROMPT_CHARS:
+        logger.warning("llm.prompt_too_large chars=%s limit=%s", size, MAX_PROMPT_CHARS)
+        raise LLMProviderError(
+            f"The prompt is too large to send ({size:,} characters; limit {MAX_PROMPT_CHARS:,})."
+        )
+
+
+def _count_call() -> None:
+    calls = _CALLS.get()
+    if calls is None:
+        return
+    calls[0] += 1
+    if calls[0] > calls[1]:
+        logger.warning("llm.call_cap reached: %s model requests in one question", calls[1])
+        raise LLMProviderError(
+            f"This question needed more than {calls[1]} model requests; stopped."
+        )
+
+
+# Gemini puts the delay in the body, not Retry-After: read the header, then
+# the body, so a quota rejection's wait is honoured.
 _RETRY_DELAY_PATTERNS = (
     re.compile(r"'?retryDelay'?\s*:\s*'?\"?(\d+(?:\.\d+)?)s"),
     re.compile(r"retry in (\d+(?:\.\d+)?)s"),
@@ -75,12 +141,8 @@ def _retry_after_seconds(exc: Exception) -> float | None:
     return None
 
 
-#: What each (base_url, model) turned out to accept of our optional extras,
-#: learned from its own 400s (``_repair_extras``). Clients are built per
-#: request, so this lives for the process, not the client: one rejection buys
-#: the answer for every later request to that model.
-#: Keyed on our extras too: what a model taught us about one set of fields
-#: never applies to a different set (OpenRouter's required privacy fields).
+#: What each (base_url, model, extras) accepts of our optional extras,
+#: learned from its own 400s (``_repair_extras``), for the process.
 _LEARNED_EXTRAS: dict[tuple[str | None, str, str], dict | None] = {}
 
 
@@ -106,11 +168,8 @@ def _value_named(message: str, field: str):
 
 
 class OpenAICompatProvider(LLMProvider):
-    """Chat provider backed by the OpenAI client against any compatible endpoint.
-
-    Prefer building this via ``factory.build_llm_provider`` so configuration
-    comes from a single place.
-    """
+    """Chat provider backed by the OpenAI client. Build via
+    ``factory.build_llm_provider``."""
 
     def __init__(
         self,
@@ -120,8 +179,9 @@ class OpenAICompatProvider(LLMProvider):
         timeout: float = DEFAULT_TIMEOUT,
         extra_body: dict | None = None,
         extra_body_optional: bool = False,
-        max_retries: int | None = None,
+        max_retries: int = 0,
         default_headers: dict | None = None,
+        billing: str = "ours",
     ) -> None:
         if not model:
             raise ConfigurationError("Missing required LLM configuration: LLM_MODEL")
@@ -130,61 +190,47 @@ class OpenAICompatProvider(LLMProvider):
             raise ConfigurationError("Missing required LLM configuration: LLM_API_KEY")
 
         self.model = model
+        #: Whose key this is: "ours" or "company" (``security/ai_spend.py``).
+        self.billing = billing
         self.api_key = api_key
         self.base_url = base_url
         self.timeout = timeout
         self.last_usage: TokenUsage | None = None
-        #: Non-OpenAI request fields merged into every call. Used for
-        #: OpenRouter's routing preferences (``provider.data_collection``,
-        #: ``require_parameters``) — they must ride on EVERY request rather
-        #: than an account-level setting, so a training provider can never be
-        #: routed to for one tenant's content.
+        #: Non-OpenAI fields merged into every call (OpenRouter's no-training and
+        #: tool-support preferences ride on EVERY request).
         self._extra_body = dict(extra_body) if extra_body else None
         #: The extras as configured, before anything a model taught us.
         self._configured_extras = self._extra_body
         if self._extra_body:
             self._extra_body = _LEARNED_EXTRAS.get(
                 _learned_key(base_url, model, self._extra_body), self._extra_body)
-        #: May ``extra_body`` be DROPPED if the endpoint rejects the request?
-        #:
-        #: True only where the extras are a per-vendor WORKAROUND. NVIDIA NIM
-        #: is why this exists: we send ``chat_template_kwargs`` because its
-        #: DeepSeek-v4 reasoning models hang without it, and NIM answers that
-        #: field with a 400 for every model family that does not read it — so
-        #: a fix for one model made every other NVIDIA model unusable, and the
-        #: admin's "Test and save" failed with the provider's words about a
-        #: field they never typed.
-        #:
-        #: False for OpenRouter, and that is load-bearing: its extras carry
-        #: ``data_collection: "deny"``. Retrying without them would send the
-        #: tenant's retrieved private content to a provider that may train on
-        #: it — the request must FAIL instead (CLAUDE.md §3).
+        #: May ``extra_body`` be DROPPED if the endpoint rejects it? True only for
+        #: per-vendor reasoning-off fields (``routed._PRESET_EXTRA_OPTIONAL``).
+        #: False for OpenRouter: its extras carry ``data_collection: "deny"``, so
+        #: the request must FAIL rather than reach a training provider.
         self._extra_body_optional = bool(extra_body_optional)
-        #: The model the endpoint said actually answered. With a router or a
-        #: provider fallback this differs from ``model``, and it is the only
-        #: honest thing to show a reader — "auto" is not an answer to "which
-        #: model wrote this?".
+        #: The model the endpoint said answered (differs from ``model`` behind a
+        #: router): the honest label for a reader.
         self.last_resolved_model: str | None = None
+        # Imported here, not at module level: the API imports this module at
+        # start, and the SDK is a slow import on a cold start's small CPU.
+        from openai import OpenAI
+
         # base_url=None makes the client use OpenAI's default endpoint.
         self._client = OpenAI(
             api_key=api_key,
             base_url=base_url,
             timeout=timeout,
             default_headers=default_headers or None,
-            # The SDK retries twice by default, so `timeout` is really 3x that
-            # wall clock. These routes run in a shared threadpool, so an
-            # unresponsive endpoint must be allowed to fail fast.
-            **({} if max_retries is None else {"max_retries": max_retries}),
+            # The SDK's default retries twice, waiting out 429s: `timeout` became ~3x
+            # wall clock on a shared threadpool, and a 429 is the quota, not a blip.
+            # Fail fast; a caller that wants a retry owns it.
+            max_retries=max_retries,
         )
 
     def _with_extras(self, kwargs: dict) -> dict:
-        """One request's kwargs plus the per-provider ``extra_body``.
-
-        Returns a NEW dict rather than mutating the caller's: the retry in
-        ``_create`` re-sends the original kwargs without extras, and a mutating
-        merge left ``extra_body`` on them — so the "retry without it" resent
-        exactly the request that had just been rejected.
-        """
+        """One request's kwargs plus ``extra_body``, as a NEW dict: ``_create``
+        re-sends the original kwargs, and mutating them resent the rejected request."""
         if not self._extra_body:
             return kwargs
         return {
@@ -195,24 +241,24 @@ class OpenAICompatProvider(LLMProvider):
     def _create(self, kwargs: dict):
         """One request, retried with optional extras adjusted if the endpoint 400s.
 
-        Both call sites go through here rather than each handling it, because
-        the failure is per-endpoint, not per-call: an endpoint that rejects our
-        extra fields rejects them on the probe, on chat and on a tool call
-        alike, and fixing it in one place is the only version that cannot drift.
-
-        The repair is STICKY (``_LEARNED_EXTRAS``) so one 400 buys the
-        knowledge for the process instead of paying a rejected request on
-        every question. Logged at warning, because a silently modified request
-        is how a provider quirk becomes folklore.
+        One place for every call (an endpoint rejects our extras everywhere).
+        The repair is STICKY per process (``_LEARNED_EXTRAS``) and logged at
+        warning.
         """
+        from openai import BadRequestError
+
+        _check_size(kwargs.get("messages") or [])
+        _count_call()
+        _pace()
         try:
             return self._client.chat.completions.create(**self._with_extras(kwargs))
         except BadRequestError as exc:
             fixed = self._repair_extras(exc)
             if fixed is False:
                 raise
-            # Kept only if the retry works: a 400 that was not about our
-            # fields (a prompt too long) must not cost them for good.
+            # Kept only if the retry works: a 400 about something else (prompt too
+            # long) must not cost our fields for good.
+            _pace()
             response = self._client.chat.completions.create(
                 **({**kwargs, "extra_body": {**fixed, **kwargs.get("extra_body", {})}} if fixed else kwargs))
             logger.warning("%s / %s: our request fields %s did not work; using %s from now on.",
@@ -223,17 +269,12 @@ class OpenAICompatProvider(LLMProvider):
             return response
 
     def _repair_extras(self, exc: Exception):
-        """What to send instead of our OPTIONAL extras after this 400, or
-        ``False`` when they are required (OpenRouter's ``data_collection:
-        "deny"`` must fail, never be dropped) or there are none.
+        """What to send instead of our OPTIONAL extras after this 400, or ``False``
+        when they are required (OpenRouter's) or there are none.
 
-        No model or vendor is named here. Our extras are per-vendor workarounds
-        (thinking or reasoning off, a template switch); a model may want another
-        form, or none. For each field of ours the error names: the value it says
-        to send instead (Sonnet 5.5 names ``"thinking": {"type":
-        "between_tools"}``), else that field dropped. A 400 naming none of our
-        fields: try without them. ``_create`` keeps the answer only if the
-        retry works, then remembers it per (base_url, model) for the process.
+        No model is named here. Per field the error names: the value it says to
+        send instead, else the field dropped; naming none of ours, try without
+        them. ``_create`` keeps it only if the retry works.
         """
         if not (self._extra_body and self._extra_body_optional):
             return False
@@ -252,12 +293,15 @@ class OpenAICompatProvider(LLMProvider):
 
     def generate(self, prompt: str, *, max_tokens: int | None = None) -> str:
         self.last_truncated = False
+        _TRUNCATED.set(False)
         kwargs: dict = {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
         }
         if max_tokens is not None and max_tokens > 0:
             kwargs["max_tokens"] = max_tokens
+        from openai import APIConnectionError, APIError, APITimeoutError, RateLimitError
+
         try:
             response = self._create(kwargs)
         except APITimeoutError as exc:
@@ -281,8 +325,7 @@ class OpenAICompatProvider(LLMProvider):
         if not response.choices:
             raise LLMProviderError("LLM returned no choices in the response")
 
-        # Recorded before content handling so a resolved model is available
-        # even on a response we go on to reject as empty.
+        # Recorded first, so the model is known even on a reply rejected as empty.
         self.last_resolved_model = getattr(response, "model", None) or self.model
 
         usage = response.usage
@@ -290,16 +333,13 @@ class OpenAICompatProvider(LLMProvider):
             input_tokens=getattr(usage, "prompt_tokens", None) if usage else None,
             output_tokens=getattr(usage, "completion_tokens", None) if usage else None,
         )
+        _charge(self.model, self.last_usage, self.billing)
 
         choice = response.choices[0]
         content = choice.message.content
         if content is None or not str(content).strip():
-            # Name the model and WHY, because the bare message cost a
-            # production debugging session: a reasoning model spends the whole
-            # ``max_tokens`` budget on internal reasoning and returns empty
-            # content with finish_reason="length". Without these fields the log
-            # says only "empty content" and gives no hint which of the four
-            # selectable models did it, or that the cap was the cause.
+            # Name the model and why: a reasoning model can spend all of ``max_tokens``
+            # thinking and return empty content with finish_reason="length".
             finish = getattr(choice, "finish_reason", None)
             used = getattr(response.usage, "completion_tokens", None) if response.usage else None
             detail = f"model={self.last_resolved_model or self.model}"
@@ -315,9 +355,9 @@ class OpenAICompatProvider(LLMProvider):
                 )
             raise LLMProviderError(f"LLM returned an empty message content: {detail}")
         if getattr(choice, "finish_reason", None) == "length":
-            # Non-empty but CUT: the reader sees an answer ending mid-word
-            # ("a combination of pre-") and nothing else says why.
+            # Non-empty but CUT at the cap: log it, nothing else says why.
             self.last_truncated = True
+            _TRUNCATED.set(True)
             logger.warning(
                 "llm.truncated model=%s max_tokens=%s completion_tokens=%s -- raise "
                 "RAG_MAX_ANSWER_TOKENS or use a non-reasoning model",
@@ -333,14 +373,23 @@ class OpenAICompatProvider(LLMProvider):
         tools: list[dict] | None = None,
         tool_choice: str | None = None,
         timeout: float | None = None,
+        max_tokens: int | None = None,
     ) -> ChatResult:
-        kwargs: dict = {"model": self.model, "messages": messages}
+        self.last_truncated = False
+        _TRUNCATED.set(False)
+        kwargs: dict = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": max_tokens if max_tokens and max_tokens > 0 else DEFAULT_TOOL_MAX_TOKENS,
+        }
         if tools is not None:
             kwargs["tools"] = tools
         if tool_choice is not None:
             kwargs["tool_choice"] = tool_choice
         if timeout is not None:
             kwargs["timeout"] = timeout
+
+        from openai import APIConnectionError, APIError, APITimeoutError, RateLimitError
 
         try:
             response = self._create(kwargs)
@@ -365,8 +414,7 @@ class OpenAICompatProvider(LLMProvider):
         if not response.choices:
             raise LLMProviderError("LLM returned no choices in the response")
 
-        # Recorded before content handling so a resolved model is available
-        # even on a response we go on to reject as empty.
+        # Recorded first, so the model is known even on a reply rejected as empty.
         self.last_resolved_model = getattr(response, "model", None) or self.model
 
         usage = response.usage
@@ -374,7 +422,17 @@ class OpenAICompatProvider(LLMProvider):
             input_tokens=getattr(usage, "prompt_tokens", None) if usage else None,
             output_tokens=getattr(usage, "completion_tokens", None) if usage else None,
         )
+        _charge(self.model, self.last_usage, self.billing)
 
+        if getattr(response.choices[0], "finish_reason", None) == "length":
+            # A tool call cut at the cap is invalid JSON; a cut reply reads as whole.
+            self.last_truncated = True
+            _TRUNCATED.set(True)
+            logger.warning(
+                "llm.truncated model=%s max_tokens=%s completion_tokens=%s (tool turn)",
+                self.last_resolved_model or self.model, kwargs["max_tokens"],
+                self.last_usage.output_tokens,
+            )
         message = response.choices[0].message
         tool_calls = [
             ToolCall(id=tc.id, name=tc.function.name, arguments=tc.function.arguments)

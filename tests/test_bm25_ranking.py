@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 
-import numpy as np
 
 from app.db.connection import get_connection
 from app.vectorstore.bm25_ranking import bm25_rank

@@ -64,6 +64,12 @@ class FakeBlobStore:
         self.deleted.append(key)
         return self.objects.pop(key, None) is not None
 
+    def remove_object(self, key: str) -> bool:
+        """Gone now or already: True (the store's "deleted or not found")."""
+        self.deleted.append(key)
+        self.objects.pop(key, None)
+        return True
+
 
 @pytest.fixture
 def blob(monkeypatch):
@@ -123,40 +129,18 @@ def test_text_and_bytes_both_land_in_the_object_store(scope, blob):
     # Postgres keeps the metadata and the key -- never the text.
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT content, storage_key, char_count FROM conversation_attachments "
+            "SELECT storage_key, char_count FROM conversation_attachments "
             "WHERE id = %s",
             (saved.id,),
         ).fetchone()
-    assert row[0] is None
-    assert row[1] == saved.id
-    assert row[2] == len("the notice period is 30 days")
+    assert row[0] == saved.id
+    assert row[1] == len("the notice period is 30 days")
 
 
 def test_the_prompt_reads_the_cached_plaintext(scope, blob):
     _save(scope, blob)
     loaded = attach_store.load_attachment_texts(**scope)
     assert [a.content for a in loaded] == ["the notice period is 30 days"]
-
-
-def test_a_legacy_row_still_answers(scope, blob):
-    """A row written before the move has its text in the column and no key."""
-    with get_connection() as conn:
-        conn.execute(
-            "INSERT INTO conversation_attachments "
-            "(conversation_id, org_id, user_id, filename, content_type, "
-            " content, char_count, truncated) "
-            "VALUES (%s, %s, %s, 'old.txt', 'text/plain', %s, 8, false)",
-            (
-                scope["conversation_id"],
-                scope["org_id"],
-                scope["user_id"],
-                "old text",
-            ),
-        )
-        conn.commit()
-
-    loaded = attach_store.load_attachment_texts(**scope)
-    assert [a.content for a in loaded] == ["old text"]
 
 
 def test_a_lost_plaintext_falls_back_to_the_original(scope, blob):
@@ -243,21 +227,14 @@ def test_the_ttl_sweep_removes_the_objects_too(scope, blob):
     assert blob.objects == {}
 
 
-def test_with_no_object_store_the_text_stays_in_postgres(scope, monkeypatch):
-    """A self-hosted copy with no Cloudinary keeps uploads on its own server."""
+def test_with_no_object_store_an_upload_is_refused(scope, monkeypatch):
+    """No Cloudinary means no uploads: nothing is kept in Postgres instead."""
     fake = FakeBlobStore(configured=False)
     monkeypatch.setattr(attach_store, "blobstore", fake)
 
-    saved = _save(scope, fake)
+    with pytest.raises(attach_store.UploadsNotConfigured):
+        _save(scope, fake)
 
     assert fake.objects == {}
-    (loaded,) = attach_store.load_attachment_texts(**scope)
-    assert loaded.id == saved.id
-    assert loaded.content == "the notice period is 30 days"
-    assert attach_store.delete_attachment(
-        attachment_id=saved.id,
-        org_id=scope["org_id"],
-        conversation_id=scope["conversation_id"],
-        user_id=scope["user_id"],
-    )
-    assert fake.deleted == []
+    assert attach_store.load_attachment_texts(**scope) == []
+

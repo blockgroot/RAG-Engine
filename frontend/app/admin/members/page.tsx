@@ -1,10 +1,23 @@
 "use client";
 
+import { PageLoader } from "@/components/shell/PageLoader";
 import { useEffect, useRef, useState } from "react";
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { useMe } from "@/lib/useMe";
 import { api, MemberRecord } from "@/lib/api";
+
+/** Ten distinct colours, given out in joining order: the first ten people never share one. */
+const FACE_HUES = [168, 262, 24, 340, 204, 142, 290, 48, 0, 226];
+
+/** "sana.asiwal@x.com" → "Sana Asiwal": a readable name until people set one here. */
+function nameFrom(email: string): string {
+  return (email.split("@")[0] || email)
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
 
 export default function MembersPage() {
   const { me, loading } = useMe({ requireAdmin: true });
@@ -16,6 +29,8 @@ export default function MembersPage() {
   const [rosterError, setRosterError] = useState<string | null>(null);
   const [rosterMessage, setRosterMessage] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [show, setShow] = useState<"all" | "admin" | "member">("all");
   const clearRosterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function refresh() {
@@ -125,13 +140,20 @@ export default function MembersPage() {
 
   if (loading || !me) {
     return (
-      <main className="page">
-        <p className="muted">Loading…</p>
-      </main>
+      <PageLoader />
     );
   }
 
   const adminCount = members.filter((m) => m.role === "admin").length;
+  const joinOrder = new Map(
+    [...members].sort((x, y) => x.created_at.localeCompare(y.created_at)).map((m, i) => [m.id, i]),
+  );
+  const q = query.trim().toLowerCase();
+  const shown = members
+    .filter((m) => show === "all" || m.role === show)
+    .filter((m) => !q || m.email.toLowerCase().includes(q) || nameFrom(m.email).toLowerCase().includes(q))
+    .sort((x, y) => (x.role === y.role ? x.email.localeCompare(y.email) : x.role === "admin" ? -1 : 1));
+  const faceStyle = (id: string) => ({ ["--face-h" as string]: FACE_HUES[(joinOrder.get(id) ?? 0) % FACE_HUES.length] });
   const memberCount = members.length - adminCount;
 
   return (
@@ -141,147 +163,153 @@ export default function MembersPage() {
           eyebrow="Company"
           title="People"
           description="Invite teammates, make admins for succession, and remove people who leave. Always keep at least one other admin before you leave."
-          scene="people"
-          meta={
-            <>
-              <span className="studio-chip">{members.length} people</span>
-              <span className="studio-chip studio-chip-ok">{adminCount} admin{adminCount === 1 ? "" : "s"}</span>
-              <span className="studio-chip">{memberCount} member{memberCount === 1 ? "" : "s"}</span>
-            </>
-          }
         />
 
-        <div className="people-layout">
-          <section className="studio-panel invite-panel" aria-labelledby="invite-title">
-            <div className="studio-panel-glow" aria-hidden />
-            <div className="studio-section-head">
-              <h2 id="invite-title">Invite someone</h2>
-              <p className="muted">They get a magic link — no password to set up.</p>
-            </div>
-            <form onSubmit={handleInvite} className="invite-form">
-              <div className="field">
-                <label htmlFor="email">Work email</label>
-                <input
-                  id="email"
-                  className="input"
-                  type="email"
-                  placeholder="teammate@company.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  disabled={sending}
-                />
-              </div>
+        <section className="people-bar" aria-labelledby="invite-title">
+          <dl className="people-stats">
+            <div><dt>People</dt><dd>{members.length}</dd></div>
+            <div><dt>Admins</dt><dd>{adminCount}</dd></div>
+            <div><dt>Members</dt><dd>{memberCount}</dd></div>
+          </dl>
+          <form onSubmit={handleInvite} className="people-invite-form">
+            <label id="invite-title" htmlFor="email">Invite someone</label>
+            <div>
+              <input
+                id="email"
+                className="input"
+                type="email"
+                placeholder="teammate@company.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                disabled={sending}
+              />
               <button className="button" type="submit" disabled={sending || !email.trim()}>
                 {sending ? "Sending…" : "Send invite"}
               </button>
-              {inviteError && (
-                <div className="banner banner-warn" role="alert">
-                  {inviteError}
-                </div>
-              )}
-              {inviteMessage && (
-                <div className="banner banner-ok" role="status">
-                  {inviteMessage}
-                </div>
-              )}
-            </form>
-          </section>
+            </div>
+            <small>They get a sign-in link by email. No password to set up.</small>
+          </form>
+        </section>
+        {inviteError && (
+          <div className="banner banner-warn" role="alert">
+            {inviteError}
+          </div>
+        )}
+        {inviteMessage && (
+          <div className="banner banner-ok" role="status">
+            {inviteMessage}
+          </div>
+        )}
 
-          <section className="roster-board" aria-labelledby="roster-title">
-            <div className="studio-section-head roster-board-head">
-              <h2 id="roster-title">Team roster</h2>
-              <p className="muted">Everyone who can ask in this company.</p>
+        <section className="people-table" aria-labelledby="roster-title">
+          <header className="people-table-head">
+            <div>
+              <h2 id="roster-title">Everyone in the company</h2>
+              <p>Admins manage sources, the model, people and actions. Members ask.</p>
             </div>
-            {rosterError && (
-              <div className="banner banner-warn" role="alert" style={{ marginBottom: "0.75rem" }}>
-                {rosterError}
+          </header>
+          {rosterError && (
+            <div className="banner banner-warn" role="alert">
+              {rosterError}
+            </div>
+          )}
+          {rosterMessage && (
+            <div className="banner banner-ok" role="status">
+              {rosterMessage}
+            </div>
+          )}
+          {members.length === 0 ? (
+            <div className="studio-empty">
+              <div className="studio-empty-mark" aria-hidden />
+              <h3>No one here yet</h3>
+              <p className="muted">Send an invite to bring in your first teammate.</p>
+            </div>
+          ) : (
+            <>
+              <div className="people-tools">
+                <input
+                  className="input people-search"
+                  type="search"
+                  placeholder="Search by name or email"
+                  aria-label="Search people"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                <div className="people-filter" role="tablist" aria-label="Show">
+                  {([
+                    ["all", `All ${members.length}`],
+                    ["admin", `Admins ${adminCount}`],
+                    ["member", `Members ${memberCount}`],
+                  ] as const).map(([key, label]) => (
+                    <button key={key} type="button" role="tab" aria-selected={show === key} onClick={() => setShow(key)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            )}
-            {rosterMessage && (
-              <div className="banner banner-ok" role="status" style={{ marginBottom: "0.75rem" }}>
-                {rosterMessage}
-              </div>
-            )}
-            <div className="roster-scroll">
-            {members.length === 0 ? (
-              <div className="studio-empty">
-                <div className="studio-empty-mark" aria-hidden />
-                <h3>No one here yet</h3>
-                <p className="muted">Send an invite to bring in your first teammate.</p>
-              </div>
-            ) : (
-              <ul className="people-grid">
-                {members.map((m, i) => {
-                  const initial = (m.email || "?").trim().charAt(0).toUpperCase();
-                  return (
-                    <li
-                      key={m.id}
-                      className="people-card"
-                      style={{ animationDelay: `${0.08 + i * 0.05}s` }}
-                    >
-                      <span className="people-avatar" aria-hidden>
-                        {initial}
-                      </span>
-                      <div className="people-card-copy">
-                        <strong>{m.email}</strong>
-                        <span className="muted">
-                          Joined {new Date(m.created_at).toLocaleDateString()}
+              {shown.length === 0 ? (
+                <p className="people-none">No one matches “{query}”.</p>
+              ) : (
+                <ul className="people-dir">
+                  {shown.map((m, i) => {
+                    const self = m.id === me.user_id;
+                    const lastAdmin = m.role === "admin" && adminCount <= 1;
+                    return (
+                      <li key={m.id} className="people-dir-row" style={{ ...faceStyle(m.id), ["--i" as string]: Math.min(i, 12) }}>
+                        <span className="person-face" aria-hidden>
+                          {(m.email || "?").trim().charAt(0).toUpperCase()}
                         </span>
-                      </div>
-                      <div className="people-card-meta">
-                      <span className={`role-chip role-${m.role}`}>{m.role}</span>
-                      <div className="people-card-actions">
-                        {m.role === "member" && (
-                          <button
-                            type="button"
-                            className="button button-secondary"
-                            disabled={busyId === m.id}
-                            onClick={() => handlePromote(m.id, m.email)}
-                          >
-                            {busyId === m.id ? "…" : "Make admin"}
-                          </button>
-                        )}
-                        {m.role === "admin" && m.id !== me.user_id && (
-                          <button
-                            type="button"
-                            className="button button-secondary"
-                            disabled={busyId === m.id || adminCount <= 1}
-                            title={
-                              adminCount <= 1
-                                ? "Promote someone else before demoting the last admin"
-                                : undefined
-                            }
-                            onClick={() => handleDemote(m.id, m.email)}
-                          >
-                            {busyId === m.id ? "…" : "Demote"}
-                          </button>
-                        )}
-                        {m.id !== me.user_id && (
-                          <button
-                            type="button"
-                            className="button button-secondary"
-                            disabled={busyId === m.id || (m.role === "admin" && adminCount <= 1)}
-                            title={
-                              m.role === "admin" && adminCount <= 1
-                                ? "Promote someone else before removing the last admin"
-                                : undefined
-                            }
-                            onClick={() => handleRemove(m.id, m.email)}
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            </div>
-          </section>
-        </div>
+                        <span className="people-dir-who">
+                          <strong>
+                            {nameFrom(m.email)}
+                            {self && <em className="roster-you">you</em>}
+                          </strong>
+                          <span>{m.email}</span>
+                        </span>
+                        <span className="people-role" data-role={m.role}>
+                          {m.role === "admin" ? "Admin" : "Member"}
+                        </span>
+                        <span className="people-joined">
+                          {new Date(m.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                        </span>
+                        <span className="people-actions">
+                          {!self && (
+                            <>
+                              {m.role === "member" ? (
+                                <button type="button" disabled={busyId === m.id} onClick={() => handlePromote(m.id, m.email)}>
+                                  {busyId === m.id ? "…" : "Make admin"}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyId === m.id || lastAdmin}
+                                  title={lastAdmin ? "Promote someone else before demoting the last admin" : undefined}
+                                  onClick={() => handleDemote(m.id, m.email)}
+                                >
+                                  {busyId === m.id ? "…" : "Demote"}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="is-danger"
+                                disabled={busyId === m.id || lastAdmin}
+                                title={lastAdmin ? "Promote someone else before removing the last admin" : undefined}
+                                onClick={() => handleRemove(m.id, m.email)}
+                              >
+                                Remove
+                              </button>
+                            </>
+                          )}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
+          )}
+        </section>
       </main>
     </AppShell>
   );

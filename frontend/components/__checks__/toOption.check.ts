@@ -3,7 +3,7 @@
  *   npm run check:charts
  *
  * Imports the REAL `toOption` under `node --experimental-strip-types`. That
- * module imports `../chartColors` without an extension (Next rejects `.ts`
+ * module imports `./chartColors` without an extension (Next rejects `.ts`
  * specifiers), so a resolve hook retries a relative specifier with `.ts`.
  */
 import { registerHooks } from "node:module";

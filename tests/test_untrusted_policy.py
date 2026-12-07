@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 from app.ingestion.contextualize import _build_prompt as contextualize_prompt
-from app.insights import sentiment
 from app.insights.resolve import _prompt as resolve_prompt
 from app.insights.resolve import _route_prompt
 from app.rag import prompts
@@ -34,17 +33,19 @@ _CLOSE = re.compile(r"^<<<END_UNTRUSTED_[A-Z_]+>>>$", re.MULTILINE)
 def _built_prompts() -> dict[str, str]:
     return {
         "grounded": prompts.build_grounded_prompt("q?", [ATTACK, "Leave is 4 weeks."], "idk"),
+        "grounded_with_turns": prompts.build_grounded_prompt(
+            "q?", ["Leave is 4 weeks."], "idk", earlier_turns=(("q0?", ATTACK),)),
         "attachment_paging": prompts.build_attachment_paging_prompt(
             question="q?", preview_block=ATTACK
         ),
         "recovery": prompts.build_recovery_queries_prompt("q?", [ATTACK, "leave policy"]),
         "web_answer": prompts.build_web_answer_prompt("q?", ATTACK),
         "github_answer": prompts.build_github_answer_prompt("q?", ATTACK),
+        "github_answer_with_talk": prompts.build_github_answer_prompt("q?", "readme", ATTACK),
         "slack_recap": prompts.build_slack_recap_prompt("q?", [(ATTACK, "general")], "idk"),
         "audit": prompts.build_audit_prompt("q?", [ATTACK], "draft"),
         "contextualize": contextualize_prompt(ATTACK, ATTACK),
         "contextualize_questions": contextualize_prompt(ATTACK, ATTACK, hypothetical_questions=True),
-        "sentiment": sentiment._PROMPT.format(text=ATTACK),
         "scheduler_report": build_scheduler_report_prompt(
             "summarise", ActivityDigest(text=ATTACK), "slack"
         ),
@@ -53,10 +54,16 @@ def _built_prompts() -> dict[str, str]:
         # Memory: earlier answers repeat document text, so they are fenced too.
         "rewrite": prompts.build_rewrite_prompt("and them?", ATTACK, [("q?", ATTACK)]),
         "summary_fold": prompts.build_summary_prompt(ATTACK, [("q?", ATTACK)]),
+        "reshape": prompts.build_reshape_prompt("shorter", ATTACK),
+        "ask_question_check_reshape": _route_prompt(ATTACK, github=False, reshape=True),
         "github_decision": prompts.build_github_decision_prompt("q?", ATTACK),
+        "github_decision_with_talk": prompts.build_github_decision_prompt("q?", "- r", ATTACK),
         "live_decision": prompts.build_live_decision_prompt("q?", ATTACK, "idk", web=True),
         "memory_extract": __import__("app.memory.personal", fromlist=["x"]).build_extract_prompt(ATTACK, ()),
         "doctables_text": __import__("app.doctables.text_adapter", fromlist=["x"]).build_prompt("t", ATTACK),
+        "small_talk": __import__("app.rag.small_talk", fromlist=["x"]).build_prompt(ATTACK, ["Slack"]),
+        "ask_friend_reply_pick": __import__("app.askfriend.reply_pick", fromlist=["x"]).build_prompt(
+            ATTACK, [{"text": ATTACK}]),
         # Agent mode reads as a tool loop: its prompt carries the policy, and
         # every tool answer (company content included) comes back fenced.
         "act_decision": (lambda p: p.build_act_prompt("q?") + "\n" + p._fenced(ATTACK))(
@@ -66,6 +73,8 @@ def _built_prompts() -> dict[str, str]:
         "act_intent": __import__("app.api.slack_act", fromlist=["x"]).build_intent_prompt(ATTACK),
         "act_revise": __import__("app.actions.prompts", fromlist=["x"]).build_revise_prompt({"body": ATTACK}, "shorter"),
         "gap_topic": __import__("app.feedback.topics", fromlist=["x"]).build_prompt(ATTACK, [ATTACK]),
+        "ask_friend_summary": __import__("app.askfriend.summary", fromlist=["x"]).build_summary_prompt(
+            [("q?", ATTACK)], "q?", left_out=0),
     }
 
 

@@ -1,4 +1,4 @@
-"""Live-tools gateway, Phase 1 (docs/plans/2026-09-29-live-connector-access.md).
+"""Live-tools gateway, Phase 1 (git history: docs/plans/2026-09-29-live-connector-access.md).
 
 Pinned here:
 - live reads need a LiveRequest (set by the web chat) AND LIVE_TOOLS_ENABLED;
@@ -28,7 +28,7 @@ from app.livetools import base, gateway, linear
 from app.livetools.base import LiveRead, LiveRefresh, ProviderRead
 from app.livetools.context import LiveRequest, reset_live_request, use_live_request
 from app.rag import pipeline as rp
-from app.rag.pipeline import RagPipeline, RagResult, _is_cacheable, _without_withheld
+from app.rag.pipeline import RagPipeline, _without_withheld
 from app.rag.retrieval import HybridRetriever, gate_document
 from app.config.settings import RetrievalSettings
 from app.vectorstore.base import RetrievedChunk
@@ -401,7 +401,6 @@ def test_the_live_block_replaces_the_synced_copy(monkeypatch, live_request):
     assert result.live_sources == [{"provider": "linear",
                                     "fetched_at": "2026-09-29T12:04:00+00:00",
                                     "document_id": "doc-linear"}]
-    assert _is_cacheable(result) is False
 
 
 def test_the_audit_is_handed_the_live_block(monkeypatch, live_request):
@@ -435,7 +434,6 @@ def test_withholding_the_gate_document_refuses_with_the_notice(monkeypatch, live
     assert "Linear item that matched this question is no longer available" in result.answer
     assert "SYV-5" not in result.answer  # the connector, never the item
     assert _grounded_prompt(llm) is None  # no generation from a stale copy
-    assert _is_cacheable(result) is False
 
 
 def test_a_live_withheld_refusal_never_tries_the_web(monkeypatch, live_request):
@@ -473,7 +471,7 @@ def test_withholding_one_of_several_answers_from_the_rest(monkeypatch, live_requ
 def test_the_chat_edge_identifies_the_asker_for_every_question(monkeypatch):
     """No toggle: the web chat always says who is asking; LIVE_TOOLS_ENABLED
     (checked in the gateway) decides whether anything is read live."""
-    from app.api import chat
+    from app.api import chat_stream
     from app.livetools.context import current_live_request
 
     seen = []
@@ -482,9 +480,9 @@ def test_the_chat_edge_identifies_the_asker_for_every_question(monkeypatch):
         seen.append(current_live_request())
         yield "event: done\ndata: {}\n\n"
 
-    monkeypatch.setattr(chat, "_stream_answer_body", body)
+    monkeypatch.setattr(chat_stream, "_stream_answer_body", body)
     session = SimpleNamespace(user_id="user-1", role="member")
-    list(chat._stream_answer("q", "org-1", "conv-1", session=session))
+    list(chat_stream._stream_answer("q", "org-1", "conv-1", session=session))
 
     assert seen == [LiveRequest("org-1", None, "user-1", "conv-1")]
     assert current_live_request() is None  # reset after the stream
@@ -494,7 +492,7 @@ def test_a_live_withheld_refusal_is_not_a_documentation_gap(monkeypatch):
     import json
 
     from app.agent import routing
-    from app.api import chat
+    from app.api import chat_stream
 
     gaps = []
     response = SimpleNamespace(
@@ -507,18 +505,18 @@ def test_a_live_withheld_refusal_is_not_a_documentation_gap(monkeypatch):
         def invoke(self, state):
             return {"response": response}
 
-    monkeypatch.setattr(chat, "use_model", lambda *a, **k: None)
-    monkeypatch.setattr(chat, "_conversation_attachments", lambda *a, **k: [])
-    monkeypatch.setattr(chat, "_previous_question", lambda *a, **k: None)
-    monkeypatch.setattr(chat, "_agent_graph", lambda: _Graph())
-    monkeypatch.setattr(chat, "_start_graph_plan", lambda *a, **k: None)
-    monkeypatch.setattr(chat, "viewer_for", lambda s: None)
-    monkeypatch.setattr(chat, "record_gap", lambda **k: gaps.append(k))
-    monkeypatch.setattr(chat, "_stream_word_delay_seconds", lambda: 0)
-    monkeypatch.setattr(chat, "choose_agent",
+    monkeypatch.setattr(chat_stream, "use_model", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "_conversation_attachments", lambda *a, **k: [])
+    monkeypatch.setattr(chat_stream, "_last_turn", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "_agent_graph", lambda: _Graph())
+    monkeypatch.setattr(chat_stream, "_start_graph_plan", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "viewer_for", lambda s: None)
+    monkeypatch.setattr(chat_stream, "record_gap", lambda **k: gaps.append(k))
+    monkeypatch.setattr(chat_stream, "_stream_word_delay_seconds", lambda: 0)
+    monkeypatch.setattr(chat_stream, "choose_agent",
                         lambda *a, **k: routing.RoutingDecision("linear", "graph-named"))
     session = SimpleNamespace(user_id="user-1", role="member")
-    out = list(chat._stream_answer("status of SYV-5?", "org-1", "conv-1", session=session))
+    out = list(chat_stream._stream_answer("status of SYV-5?", "org-1", "conv-1", session=session))
     done = json.loads(out[-1].split("data: ", 1)[1])
     assert gaps == []
     assert done["live_sources"] == [] and "deep_research" not in done

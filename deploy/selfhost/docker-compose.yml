@@ -42,7 +42,7 @@ x-backend: &backend
     # defaults to local models, console email and web search on). Each can
     # be overridden by setting the same name in .env.
     LLM_ADAPTER: ${LLM_ADAPTER:-anthropic}
-    LLM_MODEL: ${LLM_MODEL:-claude-sonnet-5-5}
+    LLM_MODEL: ${LLM_MODEL:-claude-haiku-5-5}
     EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-remote}
     EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.jina.ai/v1}
     EMBEDDING_MODEL: ${EMBEDDING_MODEL:-jina-embeddings-v3}
@@ -87,8 +87,7 @@ services:
       retries: 30
       start_period: 30s
 
-  # Same image as api. Runs every background job, including the ones Cloud
-  # gets from its /internal/tick cron. Waits for api so the schema is
+  # Same image as api. Runs every background job. Waits for api so the schema is
   # applied once, not by two processes at the same time.
   worker:
     <<: *backend
@@ -128,13 +127,16 @@ services:
       timeout: 5s
       retries: 20
 
-  # Holds only rate-limit counts, which expire on their own: nothing to back up.
+  # Rate-limit counts only, which expire on their own: nothing to back up.
+  # Valkey (BSD), not Redis 7.4+ (RSAL/SSPL): this file ships to customers.
+  # See git history: docs/plans/2026-11-05-redis-choice.md.
   redis:
-    image: redis:7.4-alpine
+    image: valkey/valkey:8-alpine
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["valkey-server", "--save", "", "--appendonly", "no",
+              "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 20

@@ -9,11 +9,14 @@ as often as it likes.
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 
 from ..config.settings import GuardSettings
 from .base import InjectionGuard
 from .factory import build_injection_guard
+
+logger = logging.getLogger(__name__)
 
 
 def backfill_injection_scores(
@@ -31,8 +34,15 @@ def backfill_injection_scores(
     rows = store.list_unscored_chunks(guard.model, settings.backfill_batch)
     if not rows:
         return 0
+    # One chunk first: a guard that cannot score (a model the key cannot reach,
+    # a 404) cost a whole batch of failed calls every tick, forever.
+    first = guard.score([rows[0][2]])
+    if first[0] is None:
+        logger.warning("guard backfill: %s scored nothing; skipping this tick", guard.model)
+        return 0
+    scores = first + (guard.score([c for _, _, c in rows[1:]]) if len(rows) > 1 else [])
     by_doc: dict[str, dict[int, float]] = defaultdict(dict)
-    for (document_id, index, _), score in zip(rows, guard.score([c for _, _, c in rows])):
+    for (document_id, index, _), score in zip(rows, scores):
         if score is not None:
             by_doc[document_id][index] = score
     for document_id, scores in by_doc.items():

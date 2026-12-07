@@ -1,4 +1,4 @@
-"""Agent mode in Slack (docs/plans/2026-10-13-write-actions.md).
+"""Agent mode in Slack (git history: docs/plans/2026-10-13-write-actions.md).
 
 Pinned here:
 - a message that asks, in plain words, for something to be done proposes a
@@ -34,7 +34,6 @@ from app.actions.store import ActionRow
 from app.api import slack_act, slack_events
 from app.config.settings import ActionsSettings
 from app.core.exceptions import ActionConflict, NotFoundError
-from app.sources.slack_utils import channel_tag
 from app.vectorstore.base import Viewer
 
 from .conftest import requires_db
@@ -203,13 +202,20 @@ def test_a_dm_drafts_as_the_person(act_env):
     assert kw["surface"]["kind"] == "slack_dm"
 
 
-def test_a_channel_drafts_from_that_channel_only_as_the_room(act_env, monkeypatch):
+def test_a_channel_drafts_from_every_tool_as_the_room(act_env, monkeypatch):
+    """Like a channel reply: every tool, as what EVERY member can open, never the
+    asker's own access (`security.room`)."""
+    from app.security import room
+
+    room._cache.clear()
     monkeypatch.setattr(slack_events, "_scope_for_channel", lambda org, tag: None)
+    monkeypatch.setattr("app.sources.slack_utils.channel_member_emails", lambda tok, ch: None)
     slack_act.handle_act(request="file it", org_id="o", token="t",
                          user=USER, slack_user="U1", channel="C9", thread_ts="5.5", is_dm=False)
     [kw] = act_env["propose"]
-    assert kw["viewer"] == Viewer(public_only=True, channels=("C9",))  # never the asker's access
-    assert kw["tags"] == [channel_tag("C9")]
+    # Members could not be read here, so the room is public plus this channel.
+    assert kw["viewer"].acl() == ["channel:c9"] and kw["viewer"].public_only
+    assert kw["tags"] is None
     assert kw["surface"] == {"kind": "slack_channel", "slack_user": "U1", "channel": "C9",
                              "thread_ts": "5.5"}
     assert act_env["said"][0]["is_dm"] is False  # shown to the asker only
@@ -536,3 +542,56 @@ def test_a_chain_continued_from_slack_posts_its_next_card_where_it_was_asked(mon
     slack_act.continue_chain(org_id="o", token="xoxb", user=SimpleNamespace(id="u", email="a@x.com"), action_id="a1")
     assert said and all(s["channel"] == "C1" and s["thread_ts"] == "1.2" and not s["is_dm"] for s in said)
     assert seen["viewer"].channels == ("C1",)        # a channel reads as the room, as when asked
+
+
+def test_a_mentioned_person_stays_in_the_request():
+    """Slack sends "@Raj" as a bare <@U…>; stripping every mention left
+    "send the summary to" with no recipient, and it was answered as a question."""
+    text = "<@UBOT> send the summary to <@U07RAJ>"
+    assert slack_act.plain_slack_text(text.removeprefix("<@UBOT> ")) == "send the summary to @U07RAJ"
+    assert slack_act.act_request("<@UBOT> act DM <@U07RAJ> the fix") == "DM @U07RAJ the fix"
+
+    seen = []
+
+    class Model:
+        def generate(self, prompt, max_tokens=None):
+            seen.append(prompt)
+            return '{"act": true, "request_words": "send the summary to @U07RAJ"}'
+
+    import app.api.slack_act as mod
+    orig_on, orig_surface = mod.policy.act_on, mod.policy.surface_enabled
+    mod.policy.act_on = lambda *a, **k: True
+    mod.policy.surface_enabled = lambda *a, **k: True
+    try:
+        assert slack_act.slack_request(text, org_id="o", is_dm=False, llm=Model()) == \
+            "send the summary to @U07RAJ"
+    finally:
+        mod.policy.act_on, mod.policy.surface_enabled = orig_on, orig_surface
+    assert "@U07RAJ" in seen[0]
+
+
+def test_approve_takes_the_buttons_away_before_the_write_runs(click_env, monkeypatch):
+    """A card left clickable for the seconds a write takes was clicked again."""
+    order = []
+    monkeypatch.setattr(slack_act, "_respond", lambda url, text, replace=True: order.append(("said", text, replace)))
+    monkeypatch.setattr(slack_act.service, "confirm", lambda **kw: order.append(("confirm",)) or _row(
+        status="succeeded", result={"external_id": "x", "url": "https://slack.com/archives/D1/p1"}))
+    payload, act = _click("U1", "act_approve", f"{uuid.uuid4()}:{'h' * 64}")
+    payload["state"] = {"values": {}}                       # a card with no sharing tick
+    slack_act.decide(payload, act)
+    assert order[0] == ("said", slack_act._SENDING, True)   # replaced at once
+    assert order[1] == ("confirm",)
+    assert order[2][1].startswith("✅ Done") and "https://slack.com/archives/D1/p1" in order[2][1]
+
+
+
+def test_approved_in_the_web_app_a_channel_draft_reads_as_the_room_last_read():
+    """No Slack token there: the room as last read, else public plus the channel."""
+    from app.security import room
+
+    room._cache.clear()
+    surface = {"kind": "slack_channel", "channel": "C9"}
+    assert slack_act.surface_viewer("o", "a@b.com", surface).acl() == ["channel:c9"]
+    known = Viewer(public_only=True, channels=("C9",), room=("doc:1",))
+    room._cache[("o", "C9")] = (__import__("time").monotonic(), known)
+    assert slack_act.surface_viewer("o", "a@b.com", surface) is known

@@ -1,27 +1,14 @@
-"""FastAPI application entrypoint (Phase 13).
+"""FastAPI entrypoint: ``uvicorn app.api.main:app``.
 
-Run with: ``uvicorn app.api.main:app --host 0.0.0.0 --port 8000``
-
-Every route in this package reaches for existing ``app/`` interfaces via their
-``build_*()`` factories — this layer adds HTTP, sessions, and CORS; it never
-duplicates provider/pipeline logic. CORS is scoped to the exact configured
-frontend origin(s) (``API_CORS_ORIGINS``) with credentials allowed (the
-session cookie); an empty configured origin list means no cross-origin
-frontend can call this API with credentials, which is the safe default, not
-a wildcard.
-
-Ingestion jobs use the Postgres ``ingestion_jobs`` queue (``SELECT … FOR
-UPDATE SKIP LOCKED``). By default a daemon thread inside this process drains
-that queue (``INGEST_WORKER_IN_API=true``) so local/dev needs no second
-terminal. Set ``INGEST_WORKER_IN_API=false`` and run
-``python scripts/run_worker.py`` when you want the worker in its own process
-(heavier ingest loads, multi-replica API).
+Adds HTTP, sessions and CORS over the ``build_*()`` factories. CORS allows
+only ``API_CORS_ORIGINS`` with credentials (empty = none). Ingest jobs drain
+in a daemon thread here unless ``INGEST_WORKER_IN_API=false`` (then run
+``scripts/run_worker.py``).
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -30,16 +17,17 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from ..config.settings import ApiSettings, SchedulerSettings, env_bool
+from ..config.settings import ApiSettings, IngestWorkerSettings, SchedulerSettings
+from ..core.logs import RequestIdMiddleware, configure_logging
 from ..db import close_pool
 from ..rag import shutdown_summary_folds
 from ..security.rate_limit import limit_request, report_store
 from . import admin as admin_router
 from . import connector_apps as connector_apps_router
-from . import internal as internal_router
 from . import account as account_router
 from . import actions as actions_router
 from . import mcp_actions as mcp_actions_router
+from . import ask_friend as ask_friend_router
 from . import mcp_host as mcp_host_router
 from . import slack_act as slack_act_router
 from . import notifications as notifications_router
@@ -48,43 +36,41 @@ from . import auth as auth_router
 from . import attachments as attachments_router
 from . import chat as chat_router
 from . import feedback as feedback_router
+from . import organise as organise_router
 from . import slack_events as slack_events_router
 from . import webhooks as webhooks_router
 from . import orgs as orgs_router
-from . import insights as insights_router
 from . import schedulers as schedulers_router
 from . import workspaces as workspaces_router
 from . import updates as updates_router
 
-# Every scripts/*.py entrypoint calls this before reading settings; the ASGI
-# app has no equivalent entrypoint of its own (uvicorn just imports this
-# module), so it must load .env here, at import time, before ApiSettings.from_env()
-# and every other from_env() call below it runs — otherwise every setting
-# silently falls back to its default (e.g. an empty CORS origin list, which
-# makes the browser's preflight fail with no useful error).
+# uvicorn only imports this module, so .env is loaded here before any
+# from_env(); otherwise settings silently fall back to defaults.
 load_dotenv()
 
 logger = logging.getLogger(__name__)
 
 
 def _start_in_api_worker(stop: threading.Event) -> threading.Thread:
-    """Drain ``ingestion_jobs`` in-process so Sync works without run_worker.py.
+    """Drain ``ingestion_jobs`` in-process and tick the schedulers on the same thread.
 
-    Also ticks the activity scheduler on the same thread. Sharing one loop
-    (rather than adding a second thread) keeps the deployment story unchanged
-    — still one process, no new infra — and the two are never contended for:
-    ingestion polls every couple of seconds, schedulers every few minutes.
+    One loop, no new infra; ingest polls every few seconds, schedulers every few minutes.
     """
     from ..jobs import queue
     from ..jobs.autosync import start_cooled_down_pushes
     from ..jobs.worker import (
         PUSH_CHECK_SECONDS,
+        UPKEEP_FIRST_DELAY_SECONDS,
+        UPKEEP_SECONDS,
         run_once,
         run_scheduler_tick,
+        run_slack_replay,
+        run_upkeep,
     )
 
-    poll_interval = float(os.getenv("INGEST_WORKER_POLL_SECONDS", "2"))
-    reap_interval = float(os.getenv("INGEST_WORKER_REAP_SECONDS", "60"))
+    worker_settings = IngestWorkerSettings.from_env()
+    poll_interval = worker_settings.poll_seconds
+    reap_interval = worker_settings.reap_seconds
     scheduler_settings = SchedulerSettings.from_env()
 
     def _loop() -> None:
@@ -114,15 +100,17 @@ def _start_in_api_worker(stop: threading.Event) -> threading.Thread:
             logger.exception("Failed to re-queue interrupted scheduler runs")
         last_reap = 0.0
         last_push = 0.0
-        # Start at -poll_seconds so the first scheduler tick happens promptly
-        # after boot rather than one whole interval later — a scheduler that
-        # came due while the process was down should not wait 5 more minutes.
+        # No cron on a host that sleeps when idle: polling, Drive watch renewal
+        # and retention run here while awake, first a minute after boot.
+        last_upkeep = time.monotonic() - UPKEEP_SECONDS + UPKEEP_FIRST_DELAY_SECONDS
+        # Start at -poll_seconds so a scheduler due during downtime runs right after boot.
         last_scheduler = -float(scheduler_settings.poll_seconds)
         while not stop.is_set():
             try:
                 now = time.monotonic()
                 if now - last_reap >= reap_interval:
                     queue.reap_stuck()
+                    run_slack_replay()  # a question lost in a restart, re-answered
                     last_reap = now
                 if now - last_push >= PUSH_CHECK_SECONDS:
                     # A push inside the cooldown waits ~3 min here, not ~10 for the tick.
@@ -134,6 +122,9 @@ def _start_in_api_worker(stop: threading.Event) -> threading.Thread:
                 ):
                     run_scheduler_tick(scheduler_settings)
                     last_scheduler = now
+                if now - last_upkeep >= UPKEEP_SECONDS:
+                    logger.info("In-API upkeep: %s", run_upkeep())
+                    last_upkeep = now
                 job = run_once()
                 if job is None:
                     stop.wait(poll_interval)
@@ -148,33 +139,28 @@ def _start_in_api_worker(stop: threading.Event) -> threading.Thread:
 
 
 def _start_model_warmup() -> threading.Thread | None:
-    """Load the embedder (and reranker) in the background at startup.
+    """Load the embedder and reranker on a background thread at startup.
 
-    Both are multi-GB local models loaded lazily on first use, so without this
-    the *first* person to ask a question pays the entire model-load cost inside
-    their request — seconds of apparently-hung chat, once per process restart.
-    Warming moves that cost to boot, where nobody is waiting on it.
+    Otherwise the first question pays the model load. Non-blocking so the API
+    serves meanwhile; failures are swallowed (a real request will report them).
+    Off with ``MODEL_WARMUP_ON_STARTUP=false`` on low-RAM machines.
 
-    Runs on a daemon thread rather than blocking ``lifespan`` so the API still
-    starts (and serves login, admin, and GitHub chat, none of which need these
-    models) while the weights load. Failures are swallowed deliberately: warmup
-    is an optimization, and a machine that cannot load the models should fail on
-    the first retrieval request with a real error, not refuse to boot at all.
-
-    Opt out with ``MODEL_WARMUP_ON_STARTUP=false`` — worth doing on a low-RAM
-    machine, or when running the API purely for GitHub chat (see CLAUDE.md §4 on
-    the 16GB-Mac hazard).
+    Only a LOCAL model has anything to load. With both remote (Render), the
+    warm-up was one paid embedding call per boot that loaded nothing, and on a
+    cold start's small CPU it competed with the request that woke the server.
     """
-    if not env_bool("MODEL_WARMUP_ON_STARTUP", default=True):
+    if not ApiSettings.from_env().model_warmup:
+        return None
+    from ..config.settings import EmbeddingSettings, RerankerSettings
+
+    if EmbeddingSettings.from_env().backend != "local" and RerankerSettings.from_env().backend != "local":
         return None
 
     def _warm() -> None:
         try:
             from ..embeddings import build_embedding_provider
 
-            # Encode one trivial string: constructing the provider loads the
-            # weights, but the first real encode still pays lazy CUDA/MPS graph
-            # setup, so do both here rather than leaving half the cost behind.
+            # One encode also pays the lazy CUDA/MPS graph setup.
             build_embedding_provider().embed(["warmup"])
         except Exception:  # noqa: BLE001 - warmup must never block startup
             logger.warning("embedding model warmup failed", exc_info=True)
@@ -202,7 +188,7 @@ async def lifespan(_app: FastAPI):
         report_store()  # one line saying where rate limits are counted
     except Exception:  # noqa: BLE001 - a report must never stop startup
         logger.exception("Rate limit store report failed")
-    if env_bool("INGEST_WORKER_IN_API", default=True):
+    if IngestWorkerSettings.from_env().in_api:
         worker = _start_in_api_worker(stop)
     try:
         yield
@@ -210,15 +196,36 @@ async def lifespan(_app: FastAPI):
         stop.set()
         if worker is not None:
             worker.join(timeout=8)
-        # Phase 15: finish any in-flight summary folds before dropping the pool
+        # Finish any in-flight summary folds before dropping the pool
         # so a mid-shutdown request doesn't silently lose bookkeeping.
-        shutdown_summary_folds(wait=True, timeout=30.0)
+        # 10s, not 30: with uvicorn's 10s graceful window and the worker's 8s join
+        # this ends inside the platform's 30s grace, so close_pool() still runs.
+        shutdown_summary_folds(wait=True, timeout=10.0)
         close_pool()
 
 
 def create_app() -> FastAPI:
     settings = ApiSettings.from_env()
+    configure_logging(settings.log_level)
     app = FastAPI(title="RAG Engine API", lifespan=lifespan)
+    from ..config.settings import AttachmentSettings
+    from ..security.request_guards import BodyLimitMiddleware, OriginCheckMiddleware
+
+    app.add_middleware(
+        OriginCheckMiddleware,
+        allowed=[*settings.cors_origins, settings.frontend_url or ""],
+        mode=settings.origin_check,
+    )
+    attachments = AttachmentSettings.from_env()
+    app.add_middleware(
+        BodyLimitMiddleware,
+        max_bytes=settings.max_request_bytes,
+        # One request carries every file picked (`frontend/lib/api.ts`), up to a
+        # chat's whole allowance, each at the per-file cap, plus multipart room.
+        upload_max_bytes=attachments.max_bytes * attachments.max_per_conversation
+        + 1024 * 1024,
+    )
+    app.add_middleware(RequestIdMiddleware)  # outermost: every refusal above carries an id
 
     app.add_middleware(
         CORSMiddleware,
@@ -240,19 +247,18 @@ def create_app() -> FastAPI:
         chat_router,
         attachments_router,
         feedback_router,
+        organise_router,
         workspaces_router,
         schedulers_router,
-        insights_router,
         notifications_router,
         account_router,
         actions_router,
         mcp_actions_router,
+        ask_friend_router,
     ):
         app.include_router(router.router, dependencies=[Depends(limit_request)])
-    # Not a person: the cron tick (token), Handbook's own MCP servers (called
-    # by Agent mode on a person's behalf), and Slack and vendor webhooks
-    # (signed by the sender). Limiting them per IP would drop real events.
-    app.include_router(internal_router.router)
+    # Not a person: our MCP servers and signed webhooks.
+    # Per-IP limits would drop real events.
     app.include_router(mcp_host_router.router)
     app.include_router(slack_act_router.router)
     app.include_router(slack_events_router.router)
@@ -260,7 +266,25 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health():
+        """Liveness: the process answers. Says nothing about the database."""
         return {"status": "ok"}
+
+    @app.get("/ready")
+    def ready():
+        """Readiness: the database answers. ``/health`` stayed 200 while every
+        chat failed on a full pool or a rotated password. Redis is not checked:
+        a limiter fault lets requests through by design."""
+        from fastapi.responses import JSONResponse
+
+        from ..db.connection import get_pool
+
+        try:
+            with get_pool().connection(timeout=3) as conn:
+                conn.execute("SELECT 1")
+        except Exception:  # noqa: BLE001 - any failure is "not ready"; the log says why
+            logger.warning("Readiness check failed: database", exc_info=True)
+            return JSONResponse({"status": "unavailable", "database": "down"}, status_code=503)
+        return {"status": "ok", "database": "ok"}
 
     return app
 

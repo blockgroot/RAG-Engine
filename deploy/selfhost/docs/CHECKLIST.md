@@ -5,8 +5,9 @@ Handbook is installed and you can sign in as its admin. This checklist takes you
 ## 1. Check the installation
 
 - [ ] `https://<your domain>` opens with a valid certificate, and you can sign in.
-- [ ] `docker compose ps` shows all six services running, and `api` as `healthy`.
+- [ ] `docker compose ps` shows all seven services running, and `api` as `healthy`.
 - [ ] A sign-in link reached your inbox, not spam. If it went to spam, ask your mail team to allow the sending address.
+- [ ] `https://<your domain>` is reachable from the internet, not only from your network, if you use Slack, Notion or Linear: their events (the Slack bot, Agent mode's Slack buttons, Ask a friend's reply notices, live updates) come in from outside.
 - [ ] A daily backup is scheduled, and the backups are copied off the server ([BACKUP.md](BACKUP.md)).
 - [ ] A copy of `.env` is kept somewhere safe, apart from the backups.
 
@@ -19,6 +20,8 @@ For each tool your company uses, follow [CONNECTORS.md](CONNECTORS.md), then con
 - [ ] **Notion:** choose the pages to share with Handbook when Notion asks. Pages you do not share are not read.
 - [ ] **Linear:** pick the teams Handbook reads.
 - [ ] **GitHub:** install the app on the repositories Handbook may read.
+- [ ] **Slack app:** Event Subscriptions shows **Verified**, and the app has the user scopes `im:history` and `files:read` and the user event `message.im` (Ask a friend). The template in `apps/` has them.
+- [ ] **Notion live updates (optional):** the webhook subscription is verified ([CONNECTORS.md](CONNECTORS.md), Notion).
 - [ ] Each tool's first sync has finished. The bell at the top shows any tool that failed or still needs setting up.
 
 Only connect what people should be able to ask about. Handbook follows each tool's own sharing where the tool reports it: a Drive file, a private Slack channel, a private Linear team or a private GitHub repository is answered only for people who can open it there. **Notion does not report who can see a page,** so everything you share with Handbook from Notion can be found by everyone in the company (or the space it is connected to).
@@ -29,6 +32,8 @@ Only connect what people should be able to ask about. Handbook follows each tool
 - [ ] Ask something that is not in your tools, and check that Handbook says it could not find an answer rather than guessing.
 - [ ] In Slack, mention the bot in a channel it was invited to, and send it a direct message.
   The bot answers only people whose Slack email has a Handbook account; invite yours under **People** if it uses another address.
+- [ ] Ask in **Chart mode** for a chart of something your tools record (for example issues closed per week), and check the numbers look right.
+- [ ] **Ask a friend:** after a "No answer found", send the note to a colleague by Slack (you press **Connect Slack** once) and by email. Check the colleague receives it, that their Slack reply shows in your bell, and that a shared answer appears on **Colleague answers** for you to approve.
 
 ## 4. Decide who sees what
 
@@ -37,14 +42,17 @@ Only connect what people should be able to ask about. Handbook follows each tool
 
 ## 5. Choose your settings
 
-- [ ] **AI model:** check the model Handbook answers with (**Model** in the sidebar). It uses the model and key set in `.env` (`LLM_API_KEY`, and `LLM_ADAPTER`/`LLM_MODEL` for a provider other than Claude).
-- [ ] **Agent mode** (Handbook carrying out actions in your tools, such as posting a Slack message or creating an issue): off until you turn it on. Every tool action starts off, and each one you turn on is either read-only or needs the person to approve a card before it runs (**Actions** in the sidebar). Leave it off if you are not ready for it.
+- [ ] **AI model:** Handbook answers with the model and key set in `.env` (`LLM_API_KEY`, and `LLM_ADAPTER`/`LLM_MODEL` for a provider other than Claude). With a Claude key and no `LLM_MODEL`, that is Claude Haiku 5.5. **Model** in the sidebar lets you add a model on the company's own key for your team's chat answers, with its own limits; this is optional.
+- [ ] **Background AI work:** if your AI plan allows more than 15 requests a minute, set `LLM_MAX_RPM` in `.env`, or the first sync of a large tool is slow ([.env.example](../.env.example), "Optional").
+- [ ] **Limits on AI use:** check the daily dollar and per-minute token limits fit your plan with your AI provider ([INSTALL.md](INSTALL.md), "Limits on AI use"). They are on by default.
+- [ ] **Agent mode** (Handbook carrying out actions in your tools, such as posting a Slack message or creating an issue): off until you turn it on. Every tool action starts off, and each one you turn on is either read-only or needs the person to approve a card before it runs (**Actions** in the sidebar). In Slack, `agent …` works once it is on; plain-word requests in DMs and channels have their own switches there. Space owners can switch tools off for their space. Leave it off if you are not ready for it.
+- [ ] **Colleague answers:** decide who reviews answers shared through Ask a friend. Company-wide ones wait for an admin on **Colleague answers** (sidebar); a space's wait for its owner on the space's page. Nothing is used in answers until approved.
 
 ## 6. Invite your colleagues
 
 There is no public sign-up page: people join when an admin invites them.
 
-- [ ] Invite colleagues from **People**. Each gets an email with a sign-in link. Start with a small group if you prefer.
+- [ ] Invite colleagues from **People**. Each gets an email with a sign-in link. Start with a small group if you prefer. Only addresses at your company's email domain (the first admin's) can be invited.
 - [ ] Make at least one more person an admin, so you are not the only one who can manage Handbook.
 - [ ] Ask everyone with access to private GitHub repositories, admins included, to link their GitHub account (**Account → Link GitHub**). Until they do, Handbook answers them "No answer found" about those repositories.
 - [ ] Invite people with the same email they use in Slack, so the Slack bot recognises them.
@@ -55,6 +63,7 @@ There is no public sign-up page: people join when an admin invites them.
 | How often | What |
 | --- | --- |
 | Weekly | Look at the bell. It shows tools that stopped syncing, and topics several people could not get answered, which point to documents that are missing or out of date. |
+| Weekly | Approve or reject answers waiting on **Colleague answers**. |
 | Each new version | Read the release notes and run `./upgrade.sh` ([UPGRADE.md](UPGRADE.md)). |
 | When someone leaves | Remove them in **People**. Their access ends at once. |
 | Monthly | Check that recent backups exist and that the disk is not filling up (`df -h`). |
@@ -94,8 +103,10 @@ We do not keep copies of your `.env` or your keys. If your security policy says 
 | --- | --- | --- |
 | `AUTH_JWT_SECRET` | Set a new value: `openssl rand -hex 32` | Everyone is signed out and signs in again. Nothing else changes. |
 | Connector app secrets (`SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`, `NOTION_CLIENT_SECRET`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET`) | Regenerate each in the tool's app settings and put the new value in `.env` | Connected tools keep working |
-| `LLM_API_KEY`, `EMBEDDING_API_KEY`, `CLOUDINARY_API_SECRET` (if set) | Create a new key with the provider, put it in `.env`, then delete the old key there | Nothing, once the new key is in place |
+| `LLM_API_KEY`, `LLM_AUX_API_KEY`, `CLAUDE_API_KEY`, `EMBEDDING_API_KEY`, `EMAIL_SENDGRID_API_KEY`, `EMAIL_RESEND_API_KEY`, `CLOUDINARY_API_SECRET` (those you set) | Create a new key with the provider, put it in `.env`, then delete the old key there | Nothing, once the new key is in place |
 | `EMAIL_SMTP_PASSWORD` | Change it on your mail server and in `.env` | Nothing |
+| A company model's key (**Model** in the sidebar) | Create a new key with the provider, save it on the **Model** page, then delete the old one there | Nothing |
+| `UPDATER_TOKEN` | Set a new value: `openssl rand -hex 32` | Nothing |
 | `POSTGRES_PASSWORD` | Usually not needed: the database cannot be reached from outside the server. Ask us for the steps if your policy requires it. | |
 | `AUTH_ENCRYPTION_KEYS` | Usually not needed. Changing it means every tool has to be connected again in Handbook. | |
 

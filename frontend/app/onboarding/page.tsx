@@ -1,15 +1,17 @@
 "use client";
 
+import { PageLoader } from "@/components/shell/PageLoader";
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AppShell } from "@/components/AppShell";
-import { BrandGlyph } from "@/components/BrandGlyph";
-import { DriveFolderPicker } from "@/components/DriveFolderPicker";
-import { LinearTeamPicker } from "@/components/LinearTeamPicker";
-import { OwnAppSetup } from "@/components/OwnAppSetup";
-import { SlackChannelPicker } from "@/components/SlackChannelPicker";
+import { AppShell } from "@/components/shell/AppShell";
+import { BrandGlyph } from "@/components/brand/BrandGlyph";
+import { DriveFolderPicker } from "@/components/admin/DriveFolderPicker";
+import { LinearTeamPicker } from "@/components/admin/LinearTeamPicker";
+import { OwnAppSetup } from "@/components/admin/OwnAppSetup";
+import { SlackChannelPicker } from "@/components/admin/SlackChannelPicker";
 import { useMe } from "@/lib/useMe";
 import { api, ConnectionRecord, ConnectorApp, JobRecord, MemberRecord, Me } from "@/lib/api";
+import { syncPercent } from "@/lib/syncProgress";
 import { isSetupComplete } from "@/lib/routing";
 import { ACTIVE_JOB_STATUSES, useJobPolling } from "@/lib/jobPoll";
 
@@ -71,12 +73,6 @@ function syncDetail(job: JobRecord | undefined): string {
   return "This usually takes under a minute. Search quality may keep improving briefly in the background.";
 }
 
-function syncPercent(job: JobRecord | undefined): number | null {
-  const total = job?.total_documents ?? null;
-  if (total == null || total <= 0) return null;
-  const done = job?.processed_documents ?? 0;
-  return Math.min(100, Math.round((done / total) * 100));
-}
 
 function syncCompleteMessage(docCount: number | null | undefined): string {
   if (docCount != null) {
@@ -318,9 +314,7 @@ function OnboardingInner() {
 
   if (loading || !effectiveMe) {
     return (
-      <main className="page">
-        <p className="muted">Loading…</p>
-      </main>
+      <PageLoader />
     );
   }
 
@@ -610,9 +604,7 @@ export default function OnboardingPage() {
   return (
     <Suspense
       fallback={
-        <main className="page">
-          <p className="muted">Loading…</p>
-        </main>
+        <PageLoader />
       }
     >
       <OnboardingInner />

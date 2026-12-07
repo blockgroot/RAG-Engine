@@ -1,11 +1,7 @@
 """Admin routes for the org's own model (the "Model" tab).
 
-Admin-only via ``require_admin``; ``org_id`` comes from the signed session, never
-the body, like every other tenant route (CLAUDE.md §3).
-
-The API key is write-only across this whole module: ``PUT`` accepts one, no
-route returns one, and the display path calls ``get_org_model_summary`` — which
-cannot decrypt — rather than filtering a fuller object down.
+The API key is write-only: ``PUT`` takes one, no route returns one, and the
+display path uses ``get_org_model_summary``, which cannot decrypt.
 """
 
 from __future__ import annotations
@@ -15,7 +11,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..auth.base import OAuthTokens
-from ..auth.credentials import save_connection, set_connection_config
+from ..auth.credentials import get_connection_config, save_connection, set_connection_config
 from ..config.settings import RagSettings
 from ..core.exceptions import LLMProviderError, LLMRateLimitError, ProviderError
 from ..llm import org_model
@@ -31,43 +27,22 @@ router = APIRouter(prefix="/admin/llm-model", tags=["admin"])
 MAX_MODEL_CHARS = 200
 MAX_KEY_CHARS = 400
 
-#: One short probe call, not the four-check admission suite in
-#: ``scripts/verify_models.py``. This answers the question an admin actually has
-#: — "did I type the key and the model id right?" — which by this project's own
-#: history is the predicted failure (CLAUDE.md §5: 5 of 5 OpenRouter and 2 of 3
-#: Groq model ids guessed from documentation were dead on first probe).
-#:
-#: Sized to one healthy generation at production's answer cap, nothing more.
-#: ONE call with ``max_retries=0``, so the wall clock is hard-bounded here.
-#:
-#: History worth keeping, because both previous values were set for the wrong
-#: reason: 10s came from fear of a ~12-minute worst case (that arithmetic was
-#: for FOUR sequential calls at 60s with the SDK's 2 retries — not this), then
-#: 45s came from misreading a HANG as a cold start. The hang was NVIDIA NIM
-#: reasoning models never returning without ``chat_template_kwargs``; no timeout
-#: value fixes that, and 45s just made the admin wait longer to learn nothing.
-#: RAG_MAX_ANSWER_TOKENS (700) at a realistic 30-60 tok/s is ~15-25s, so 30s
-#: covers a healthy answer with headroom while failing a broken one promptly —
-#: which matters more, since a timeout is feedback an admin is waiting on.
+#: One probe call with ``max_retries=0``: "did I type the key and model id
+#: right?". 30s fits a healthy answer at RAG_MAX_ANSWER_TOKENS and still fails
+#: a broken one promptly. A model that hangs is a missing request field, not a
+#: timeout to raise.
 PROBE_TIMEOUT = 30.0
 PROBE_PROMPT = "Reply with the single word: ready"
 
 
 def _probe(preset: org_model.Preset, model: str, api_key: str) -> None:
-    """Call the endpoint once. Raises ``HTTPException`` with a usable message.
+    """Call the endpoint once; raise ``HTTPException`` with the provider's own text.
 
-    The provider's own error text is passed through deliberately. An admin
-    debugging a credential is exactly the person who needs to tell 401 (wrong
-    key) from 404 (wrong model id) from a connection failure — three different
-    next actions that a generic "couldn't connect" collapses into one dead end.
+    401 (key), 404 (model id) and a connection failure need different fixes.
     """
-    # The SAME per-preset request fields chat will send, including whether they
-    # may be dropped on a 400. Without both halves the probe tests a different
-    # request than production: for NVIDIA NIM `chat_template_kwargs` is the
-    # difference between a reply and a hang on its reasoning models, AND the
-    # reason every other NIM model answered "Test and save" with a 400 about a
-    # field the admin never typed.
-    extra_body, extra_optional = preset_extra_body(preset.id)
+    # The same per-preset request fields chat sends, including whether each may
+    # be dropped on a 400, so the probe tests the production request.
+    extra_body, extra_optional = preset_extra_body(preset.id, model)
     client = OpenAICompatProvider(
         model=model,
         api_key=api_key,
@@ -76,13 +51,10 @@ def _probe(preset: org_model.Preset, model: str, api_key: str) -> None:
         max_retries=0,
         extra_body=extra_body,
         extra_body_optional=extra_optional,
+        billing="company",  # their key: never charged to Handbook's budget
     )
-    # Production's own answer cap, NOT a token or two. CLAUDE.md §5 records the
-    # exact trap: a reasoning model spends the whole budget on internal
-    # reasoning and returns EMPTY content with finish_reason="length". Probing
-    # with a tiny cap would fail such a model here even though chat gives it
-    # room — and probing with an unbounded cap would pass one that then returns
-    # empty in production. Only the real number tests the real thing.
+    # Production's answer cap: a reasoning model can spend a tiny cap and return
+    # empty, and an unbounded one would pass a model that fails in production.
     max_tokens = RagSettings.from_env().max_answer_tokens
 
     try:
@@ -112,40 +84,62 @@ def _probe(preset: org_model.Preset, model: str, api_key: str) -> None:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-#: Agent mode's own test, after the plain one: one tool offered, one call asked
-#: for. Agent mode is a tool loop; a model that never calls a tool drafts
-#: nothing however good its answers are, and an admin should know that when
-#: they add it, not when a person's request fails.
-AGENT_TOOL = {"type": "function", "function": {
-    "name": "save_note", "description": "Save a short note.",
-    "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}}
-AGENT_PROMPT = 'Save a note that says "ready" with the save_note tool.'
+#: Model IDs an admin may type for a provider that publishes no list.
+MAX_TYPED_MODELS = 25
 
 
-def _agent_probe(preset: org_model.Preset, model: str, api_key: str) -> str:
-    """How the model calls tools: ``"native"`` (a real tool call), ``"text"``
-    (only written as JSON text, which Agent mode reads as a call), ``"none"``,
-    or ``"unknown"`` when the test itself failed. Never blocks saving: the
-    model may still answer questions well."""
-    from ..actions.loop import _calls_in_text
-
-    extra_body, extra_optional = preset_extra_body(preset.id)
-    client = OpenAICompatProvider(model=model, api_key=api_key, base_url=preset.base_url,
-                                  timeout=PROBE_TIMEOUT, max_retries=0, extra_body=extra_body,
-                                  extra_body_optional=extra_optional)
+def _key_for(payload: dict, org_id: str) -> tuple[org_model.Preset, str]:
+    """The provider and key from the form, or the saved key when the admin
+    left the key blank to refresh the models (same provider only)."""
+    preset_id = bounded(payload.get("preset") or "", field="preset", limit=40)
+    api_key = bounded(payload.get("api_key") or "", field="api_key", limit=MAX_KEY_CHARS,
+                      required=False).strip()
     try:
-        result = client.generate_with_tools([{"role": "user", "content": AGENT_PROMPT}],
-                                            tools=[AGENT_TOOL], tool_choice="auto")
+        preset = org_model.get_preset(preset_id)
     except ProviderError as exc:
-        # A provider that refuses the tools field outright cannot run Agent mode.
-        said = str(exc).lower()
-        if "tool" in said and ("support" in said or "not allowed" in said or "unknown" in said):
-            return "none"
-        logger.warning("Agent test of %s failed: %s", model, exc)
-        return "unknown"
-    if any(c.name == "save_note" for c in result.tool_calls or []):
-        return "native"
-    return "text" if _calls_in_text(result.text, [AGENT_TOOL]) else "none"
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not api_key:
+        saved = org_model.get_org_model(org_id)
+        if saved is None or saved.preset != preset.id:
+            raise HTTPException(status_code=400, detail="Paste the API key.")
+        api_key = saved.api_key
+    return preset, api_key
+
+
+def _typed(payload: dict) -> list[str]:
+    raw = payload.get("models") or []
+    if not isinstance(raw, list):
+        raise HTTPException(status_code=400, detail="models must be a list.")
+    models = [m for m in dict.fromkeys(
+        bounded(str(m), field="model", limit=MAX_MODEL_CHARS).strip() for m in raw) if m]
+    if len(models) > MAX_TYPED_MODELS:
+        raise HTTPException(status_code=400, detail=f"Type at most {MAX_TYPED_MODELS} model IDs.")
+    return models
+
+
+def checked_models(payload: dict, org_id: str) -> tuple[org_model.Preset, str, list[str]] | str:
+    """``(preset, key, models)``: every chat model on the key's own list, from one
+    request that also proves the key. Nobody picks; the chat menu offers them all.
+
+    A provider with no list returns its message (the admin types IDs) until IDs
+    are typed; each typed ID then gets one short test call, in parallel."""
+    preset, api_key = _key_for(payload, org_id)
+    try:
+        models = org_model.list_provider_models(preset, api_key)
+    except org_model.ModelListUnavailable as exc:
+        typed = _typed(payload)
+        if not typed:
+            return str(exc)
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(8, len(typed))) as pool:
+            list(pool.map(lambda m: _probe(preset, m, api_key), typed))
+        return preset, api_key, typed
+    except ProviderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not models:
+        raise HTTPException(status_code=400, detail=f"{preset.label} lists no chat models for this key.")
+    return preset, api_key, models
 
 
 @router.get("")
@@ -156,36 +150,25 @@ def get_model(session: SessionClaims = Depends(require_admin)):
 
 @router.get("/presets")
 def list_presets(session: SessionClaims = Depends(require_admin)):
-    """The providers we will talk to, with their (fixed) base URLs."""
-    return {
-        "presets": [
-            {"id": p.id, "label": p.label, "models_url": p.models_url}
-            for p in org_model.PRESETS
-        ]
-    }
+    """The providers we will talk to; the Model page's dropdown."""
+    return {"presets": [{"id": p.id, "label": p.label, "models_url": p.models_url}
+                        for p in org_model.PRESETS]}
 
 
 @router.put("")
 def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
-    """Validate, probe, then save. A model that cannot answer is never stored."""
-    preset_id = bounded(payload.get("preset") or "", field="preset", limit=40)
-    model = bounded(payload.get("model") or "", field="model", limit=MAX_MODEL_CHARS)
-    api_key = bounded(payload.get("api_key") or "", field="api_key", limit=MAX_KEY_CHARS)
-
-    try:
-        preset = org_model.get_preset(preset_id)
-    except ProviderError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    api_key = api_key.strip()
-    model = model.strip()
-
-    # Probe BEFORE saving, so a typo never becomes a broken option in every
-    # member's dropdown.
-    _probe(preset, model, api_key)
-    agent = _agent_probe(preset, model, api_key)
+    """Save the key and every model it lists. No test answer per model: a
+    model that cannot chart or call tools says so when it is used. A provider
+    with no list answers ``type_ids`` (nothing saved) until IDs are typed."""
+    checked = checked_models(payload, session.org_id)
+    if isinstance(checked, str):
+        return {"model": None, "type_ids": checked}
+    preset, api_key, models = checked
 
     from datetime import datetime, timezone
+
+    before = get_connection_config(session.org_id, org_model.PROVIDER) or {}
+    offered = org_model.first_offered(models, before, preset.id)
 
     save_connection(
         session.org_id,
@@ -194,8 +177,8 @@ def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
             access_token=api_key,
             refresh_token=None,
             expires_at=None,
-            external_workspace_id=model,
-            external_workspace_name=f"{model} (company)",
+            external_workspace_id=models[0],
+            external_workspace_name=f"{models[0]} (company)",
         ),
         connected_by_user_id=session.user_id,
     )
@@ -203,14 +186,39 @@ def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
         session.org_id,
         org_model.PROVIDER,
         {
-            "preset": preset_id,
+            "preset": preset.id,
+            "models": models,
+            "offered": offered,
             # Last 4 only. Enough for an admin to recognise which key is in
             # place; useless to anyone who reads it.
             "key_tail": api_key[-4:],
             "checked_at": datetime.now(timezone.utc).isoformat(),
-            "agent": agent,
         },
     )
+    return {"model": org_model.get_org_model_summary(session.org_id)}
+
+
+@router.put("/offered")
+def put_offered(payload: dict, session: SessionClaims = Depends(require_admin)):
+    """Which of the key's models are in the chat menu: ``{"offered": [ids]}``,
+    the whole set. Only ids the key lists, at most ``MAX_OFFERED``; none is
+    allowed (the key stays connected, nobody can pick it)."""
+    config = get_connection_config(session.org_id, org_model.PROVIDER)
+    if not config:
+        raise HTTPException(status_code=404, detail="No company model is connected.")
+    raw = payload.get("offered")
+    if not isinstance(raw, list) or not all(isinstance(m, str) for m in raw):
+        raise HTTPException(status_code=400, detail="offered must be a list of model IDs.")
+    listed = config.get("models") or []
+    offered = list(dict.fromkeys(raw))
+    if any(m not in listed for m in offered):
+        raise HTTPException(status_code=400, detail="That model is not on this key's list.")
+    if len(offered) > org_model.MAX_OFFERED:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The chat menu holds at most {org_model.MAX_OFFERED} models. Turn some off first.",
+        )
+    set_connection_config(session.org_id, org_model.PROVIDER, {**config, "offered": offered})
     return {"model": org_model.get_org_model_summary(session.org_id)}
 
 
@@ -219,3 +227,46 @@ def delete_model(session: SessionClaims = Depends(require_admin)):
     """Remove the model. Members fall back to the built-in list immediately."""
     org_model.delete_org_model(session.org_id)
     return None
+
+
+#: The admin's limits on the company's key, in tokens (input and output together); 0 = no limit.
+LIMIT_FIELDS = ("person_tokens_per_minute", "person_tokens_per_day",
+                "company_tokens_per_minute", "company_tokens_per_day")
+#: Far above any real use; the column is a 32-bit integer.
+MAX_LIMIT_TOKENS = 1_000_000_000
+
+
+@router.get("/limits")
+def get_limits(session: SessionClaims = Depends(require_admin)):
+    """The limits on the company's own key. Zeros when the admin has set none."""
+    from ..security.ai_spend import org_limits
+
+    return {"limits": dict(zip(LIMIT_FIELDS, org_limits(session.org_id)))}
+
+
+@router.put("/limits")
+def put_limits(payload: dict, session: SessionClaims = Depends(require_admin)):
+    """Save the limits on the company's own key. Handbook's model keeps its own."""
+    from ..db.connection import get_connection
+    from ..security.ai_spend import forget_org_limits, org_limits
+
+    values = []
+    for name in LIMIT_FIELDS:
+        raw = payload.get(name, 0)
+        if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= MAX_LIMIT_TOKENS:
+            raise HTTPException(status_code=400,
+                                detail=f"{name} must be a whole number from 0 to {MAX_LIMIT_TOKENS:,}")
+        values.append(raw)
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO org_ai_limits (org_id, person_tokens_per_minute, person_tokens_per_day, "
+            "company_tokens_per_minute, company_tokens_per_day, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, now()) ON CONFLICT (org_id) DO UPDATE SET "
+            "person_tokens_per_minute = EXCLUDED.person_tokens_per_minute, "
+            "person_tokens_per_day = EXCLUDED.person_tokens_per_day, "
+            "company_tokens_per_minute = EXCLUDED.company_tokens_per_minute, "
+            "company_tokens_per_day = EXCLUDED.company_tokens_per_day, updated_at = now()",
+            (session.org_id, *values),
+        )
+    forget_org_limits(session.org_id)
+    return {"limits": dict(zip(LIMIT_FIELDS, org_limits(session.org_id)))}

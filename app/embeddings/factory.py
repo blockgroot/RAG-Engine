@@ -1,12 +1,8 @@
 """Single construction point for the embedding provider.
 
-Picks the local or remote backend from configuration and returns something
-satisfying the ``EmbeddingProvider`` interface.
-
-Local models are process-wide singletons keyed by ``(model, device)``. Loading
-BGE-M3 twice (policy agent + workspace agent, or API + in-process ingest
-worker) roughly doubles RSS and is enough to thrash a 16GB laptop into swap.
-Remote providers stay uncached — they hold no heavy weights.
+Local models are process-wide singletons keyed by ``(model, device)``: a
+second BGE-M3 load doubles memory. Remote providers hold no weights and
+stay uncached.
 """
 
 from __future__ import annotations
@@ -17,14 +13,8 @@ from .base import EmbeddingProvider
 from .local import LocalEmbeddingProvider
 from .remote import RemoteEmbeddingProvider
 
-# (model, device) -> provider. Cleared only via ``clear_embedding_provider_cache``
-# (tests that must force a fresh load).
+# (model, device) -> provider.
 _local_cache: dict[tuple[str, str | None, int], LocalEmbeddingProvider] = {}
-
-
-def clear_embedding_provider_cache() -> None:
-    """Drop cached local embedders (tests / explicit process recycle)."""
-    _local_cache.clear()
 
 
 def build_embedding_provider(

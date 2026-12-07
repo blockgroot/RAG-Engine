@@ -102,7 +102,7 @@ class PgConversationStore(ConversationStore):
             ).fetchone()
             rows = conn.execute(
                 """
-                SELECT turn_index, question, answer
+                SELECT turn_index, question, answer, cited, created_at
                 FROM conversation_turns
                 WHERE conversation_id = %s::uuid
                 ORDER BY turn_index DESC
@@ -112,7 +112,13 @@ class PgConversationStore(ConversationStore):
             ).fetchall()
 
         summary = summary_row[0] if summary_row else None
-        recent = [Turn(turn_index=r[0], question=r[1], answer=r[2]) for r in reversed(rows)]
+        from .conversations import cited_for_history
+
+        recent = [
+            Turn(turn_index=r[0], question=r[1], answer=r[2],
+                 cited=cited_for_history(r[3]), created_at=r[4])
+            for r in reversed(rows)
+        ]
         return ConversationContext(summary=summary, recent_turns=recent)
 
     def get_folded_through(self, conversation_id: str) -> int | None:
@@ -127,10 +133,7 @@ class PgConversationStore(ConversationStore):
         self, conversation_id: str, summary: str, folded_through: int
     ) -> None:
         """One UPDATE: the summary and how far it reaches are one fact.
-
-        `folded_through` only ever moves FORWARD (`GREATEST`). Two folds can
-        overlap if one is retried, and a marker that could move backwards would
-        re-fold turns already in the summary -- duplicating them in it.
+        `folded_through` only moves forward, or a retried fold duplicates turns.
         """
         with get_connection(self._settings) as conn:
             conn.execute(
@@ -140,7 +143,7 @@ class PgConversationStore(ConversationStore):
                 (summary, folded_through, conversation_id),
             )
 
-    # -- Phase 8: last-turn retrieval, for the cheap retrieval-reuse check ----
+    # -- last-turn retrieval, for the cheap retrieval-reuse check ----
 
     def set_last_retrieval(
         self, conversation_id: str, org_id: str, chunks: list[RetrievedChunkRecord]
@@ -173,7 +176,8 @@ class PgConversationStore(ConversationStore):
     def get_last_retrieval(self, conversation_id: str) -> list[RetrievedChunkRecord]:
         with get_connection(self._settings) as conn:
             row = conn.execute(
-                "SELECT chunks FROM conversation_last_retrieval WHERE conversation_id = %s::uuid",
+                "SELECT chunks, updated_at FROM conversation_last_retrieval "
+                "WHERE conversation_id = %s::uuid",
                 (conversation_id,),
             ).fetchone()
         if not row or not row[0]:
@@ -189,6 +193,7 @@ class PgConversationStore(ConversationStore):
                 chunk_index=item["chunk_index"],
                 org_id=item["org_id"],
                 document_title=item.get("document_title"),
+                stored_at=row[1],
             )
             for item in items
         ]

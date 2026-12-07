@@ -2,13 +2,18 @@
 
 * Every API call: the person's request bucket, or the IP's when signed out
   (``limit_request``, a dependency on every router a person calls).
-* A question, which costs the model (chat, Agent, charts, scheduler setup,
+* A question, which costs the model (chat, Agent, charts,
   Slack): the person's question bucket AND their company's, taken together
   (``limit_question``). The company's grows with its members: every company
   shares one AI account, and per-person limits alone let a large company use
   all of it.
+* AI usage (``ai_spend.py``): a question is refused once the person's or the
+  company's tokens this minute for the answering model, or dollars today, run
+  out; what each model call really used is charged afterwards, at the provider.
 * Anything that sends an email (login link, email change): its own small
   bucket, per IP or person (``limit_email``).
+* Ask a friend notes and answer suggestions: a person's few a day
+  (``limit_ask_friend``).
 
 And places, for answers being written at once (``take_place``): a person's
 own few, and everyone's shared cap. Shared across servers in Redis.
@@ -29,10 +34,11 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 
-from ..config.settings import RateLimitSettings
+from ..config.settings import LLMSettings, RateLimitSettings
 from ..core.exceptions import AuthError, RateLimiterError
 from ..db.connection import get_connection
 from ..ratelimit import Bucket, Decision, build_rate_limiter
+from .ai_spend import COMPANY, admin_buckets, billing_of, charge_to, spend_buckets, token_buckets
 from .client_ip import resolve_client_ip
 
 logger = logging.getLogger(__name__)
@@ -47,21 +53,60 @@ _MEMBER_COUNT_TTL_SECONDS = 300
 _member_counts: dict[str, tuple[float, int]] = {}
 
 
-def refusal_message(retry_after: float) -> str:
+# A spend bucket must hold more than this to start a question: "not empty".
+_SPEND_NEED = 0.0001
+
+
+def refusal_message(retry_after: float, refused_by: str = "") -> str:
+    if refused_by.startswith(("ai:user:a", "ai:org:a")):
+        return (f"You've reached the AI usage limit your company set. "
+                f"Please try again in {_wait(retry_after)}.")
+    if refused_by.startswith("ai:"):
+        return f"You've reached the AI usage limit for now. Please try again in {_wait(retry_after)}."
     seconds = max(1, math.ceil(retry_after))
     unit = "second" if seconds == 1 else "seconds"
     return f"Too many requests. Please try again in {seconds} {unit}."
 
 
-def question_decision(
-    user_id: str, org_id: str, *, settings: RateLimitSettings | None = None
-) -> Decision:
-    """The person's and the company's question buckets, taken together.
+def _wait(seconds: float) -> str:
+    """A spend limit refills over minutes or hours, so say it in those."""
+    if seconds < 90:
+        n, unit = max(1, math.ceil(seconds)), "second"
+    elif seconds < 90 * 60:
+        n, unit = math.ceil(seconds / 60), "minute"
+    else:
+        n, unit = math.ceil(seconds / 3600), "hour"
+    return f"{n} {unit}" + ("" if n == 1 else "s")
 
-    Returns the decision rather than raising, for Slack, which answers in the
-    thread instead of with an HTTP status.
+
+def question_decision(
+    user_id: str,
+    org_id: str,
+    *,
+    model: str | None = None,
+    settings: RateLimitSettings | None = None,
+) -> Decision:
+    """The person's and the company's AI usage (this model's tokens this
+    minute, and dollars today), then their question buckets. ``model`` is the
+    one the asker picked; None is the default answering model.
+
+    Spend is only checked here (not taken): the answer is charged what it
+    really cost as it runs. Returns the decision rather than raising, for
+    Slack, which answers in the thread instead of with an HTTP status.
     """
     settings = settings or RateLimitSettings.from_env()
+    # Routes that answer in this context (charts, Slack) are
+    # charged to this person; streams set it again where they answer.
+    charge_to(user_id, org_id)
+    if billing_of(model) == COMPANY:
+        # The company's own key: only the limits its admin set, never ours.
+        usage = admin_buckets(user_id, org_id)
+    else:
+        ins, outs = token_buckets(user_id, org_id, model or LLMSettings.from_env().model, settings)
+        usage = ins + outs + spend_buckets(user_id, org_id, settings)
+    spend = _take(usage, settings, need=_SPEND_NEED, spend=0.0)
+    if not spend.allowed:
+        return spend
     org_rate = max(
         float(settings.org_questions_min),
         settings.org_questions_per_member * _member_count(org_id),
@@ -75,8 +120,47 @@ def question_decision(
     )
 
 
-def limit_question(session) -> None:
-    _raise_if_refused(question_decision(session.user_id, session.org_id))
+def usage(
+    user_id: str,
+    org_id: str,
+    model: str | None = None,
+    settings: RateLimitSettings | None = None,
+) -> dict:
+    """How much of today's AI use is left, for the ring beside the model menu:
+    the tightest DAILY budget (the person's, the company's; minute limits are
+    bursts, not a day's use). A share, never dollars. ``{"limited": False}``
+    when the budgets are off or the store cannot be read. Read only.
+    """
+    settings = settings or RateLimitSettings.from_env()
+    # Ours: one daily dollar budget whichever of our models answers. The
+    # company's key: the admin's daily token limits, if they set any.
+    if billing_of(model) == COMPANY:
+        buckets = admin_buckets(user_id, org_id, daily_only=True)
+    else:
+        buckets = spend_buckets(user_id, org_id, settings)
+    if not settings.enabled or not buckets:
+        return {"limited": False}
+    try:
+        levels = build_rate_limiter(settings).levels(buckets)
+    except RateLimiterError as exc:
+        logger.error("Could not read AI usage: %s", exc.cause or exc)
+        return {"limited": False}
+    left, level, bucket = min(
+        (max(0.0, lvl) / b.burst, lvl, b) for lvl, b in zip(levels, buckets)
+    )
+    return {
+        "limited": True,
+        "left": round(left, 3),
+        # Whose day ran lowest: the company's shows when colleagues used it up.
+        "whose": "company" if bucket.key.startswith("ai:org:") else "person",
+        # Seconds until a question is let through again; 0 while it is.
+        "retry_after": round((_SPEND_NEED - level) * 60 / bucket.per_minute)
+        if level < _SPEND_NEED else 0,
+    }
+
+
+def limit_question(session, model: str | None = None) -> None:
+    _raise_if_refused(question_decision(session.user_id, session.org_id, model=model))
 
 
 def limit_email(key: str) -> None:
@@ -84,6 +168,16 @@ def limit_email(key: str) -> None:
     settings = RateLimitSettings.from_env()
     _raise_if_refused(
         _take([Bucket(f"email:{key}", settings.email_burst, settings.emails_per_minute)], settings)
+    )
+
+
+def limit_ask_friend(user_id: str) -> None:
+    """Ask a friend: a person's notes and answer suggestions a day, so it cannot
+    be used to spam colleagues."""
+    settings = RateLimitSettings.from_env()
+    per_day = settings.ask_friend_per_day
+    _raise_if_refused(
+        _take([Bucket(f"askfriend:user:{user_id}", per_day, per_day / 1440)], settings)
     )
 
 
@@ -137,9 +231,15 @@ def report_store(settings: RateLimitSettings | None = None) -> str:
     return line
 
 
-def take_place(key: str, limit: int, settings: RateLimitSettings) -> str | None:
+def take_place(
+    key: str, limit: int, settings: RateLimitSettings, *, log_refusal: bool = True
+) -> str | None:
     """Hold one of ``limit`` places. None: all are held. "": not tracked (the
-    cap is off, or the store failed and the request goes ahead)."""
+    cap is off, or the store failed and the request goes ahead).
+
+    A waiter retries every quarter second; only its first refusal is logged
+    (``log_refusal=False`` on the retries), or one person waiting 30 s wrote
+    120 lines and the refusal counts no longer counted people."""
     if limit <= 0:
         return ""
     try:
@@ -147,7 +247,7 @@ def take_place(key: str, limit: int, settings: RateLimitSettings) -> str | None:
     except RateLimiterError as exc:
         logger.error("Rate limiter unavailable, answer let through: %s", exc.cause or exc)
         return ""
-    if token is None:
+    if token is None and log_refusal:
         logger.warning("rate limit refused: limit=%s", _describe(key))
     return token
 
@@ -162,11 +262,13 @@ def give_back_place(key: str, token: str | None, settings: RateLimitSettings) ->
         logger.warning("Could not release rate-limit place %s: %s", _describe(key), exc)
 
 
-def _take(buckets: list[Bucket], settings: RateLimitSettings) -> Decision:
-    if not settings.enabled:
+def _take(
+    buckets: list[Bucket], settings: RateLimitSettings, *, need: float = 1.0, spend: float = 1.0
+) -> Decision:
+    if not settings.enabled or not buckets:
         return Decision(allowed=True)
     try:
-        decision = build_rate_limiter(settings).take(buckets)
+        decision = build_rate_limiter(settings).take(buckets, need=need, spend=spend)
     except RateLimiterError as exc:
         logger.error("Rate limiter unavailable, request let through: %s", exc.cause or exc)
         return Decision(allowed=True)
@@ -188,6 +290,16 @@ _LIMIT_NAMES = {
     "req:user": "request:person",
     "req:ip": "request:ip",
     "answers:user": "answers-at-once:person",
+    "ai:user:tin": "ai-tokens:person-input-minute",
+    "ai:user:tout": "ai-tokens:person-output-minute",
+    "ai:org:tin": "ai-tokens:company-input-minute",
+    "ai:org:tout": "ai-tokens:company-output-minute",
+    "ai:user:day": "ai-spend:person-day",
+    "ai:org:day": "ai-spend:company-day",
+    "ai:user:amin": "ai-admin:person-tokens-minute",
+    "ai:user:aday": "ai-admin:person-tokens-day",
+    "ai:org:amin": "ai-admin:company-tokens-minute",
+    "ai:org:aday": "ai-admin:company-tokens-day",
 }
 
 
@@ -210,7 +322,7 @@ def _raise_if_refused(decision: Decision) -> None:
         return
     raise HTTPException(
         status_code=429,
-        detail=refusal_message(decision.retry_after),
+        detail=refusal_message(decision.retry_after, decision.refused_by),
         headers={"Retry-After": str(max(1, math.ceil(decision.retry_after)))},
     )
 

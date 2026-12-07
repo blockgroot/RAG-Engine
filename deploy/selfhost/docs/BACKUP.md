@@ -4,13 +4,15 @@
 
 | What | Where | Why |
 | --- | --- | --- |
-| **The database** | The `db` service | Everything Handbook knows: your company, users, synced documents, chats, chat file uploads and settings |
+| **The database** | The `db` service | Everything Handbook knows: your company, users, synced documents, chats and settings |
 | **The `.env` file** | Next to `docker-compose.yml` | Your settings, and the key that unlocks every connected tool's sign-in (`AUTH_ENCRYPTION_KEYS`). A database backup is of little use without it. |
-| Chat file uploads, only if you set up Cloudinary | Cloudinary | Backed up by Cloudinary, under your account |
+| Chat file uploads | Cloudinary | Backed up by Cloudinary, under your account |
 
 Keep `.env` apart from the database backups, somewhere access is limited: it holds every secret.
 
 Synced content can always be fetched again from your tools. Chats, settings, and who connected what cannot.
+
+The `redis` service holds only rate-limit counts, which expire on their own. It has nothing to back up.
 
 ## Taking a backup
 
@@ -45,6 +47,8 @@ Any tool your company already uses for off-site copies (`rsync`, `rclone`, your 
 ## Restoring
 
 This replaces everything in the database with the backup. Use the name of the file you want from `backups/`.
+
+On a new server, put back the Handbook folder with its `.env` first, run `docker compose up -d`, and wait until `docker compose ps` shows `api` as `healthy`. Starting once sets up the empty database, including the database role Handbook reads your content as. Then restore.
 
 ```sh
 docker compose stop web api worker

@@ -25,7 +25,7 @@ import pytest
 
 from app.sources.base import DocAccess, SourceDocument, SourceRef
 from app.sources.factory import ACL_CAPABLE
-from app.vectorstore.base import RetrievedChunk, Viewer
+from app.vectorstore.base import Viewer
 from app.vectorstore.pgvector_store import _normalize_viewers, _viewer_clause
 
 
@@ -60,7 +60,7 @@ def test_a_signed_in_viewer_with_no_email_fails_closed():
     """`deps.viewer_for` returns this when the users row cannot be read. It must
     behave as "scope-public only", never as "unrestricted"."""
     sql, params = _viewer_clause(Viewer(email="ada@example.com"))
-    assert "doc_is_public" in sql and "doc_viewers &&" in sql
+    assert "doc_is_public" in sql and "doc_viewers, 'doc:' || d.id::text) &&" in sql
     assert params == [["ada@example.com", "domain:example.com"]]
 
 
@@ -192,34 +192,6 @@ def test_restamping_is_skipped_for_providers_that_report_no_acl():
 
 
 # -- the cache must not serve one person's access situation to another ------
-
-
-def test_an_answer_from_a_restricted_document_is_not_cached():
-    """`query_answer_cache` has no viewer in its key, deliberately. So the WRITE
-    is gated instead: an answer built from a document not readable by the whole
-    scope would otherwise be served verbatim to someone who cannot open it."""
-    from app.rag.pipeline import RagResult, _is_cacheable
-
-    public_hit = RetrievedChunk(
-        content="c", score=0.9, document_id="d", chunk_index=0, org_id="o",
-        doc_is_public=True,
-    )
-    private_hit = RetrievedChunk(
-        content="c", score=0.9, document_id="d", chunk_index=0, org_id="o",
-        doc_is_public=False,
-    )
-    assert _is_cacheable(RagResult(answer="a", answered=True, sources=[public_hit]))
-    assert not _is_cacheable(RagResult(answer="a", answered=True, sources=[private_hit]))
-
-
-def test_a_not_shared_with_you_refusal_is_not_cached():
-    """It is a statement about ONE person's access, and wrong for everyone else."""
-    from app.rag.pipeline import RagResult, _is_cacheable
-
-    assert not _is_cacheable(
-        RagResult(answer="ask the owner", answered=False, access_restricted=True)
-    )
-
 
 # -- the refusal says the true thing, and only when it is true --------------
 
@@ -445,7 +417,7 @@ def test_a_starter_chip_never_names_a_document_you_cannot_open():
     a broken product on top of the leak."""
     import uuid
 
-    from app.api.chat import _titles_for_scope_by_provider
+    from app.api.chat_starters import _titles_for_scope_by_provider
     from app.db.connection import get_connection
     from app.vectorstore.pgvector_store import PgVectorStore
 
@@ -1095,9 +1067,6 @@ def test_an_edited_document_whose_sharing_went_dark_is_frozen_not_narrowed():
         def fetch_document(self, external_id):
             return SourceDocument("dark", "Edited", "new body", last_modified=new, access=dark)
 
-        def get_last_modified(self, external_id):
-            return new
-
     class _Store:
         def list_source_documents(self, org_id, provider, workspace_id=None):
             return [StoredSourceDocument("d1", "google", "dark", "Edited", None, old)]
@@ -1301,3 +1270,52 @@ def test_the_channel_listing_is_fetched_once_for_the_whole_sync(monkeypatch):
     for cid in ("C1", "C2", "C3", "C1"):
         adapter._access_for(cid)
     assert calls["n"] == 1
+
+
+def test_a_channel_room_is_told_when_a_member_cannot_open_the_answer():
+    """In a channel the withheld probe spans every tool (the room reads them all);
+    pinned to the channel's own threads it could never find anything."""
+    from app.vectorstore.base import RestrictedMatch
+
+    seen = {}
+
+    class _Probe(_Store):
+        def restricted_match(self, *a, **k):
+            seen.update(k)
+            return RestrictedMatch(score=0.6, source_provider="google")
+
+    room = Viewer(public_only=True, channels=("C9",), room=("doc:1",))
+    notice = _pipeline_with(_Probe(None))._withheld_notice(
+        "o", [0.1], workspace_id=None, viewer=room)
+    assert seen["tags"] is None and seen["viewer"] is room
+    assert "Google Drive" in notice and "not everyone in this channel" in notice
+    assert "direct message" in notice
+
+
+def test_a_partial_answer_says_what_was_left_out_for_whoever_asked():
+    """A person (web, DM) and a channel's room alike: one plain line, the
+    connector only, never the document; nothing when nothing was withheld."""
+    from app.rag.pipeline import RagResult
+    from app.vectorstore.base import RestrictedMatch
+
+    class _Probe(_Store):
+        def restricted_match(self, *a, **k):
+            return RestrictedMatch(score=0.5, source_provider="google")
+
+    pipeline = _pipeline_with(_Probe(None))
+    pipeline._embedder = type("E", (), {"embed": lambda self, t: [[0.1]]})()
+    done = RagResult(answer="Q3 target is 40.", answered=True, source="google", sources=[])
+
+    person = pipeline._note_withheld(done, "q", "o", None, Viewer(email="ada@acme.com"))
+    assert person.answer == ("Q3 target is 40.\n\nSomething related in Google Drive hasn't "
+                             "been shared with you, so I left it out. Ask an admin to give "
+                             "you access in Google Drive to include it.")
+    in_space = pipeline._note_withheld(done, "q", "o", "ws-1", Viewer(email="ada@acme.com"))
+    assert "Ask the owner of this space" in in_space.answer
+    room = pipeline._note_withheld(done, "q", "o", None,
+                                   Viewer(public_only=True, channels=("C9",)))
+    assert "isn't open to everyone in this channel" in room.answer
+    assert "_" not in person.answer  # plain: the web renders no italics
+
+    pipeline._store = _Store(None)
+    assert pipeline._note_withheld(done, "q", "o", None, Viewer(email="ada@acme.com")) is done

@@ -1,16 +1,8 @@
-"""Slack channel picker plumbing (Phase 3 of the Slack Integration Plan).
+"""Slack channel picker plumbing, and the bot's Slack Web API calls.
 
-Slack's OAuth grant screen doesn't let the installer pick channels the way
-GitHub's own install screen does (see the plan's §5) — so a second step is
-needed after connect: list what the bot can already see, let the admin pick,
-then save that as the ingestion scope. Mirrors ``google_drive_utils.py``'s
-role (kept standalone, no adapter import, so channel listing stays usable
-without pulling in the full ``SlackAdapter``).
-
-Decision D2 (never "connect all channels" implicitly) means channel
-membership is always something the admin actively chooses here, not
-inferred. Decision D7 (no auto-join for private channels; public channels
-may be auto-joined once selected) is implemented by ``join_public_channels``.
+Slack's install screen picks no channels, so after connect the admin picks from
+what the bot can see; never "all channels" implicitly. Public channels may be
+auto-joined; private ones need a human ``/invite``. No adapter import.
 """
 
 from __future__ import annotations
@@ -26,25 +18,17 @@ logger = logging.getLogger(__name__)
 
 _API_BASE = "https://slack.com/api"
 _TIMEOUT = 10.0
-# Bound the channel-listing walk itself — same "cap the walk, not just what it
-# produces" discipline as Google's folder crawl and the Notion fetch-size fix.
-# 10 pages * 200/page = 2000 channels, comfortably above any real workspace.
+# Bound the listing walk: 10 pages * 200 = 2000 channels.
 _MAX_LIST_PAGES = 10
-# Bound the member walk the same way — a channel with more members than this
-# is truncated rather than issuing an unbounded number of users.info calls.
+# Bound the member walk; a larger channel is truncated.
 _MAX_CHANNEL_MEMBERS = 500
 
 
-# One place that says how a Slack channel becomes a `documents.tags` entry, so
-# the ingest side (slack.py) and the ask side (api/slack_events.py) can never
-# drift into two spellings of the same label. Namespaced so a future source
-# tagging its own partitions cannot collide with a channel id.
+# The one spelling of a channel's `documents.tags` entry, shared by ingest and ask.
 _CHANNEL_TAG_PREFIX = "slack:channel:"
 
 
-# Every bot message is sent with previews OFF. Slack fetches a URL to build a
-# preview, so a URL steered into an answer is a zero-click leak: the fetch
-# alone delivers whatever the query string carries to the attacker's server.
+# Previews OFF on every bot message: Slack fetching a steered URL is a zero-click leak.
 _NO_UNFURL = {"unfurl_links": False, "unfurl_media": False}
 
 
@@ -56,16 +40,9 @@ def channel_tag(channel_id: str) -> str:
 def post_message(
     token: str, channel: str, text: str, thread_ts: str | None = None
 ) -> str | None:
-    """Post one message, optionally into a thread. Never raises.
-
-    A failed post costs the reply, never the request that triggered it: the
-    caller is a background task started AFTER Slack was already acknowledged,
-    so raising here could only produce an unhandled task error nobody sees.
-
-    Returns the message ``ts`` so a placeholder can later be REPLACED by the
-    real answer (`update_message`); ``None`` when the post failed, which the
-    caller must read as "there is nothing to update".
-    """
+    """Post one message, optionally into a thread. Never raises (the caller runs
+    after Slack was acknowledged). Returns the message ``ts`` for `update_message`,
+    or ``None`` when the post failed."""
     payload: dict = {"channel": channel, "text": text, **_NO_UNFURL}
     if thread_ts:
         payload["thread_ts"] = thread_ts
@@ -86,19 +63,175 @@ def post_message(
         return None
 
 
+def lookup_user_id(token: str, email: str) -> str | None:
+    """The Slack user id for a company email, or None (not in this Slack, or the
+    call failed). Never raises. Needs ``users:read.email``."""
+    try:
+        body = httpx.get(
+            f"{_API_BASE}/users.lookupByEmail",
+            params={"email": email},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001 - "not found" to the caller
+        logger.warning("slack.users_lookupByEmail error: %s", exc)
+        return None
+    user = (body.get("user") or {}) if body.get("ok") else {}
+    # lookupByEmail also returns deactivated accounts and bots: neither reads a DM.
+    if user.get("deleted") or user.get("is_bot"):
+        return None
+    return user.get("id") or None
+
+
+def post_message_outcome(
+    token: str, channel: str, text: str, *, metadata: dict | None = None
+) -> tuple[str, str | None]:
+    """Post one message and say what is KNOWN about it: ``("sent", ts)``,
+    ``("rejected", error)`` (Slack refused it, or it never left us: retry is safe),
+    or ``("unknown", None)`` (it went out and no answer came back: it may have landed).
+    Never raises. ``metadata`` tags the message so an unknown can be looked up."""
+    payload: dict = {"channel": channel, "text": text, **_NO_UNFURL}
+    if metadata:
+        payload["metadata"] = metadata
+    try:
+        response = httpx.post(
+            f"{_API_BASE}/chat.postMessage",
+            json=payload,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        )
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        logger.warning("slack.chat_postMessage not sent: %s", exc)
+        return "rejected", "connect_failed"
+    except Exception as exc:  # noqa: BLE001 - sent, but no answer: unknown
+        logger.warning("slack.chat_postMessage outcome unknown: %s", exc)
+        return "unknown", None
+    try:
+        body = response.json()
+    except ValueError:
+        return "unknown", None
+    if body.get("ok"):
+        return "sent", body.get("ts")
+    return "rejected", body.get("error") or "error"
+
+
+#: How far back to look for a message whose post timed out (it would be the latest).
+_RECONCILE_LIMIT = 20
+
+
+def tagged_message_ts(token: str, channel: str, event_type: str, key: str) -> str | bool | None:
+    """Did a message tagged ``event_type``/``key`` land in ``channel``? Its ``ts``
+    (True if Slack gave none), False when not, or None when the channel could not be
+    read (still unknown). Reads the latest ``_RECONCILE_LIMIT`` messages only. Needs
+    ``im:history`` for a DM."""
+    try:
+        body = httpx.get(
+            f"{_API_BASE}/conversations.history",
+            params={"channel": channel, "limit": _RECONCILE_LIMIT, "include_all_metadata": "true"},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.conversations_history error: %s", exc)
+        return None
+    if not body.get("ok"):
+        return None
+    for message in body.get("messages") or []:
+        meta = message.get("metadata") or {}
+        if meta.get("event_type") == event_type and (meta.get("event_payload") or {}).get("key") == key:
+            return message.get("ts") or True
+    return False
+
+
+def permalink(token: str, channel: str, ts: str) -> str | None:
+    """A link that opens this message in Slack, or None. Never raises."""
+    try:
+        body = httpx.get(
+            f"{_API_BASE}/chat.getPermalink", params={"channel": channel, "message_ts": ts},
+            headers={"Authorization": f"Bearer {token}"}, timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.chat_getPermalink error: %s", exc)
+        return None
+    link = body.get("permalink") if body.get("ok") else None
+    return link if isinstance(link, str) and link.startswith("https://") else None
+
+
+def messages_after(token: str, channel: str, oldest: str, *, limit: int = 100) -> list[dict]:
+    """Up to ``limit`` messages in a conversation after ``oldest`` (one page, the
+    newest first as Slack returns them). Raises ``SourceError``."""
+    return list(_get(token, "conversations.history",
+                     {"channel": channel, "oldest": oldest, "limit": limit}).get("messages") or [])
+
+
+def thread_messages(token: str, channel: str, thread_ts: str, *, limit: int = 100) -> list[dict]:
+    """Up to ``limit`` messages of one thread, its parent first. Raises ``SourceError``."""
+    return list(_get(token, "conversations.replies",
+                     {"channel": channel, "ts": thread_ts, "limit": limit}).get("messages") or [])
+
+
+def download_file(token: str, url: str, *, max_bytes: int) -> bytes:
+    """A Slack file's bytes (``files:read``), at most ``max_bytes``. Slack's own file
+    host only. Raises ``SourceError``."""
+    if not url.startswith("https://files.slack.com/"):
+        raise SourceError("Not a Slack file address")
+    try:
+        with httpx.stream("GET", url, headers={"Authorization": f"Bearer {token}"},
+                          timeout=30.0, follow_redirects=True) as response:
+            response.raise_for_status()
+            if "text/html" in response.headers.get("content-type", ""):
+                # Slack answers a token without files:read with its sign-in page.
+                raise SourceError("Slack did not hand over the file (missing files:read?)")
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                data += chunk
+                if len(data) > max_bytes:
+                    raise SourceError("The file is larger than the read limit")
+    except httpx.HTTPError as exc:
+        raise SourceError(f"Downloading a Slack file failed: {exc}", cause=exc) from exc
+    return bytes(data)
+
+
+def post_blocks(token: str, channel: str, text: str, blocks: list[dict]) -> str | None:
+    """Post a message with Block Kit buttons; ``text`` is the notification fallback.
+    The message ``ts``, or None. Never raises."""
+    try:
+        body = httpx.post(
+            f"{_API_BASE}/chat.postMessage",
+            json={"channel": channel, "text": text, "blocks": blocks, **_NO_UNFURL},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.chat_postMessage (blocks) error: %s", exc)
+        return None
+    if not body.get("ok"):
+        logger.warning("slack.chat_postMessage (blocks) failed: %s", body.get("error"))
+        return None
+    return body.get("ts")
+
+
+def open_dm(token: str, user_id: str) -> str | None:
+    """The token holder's DM channel with one person (the bot's, or with a user
+    token that person's), or None. Never raises. Needs ``im:write``."""
+    try:
+        body = httpx.post(
+            f"{_API_BASE}/conversations.open",
+            json={"users": user_id},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.conversations_open error: %s", exc)
+        return None
+    return ((body.get("channel") or {}).get("id") or None) if body.get("ok") else None
+
+
 def update_message(token: str, channel: str, ts: str, text: str) -> bool:
-    """Replace the text of a message we posted. Never raises.
+    """Replace the text of a message we posted, to show progress. Never raises.
 
-    This is how the bot shows progress. Slack's purpose-built status API
-    (`assistant.threads.setStatus`) is NOT usable here: it only applies inside
-    an assistant-thread container, which requires the app to be configured as
-    an AI assistant and to handle `assistant_thread_started`. This bot answers
-    `app_mention` in ordinary channels and plain DMs, where no such thread
-    exists. It is also mid-deprecation toward `agents.sessions.setStatus`,
-    whose status is a closed enum with no free text.
-
-    Editing our own placeholder needs only `chat:write`, which every tenant
-    already granted -- so progress costs no new scope and no reconnect.
+    `assistant.threads.setStatus` only works in assistant threads, not the
+    `app_mention`/DM surfaces this bot answers; editing needs only `chat:write`.
     """
     try:
         response = httpx.post(
@@ -117,8 +250,7 @@ def update_message(token: str, channel: str, ts: str, text: str) -> bool:
         return False
 
 
-#: Bytes go to Slack's upload host, not the API: a 1-2 MB PNG on a slow link
-#: needs longer than an API call, but still a bound.
+#: Upload timeout: bytes go to Slack's upload host, slower than an API call, still bounded.
 _UPLOAD_TIMEOUT = 30.0
 
 
@@ -133,14 +265,9 @@ def upload_file(
     initial_comment: str | None = None,
     thread_ts: str | None = None,
 ) -> str:
-    """Share a file into a channel or thread. Never raises.
-
-    Slack's two-step external upload (`files.upload` was sunset 2025-11-12):
-    ask for an upload URL, send the bytes there, then complete the upload
-    into the channel. Returns ``"ok"``, ``"missing_scope"`` (the connection
-    predates `files:write`, so an admin must reconnect), or ``"error"``; the
-    caller falls back to text on anything but ``"ok"``.
-    """
+    """Share a file into a channel or thread via Slack's two-step external upload.
+    Never raises. Returns ``"ok"``, ``"missing_scope"`` (reconnect for `files:write`)
+    or ``"error"``; the caller falls back to text unless ``"ok"``."""
     auth = {"Authorization": f"Bearer {token}"}
     step = "files.getUploadURLExternal"
     try:
@@ -216,16 +343,9 @@ def _post(token: str, method: str, data: dict, *, timeout: float = _TIMEOUT) -> 
 
 
 def list_slack_channels(token: str) -> list[dict]:
-    """List public + private channels this bot token can already see.
-
-    Returns ``[{"id", "name", "is_private", "is_member"}, ...]``. A private
-    channel the bot hasn't been invited to never appears here at all — Slack
-    only returns channels the token has *some* visibility into, which for a
-    private channel means membership already exists (there is no "private
-    channel that exists but I can't see it" listing in Slack's API).
-
-    Raises:
-        SourceError: unexpected Slack/HTTP failure.
+    """List public + private channels this bot token can see:
+    ``[{"id", "name", "is_private", "is_member"}, ...]``. A private channel appears
+    only when the bot is already in it. Raises ``SourceError`` on failure.
     """
     channels: list[dict] = []
     cursor = None
@@ -263,25 +383,9 @@ def relabel_indexed_channel(
 ) -> int:
     """Repoint already-indexed Slack content at a channel's NEW name.
 
-    Every Slack chunk begins with a ``Channel: #name`` header this adapter
-    writes (``fetch_document``), and each document is titled ``#name: snippet``.
-    After a rename those strings still say the old name, so asking about the
-    new one retrieves nothing: BM25 has no matching token and the vector side
-    only sees a generic "what was discussed" query, so the confidence gate
-    refuses. Observed exactly that — "No answer found" for #rag-updates while
-    six chunks sat there under #hand-book-testing.
-
-    Only the leading header and the title prefix are rewritten — both authored
-    by us. A message BODY that happens to mention the old name is left alone:
-    that is what somebody actually wrote, and rewriting history to match a
-    rename would be a lie in the record.
-
-    ``content_tsv`` is a GENERATED column, so keyword search corrects itself on
-    this UPDATE. Embeddings still encode the old token, which is why this is a
-    repair and not a substitute for re-ingesting — but retrieval is hybrid, so
-    the keyword side is enough to surface the chunk again immediately.
-
-    Returns how many chunks were repointed.
+    Rewrites only the ``Channel: #name`` header and ``#name:`` title prefix we wrote,
+    never a message body. ``content_tsv`` is generated, so keyword search recovers at
+    once; embeddings keep the old name until re-ingest. Returns chunks repointed.
     """
     if not (_SAFE_CHANNEL.match(old) and _SAFE_CHANNEL.match(new)) or old == new:
         return 0
@@ -342,23 +446,10 @@ def relabel_indexed_channel(
 def refresh_channel_names(org_id: str, workspace_id: str | None = None) -> list[tuple[str, str]]:
     """Re-read each connected channel's CURRENT name and persist it.
 
-    ``source_config.channel_names`` is a snapshot written when someone picked
-    the channels, and a Slack rename touches no message id or timestamp — so
-    change detection correctly reports "up to date" while every label goes on
-    showing the old name: the suggested questions, a report's coverage note,
-    "#old-name" inside an activity item.
-
-    Channel *ids* are stable across a rename, which is what makes this safe:
-    only labels move, never which channels are connected. A channel missing
-    from the listing keeps its stored name — a name we once knew beats a bare
-    id.
-
-    Lives here (with the other Slack API knowledge) rather than in the API
-    layer, because the consumers are the ingest worker and the scheduler, and
-    a domain module must not import from ``app/api``. Returns the
-    ``(old, new)`` pairs that changed. Best-effort: a Slack or DB failure
-    returns ``[]``, since a stale label must never break a sync, a report, or
-    the page that was only checking for changes.
+    A rename moves no message id, so change detection sees "up to date" while labels
+    show the old name. Ids are stable, so only labels move; a channel missing from
+    the listing keeps its stored name. Returns changed ``(old, new)`` pairs.
+    Best-effort: any failure returns ``[]``.
     """
     from ..auth import get_live_connection_token
     from ..auth.credentials import get_connection_config, set_connection_config
@@ -399,9 +490,7 @@ def refresh_channel_names(org_id: str, workspace_id: str | None = None) -> list[
         logger.info(
             "Refreshed Slack channel names for org %s (%s renamed)", org_id, len(renamed)
         )
-    # Labels in the CONFIG are only half of it: already-indexed content still
-    # carries the old name in the header we wrote, so a question about the new
-    # name retrieves nothing until this runs.
+    # Indexed content also carries the old name in our header: repoint it too.
     for old, new in renamed:
         relabel_indexed_channel(org_id, old, new, workspace_id)
     return renamed
@@ -412,18 +501,8 @@ def join_public_channels(
 ) -> None:
     """Auto-join any of ``channel_ids`` that are public and not yet joined.
 
-    Decision D7: public channels may be auto-joined (``conversations.join``
-    needs no human action); private channels have no such API — a human must
-    ``/invite`` the bot in Slack, which this function does not attempt.
-    Failures are swallowed per-channel (best-effort) so one already-archived
-    or unreachable channel doesn't abort saving the rest of the picker
-    selection — the picker's "Ready"/"Invite the bot" badges are the source
-    of truth for what actually worked, re-checked on the next listing.
-
-    ``known`` lets a caller that already listed channels (e.g.
-    ``validate_slack_channels``, moments earlier in the same request) pass
-    that result through instead of paying a second full paginated
-    ``conversations.list`` scan for the same data.
+    Private channels need a human ``/invite``. Per-channel failures are swallowed;
+    the picker's badges show what worked. ``known`` reuses an existing listing.
     """
     if known is None:
         known = {c["id"]: c for c in list_slack_channels(token)}
@@ -438,18 +517,10 @@ def join_public_channels(
 
 
 def list_channel_members(token: str, channel_id: str) -> list[dict]:
-    """List real (non-bot) members of one channel, with email for matching.
+    """List real (non-bot) members of one channel: ``[{"id", "name", "email"}, ...]``.
 
-    Returns ``[{"id", "name", "email"}, ...]``. A member is skipped (not an
-    error) if they're a bot, deleted, or Slack simply has no email on file for
-    them (``profile.email`` absent) — this connector never fails wholesale
-    because of one un-matchable Slack account. Requires the ``users:read.email``
-    scope; without it every member is skipped rather than raising, so an
-    org running on the old scope just sees an empty list until it reconnects.
-
-    Raises:
-        SourceError: unexpected Slack/HTTP failure on the channel-membership
-            call itself (not on a per-user lookup, which is best-effort).
+    A bot, deleted or email-less member is skipped (needs ``users:read.email``).
+    Raises ``SourceError`` only on the membership call itself.
     """
     member_ids: list[str] = []
     cursor = None
@@ -498,17 +569,9 @@ def validate_slack_channels(
 ) -> dict:
     """Confirm every requested channel id is one the bot can currently see.
 
-    Returns ``{"channel_ids": [...], "channel_names": {id: name}}`` suitable
-    for ``set_connection_config`` (same shape convention as
-    ``validate_drive_folder``'s ``{"folder_id", "folder_name"}``).
-
-    ``known`` lets a caller pass an already-fetched channel listing (see
-    ``join_public_channels``) instead of triggering a second full
-    ``conversations.list`` scan in the same request.
-
-    Raises:
-        ConfigurationError: an empty selection, or a channel id Slack doesn't
-            currently return for this token (never silently drops it).
+    Returns ``{"channel_ids", "channel_names"}`` for ``set_connection_config``.
+    ``known`` reuses an existing listing. Raises ``ConfigurationError`` on an empty
+    selection or an unseen id (never silently dropped).
     """
     if not channel_ids:
         raise ConfigurationError("Select at least one Slack channel to connect.")
@@ -526,3 +589,111 @@ def validate_slack_channels(
         "channel_ids": list(channel_ids),
         "channel_names": {cid: known[cid]["name"] for cid in channel_ids},
     }
+
+
+#: Members a channel's room is checked for; a larger room is "unknown".
+MAX_ROOM_MEMBERS = 100
+#: Seconds a Slack user's email is remembered: it almost never changes, and a
+#: room is then one `conversations.members` call, not one call per member.
+_EMAIL_TTL_SECONDS = 3600.0
+#: `users.info` calls in flight at once (Slack allows ~100 a minute).
+_EMAIL_WORKERS = 8
+#: user id -> (when, email, or "" for a bot/deleted user). An unreadable user is
+#: never remembered.
+_emails: dict[str, tuple[float, str]] = {}
+
+
+def _member_email(token: str, user_id: str) -> str | None:
+    """A human member's email (lowercased), ``""`` for a bot or deleted user,
+    ``None`` when it cannot be told."""
+    import time
+
+    hit = _emails.get(user_id)
+    if hit and time.monotonic() - hit[0] < _EMAIL_TTL_SECONDS:
+        return hit[1]
+    try:
+        user = _get(token, "users.info", {"user": user_id}).get("user") or {}
+    except SourceError:
+        return None
+    if user.get("is_bot") or user.get("deleted") or user_id == "USLACKBOT":
+        email = ""
+    else:
+        email = ((user.get("profile") or {}).get("email") or "").strip().lower()
+        if not email:
+            return None
+    _emails[user_id] = (time.monotonic(), email)
+    return email
+
+
+def channel_member_emails(token: str, channel_id: str) -> list[str] | None:
+    """Every human member's email, lowercased, or ``None`` when ANY cannot be told.
+
+    Unlike ``list_channel_members`` (which skips a member it cannot read), a
+    reply's audience must be whole: one unreadable member, a failed call or more
+    than ``MAX_ROOM_MEMBERS`` makes it unknown, and an unknown room reads nothing
+    private. Bots and deleted users do not read replies and are left out.
+    """
+    ids: list[str] = []
+    cursor = None
+    try:
+        for _ in range(_MAX_LIST_PAGES):
+            params = {"channel": channel_id, "limit": 200, **({"cursor": cursor} if cursor else {})}
+            data = _get(token, "conversations.members", params)
+            ids.extend(data.get("members", []))
+            if len(ids) > MAX_ROOM_MEMBERS:
+                return None
+            cursor = (data.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                break
+        else:
+            return None
+    except SourceError:
+        logger.warning("slack: could not read the members of %s", channel_id)
+        return None
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=_EMAIL_WORKERS) as pool:
+        found = list(pool.map(lambda uid: _member_email(token, uid), ids))
+    if any(email is None for email in found):
+        logger.warning("slack: a member of %s could not be identified", channel_id)
+        return None
+    return [email for email in found if email]
+
+
+#: Messages read live from the thread (or the channel's latest) a question was asked in.
+CONVERSATION_LIMIT = 50
+
+
+def recent_conversation(
+    token: str, channel_id: str, thread_ts: str | None, before_ts: str | None = None
+) -> tuple[str, bool] | None:
+    """The talk a channel question is about, read live, oldest first.
+
+    In a thread: that thread. At the top of a channel: its latest
+    ``CONVERSATION_LIMIT`` messages before the question (indexing lags behind a
+    live discussion). The bot's own messages are left out. ``(text, cut)``;
+    ``None`` when nothing could be read. The text is UNTRUSTED.
+    """
+    try:
+        if thread_ts:
+            data = _get(token, "conversations.replies",
+                        {"channel": channel_id, "ts": thread_ts, "limit": CONVERSATION_LIMIT})
+            messages = data.get("messages") or []
+        else:
+            params = {"channel": channel_id, "limit": CONVERSATION_LIMIT}
+            if before_ts:
+                params["latest"] = before_ts
+            data = _get(token, "conversations.history", params)
+            messages = list(reversed(data.get("messages") or []))
+    except SourceError:
+        logger.warning("slack: could not read the conversation in %s", channel_id)
+        return None
+    lines = [
+        f"<@{m.get('user') or '?'}>: {(m.get('text') or '').strip()}"
+        for m in messages[:CONVERSATION_LIMIT]
+        if not m.get("bot_id") and m.get("subtype") != "bot_message"
+        and (m.get("text") or "").strip()
+    ]
+    if not lines:
+        return None
+    return "\n".join(lines), bool(data.get("has_more"))

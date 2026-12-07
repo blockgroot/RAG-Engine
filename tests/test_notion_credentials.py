@@ -30,7 +30,12 @@ def _fake_notion_client(monkeypatch):
 
 @pytest.fixture
 def _tokens(monkeypatch):
-    """A default token plus two distinct per-org tokens."""
+    """A default token plus two distinct per-org tokens, and no others (a developer's
+    own ``NOTION_TOKEN_<ORG>`` from .env must not leak in)."""
+    import os
+
+    for name in [k for k in os.environ if k.startswith("NOTION_TOKEN_")]:
+        monkeypatch.delenv(name)
     monkeypatch.setenv("NOTION_TOKEN", "GLOBAL-DEFAULT")
     monkeypatch.setenv("NOTION_TOKEN_ACME", "tok-acme")
     monkeypatch.setenv("NOTION_TOKEN_GLOBEX", "tok-globex")

@@ -161,9 +161,6 @@ class _OneDocAdapter:
             last_modified=None,
         )
 
-    def get_last_modified(self, external_id: str):
-        return None
-
 
 @requires_db
 def test_ingest_source_tags_flow_through_to_the_stored_document(store, embedder, org_cleanup):

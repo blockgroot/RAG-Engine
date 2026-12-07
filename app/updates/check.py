@@ -1,17 +1,9 @@
 """Is there a newer Handbook than this copy, and what changed?
 
-Every install, Cloud or self-hosted, reads one public list of releases
-(``UpdateSettings.feed_url``, written by ``.github/workflows/release.yml``).
-Nothing about the company is sent: it is a plain GET of a static file.
-
-What an admin may DO with the answer depends on who runs the copy. Cloud is
-one copy for every company, so we update it and admins are told what changed.
-A self-hosted copy is the company's, so its admins are offered the update and
-the updater container (``deploy/updater/``) carries it out.
-
-Nothing here is stored: the bell and the page derive everything from the feed
-and ``HANDBOOK_VERSION``, so a notice disappears the moment the copy runs the
-new version (the same rule as ``app/api/notifications.py``).
+Every install reads one public release list (``UpdateSettings.feed_url``) with
+a plain GET; nothing about the company is sent. Cloud admins are told what
+changed; self-hosted admins are offered the update (``deploy/updater/``).
+Nothing is stored: a notice vanishes once the copy runs the new version.
 """
 
 from __future__ import annotations
@@ -131,10 +123,48 @@ def fetch_releases(settings: UpdateSettings) -> list[Release]:
     return releases
 
 
+_SOURCE_VERSION: list[str | None] = []
+
+
+def source_version() -> str | None:
+    """The version a copy run from the source code is at, from git: "0.2.1"
+    on a release tag, "0.2.1-66-g732955e" past one (66 changes after it).
+
+    Only with no version set (a dev checkout); an image says None. Read once,
+    two seconds at most. The dashed form is shown, never checked against the
+    feed.
+    """
+    if not _SOURCE_VERSION:
+        import subprocess
+        from pathlib import Path
+
+        try:
+            out = subprocess.run(
+                ["git", "describe", "--tags", "--match", "v[0-9]*"],
+                cwd=Path(__file__).resolve().parents[2],
+                capture_output=True, text=True, timeout=2, check=True,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        _SOURCE_VERSION.append(out.lstrip("v") or None)
+    return _SOURCE_VERSION[0]
+
+
 def update_status(settings: UpdateSettings | None = None) -> UpdateStatus:
     settings = settings or UpdateSettings.from_env()
-    current = settings.current_version
     selfhosted = settings.deployment == "selfhosted"
+    if not selfhosted and settings.build_commit:
+        # Cloud runs main, which holds every release; a stale HANDBOOK_VERSION
+        # made it offer the version it ran. Show the newest notes instead.
+        latest = max(fetch_releases(settings), key=lambda r: version_key(r.version), default=None) \
+            if settings.check_enabled else None
+        whats_new = latest if latest and _is_recent(latest.date) else None
+        return UpdateStatus(
+            settings.deployment, f"main@{settings.build_commit[:7]}", [], whats_new, False, None
+        )
+    current = settings.current_version or source_version()
+    if not current and settings.build_commit:
+        current = f"main@{settings.build_commit[:7]}"
     if not settings.check_enabled or not current or not VERSION_RE.match(current):
         return UpdateStatus(settings.deployment, current, [], None, False, None)
 

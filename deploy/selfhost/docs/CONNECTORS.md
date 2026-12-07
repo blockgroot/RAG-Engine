@@ -34,15 +34,25 @@ Slack and GitHub apps are created from templates in `apps/`. `install.sh` writes
 5. In Slack's app settings, open **Event Subscriptions** and press **Retry** next to the Request URL. It should show **Verified**.
 6. In Handbook: **Sources → Slack → Connect**, then pick the channels to sync. If Slack asks which workspace, choose the one you created the app in: the app can only be installed there.
 7. To ask the bot in a channel, invite it there (`/invite @Handbook`). The bot answers only people whose **Slack email belongs to a Handbook account**; anyone else is told to ask an admin for an invite (**People → Invite someone**, with the email they use in Slack).
+   - In a channel, the bot answers from what **every member** of that channel can open, in every connected tool, and says so under the reply when something was left out.
+   - In a DM it answers as the person. DMs are open to the whole company only when Slack is connected company-wide in **Sources**; with Slack connected only in spaces, only those spaces' members can DM it.
 
 Slack calls Handbook at its public address for events and buttons, so the bot works only when Handbook is reachable from the internet.
 
+**Slack app created from an install package of version 0.4.1 or earlier?** Ask a friend needs more of it. Add these to the app you already have:
+1. In Slack's app settings, **OAuth & Permissions → User Token Scopes**: add `im:history` and `files:read` (and `chat:write`, `im:write`, `users:read`, `users:read.email` if missing).
+2. **Event Subscriptions → Subscribe to events on behalf of users**: add `message.im` → **Save Changes**.
+3. If Slack shows a banner asking to reinstall the app, press it. Nobody reconnects Slack in Handbook; people sign in for Ask a friend the first time they send by Slack.
+
 **What the template sets**
-- Two sign-in addresses: connecting Slack, and Agent mode.
+- Two sign-in addresses: connecting Slack (also each person's **Connect Slack** for Ask a friend), and Agent mode.
 - The events address. Questions come in as @mentions and DMs; channel changes keep synced channels fresh.
-- The interactivity address, for Agent mode's approval buttons.
+- Ask a friend: the user scopes `im:history` and `files:read` and the user event `message.im`, so Handbook notices when a colleague replies to a person's note (in the DM or in a thread under it) and can offer them to share it. Every other DM is dropped on arrival. A file in the reply is downloaded only after the colleague presses Share.
+- The interactivity address, for Agent mode's approval buttons and Ask a friend's **Share** / **Don't share**.
 - DMs to the bot turned on.
 - **Token rotation off.** Leave it off: Handbook keeps the bot's token, which does not expire.
+
+**Ask a friend with Slack.** When Handbook cannot answer, a person can send a note about their chat to one colleague. By Slack, the note goes as a DM from the person's own account: the first time, they press **Connect Slack** and sign in to your workspace (the one connected in Sources). When the colleague replies, the bell tells the asker, and the bot offers the colleague **Share** / **Don't share**. A shared answer, with any files in the reply, waits on **Colleague answers** (sidebar) until an admin (or, for a space, its owner) approves it; Handbook then uses it to answer the next person who asks. Notes sent by email work without Slack, but their replies are not tracked.
 
 ---
 
@@ -98,7 +108,6 @@ Google has no app template, so this one is set up by hand in [Google Cloud Conso
 2. **APIs.** Under **APIs & Services → Library**, search for each of these and press **Enable**. Google refuses any call to an API that is not enabled (*"… API has not been used in project … or it is disabled"*), so enable them now, even if you turn on Agent mode later:
    - **Google Drive API** (always);
    - **Google Docs API** and **Google Sheets API** (Agent mode: creating Docs and Sheets);
-   - **Google Forms API** (only with `GOOGLE_FORMS_ENABLED=true`);
    - **Admin SDK API** (only with `GOOGLE_GROUPS_ENABLED=true`).
 3. **Consent screen.** Under **OAuth consent screen**, choose **Internal**.
    - Internal means only your company's accounts can sign in, and it skips Google's app review. Drive read access is a "restricted" scope, and External apps need a lengthy review to use it.
@@ -129,10 +138,9 @@ Google has no app template, so this one is set up by hand in [Google Cloud Conso
 | **"Google hasn't verified this app"** | Expected for a Testing app. Click **Continue** (under **Advanced** if shown). |
 
 **Optional, off by default**
-- `GOOGLE_FORMS_ENABLED=true`: reads Google Forms responses.
 - `GOOGLE_GROUPS_ENABLED=true`: respects sharing with Google Groups. The person connecting must be a Workspace admin.
 
-After turning one on, connect Google again once so it can ask for the extra permission.
+After turning it on, connect Google again once so it can ask for the extra permission.
 
 **Live updates.** Handbook asks Drive to notify it of changes at `https://<domain>/api/webhooks/google`. If Google does not deliver them for your domain, Drive is still checked on a schedule.
 
@@ -163,11 +171,13 @@ Notion has no app template.
 
 **Live updates (optional, recommended)**
 4. In the integration's **Webhooks** tab, add the subscription URL `https://<domain>/api/webhooks/notion` and select the page and database events.
-5. Notion sends a verification token to Handbook, which writes it to its log:
+5. Notion sends a verification token to Handbook, which keeps it encrypted (it is never written to the log). Show it with:
    ```sh
-   docker compose logs api | grep "notion webhook: verification token"
+   docker compose exec api python scripts/notion_webhook_token.py
    ```
-6. Paste the token into Notion's **Verify** form, and also into `.env` as `NOTION_WEBHOOK_VERIFICATION_TOKEN`. Then run `docker compose up -d`.
+6. Paste the token into Notion's **Verify** form. Nothing else is needed: Handbook checks every event against it.
+
+The first token received is kept. To register the subscription again, clear it first with `docker compose exec api python scripts/notion_webhook_token.py --reset`. If you set `NOTION_WEBHOOK_VERIFICATION_TOKEN` in `.env`, that value is used instead of the stored one.
 
 Without live updates, Notion is synced on a schedule.
 
@@ -206,7 +216,25 @@ Agent mode lets people ask Handbook to do things in a tool, such as post a Slack
 - **Slack, Google and GitHub:** Agent mode uses the apps above, through the second address you added to each. Nothing more to set up.
 - **Notion and Linear:** Agent mode signs people in through Notion's and Linear's own hosted servers. No extra app is needed.
 
-Agent mode is off until an admin turns it on, tool by tool, in **Admin → Actions**.
+Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first, then tool by tool. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. In Slack, `agent …` works once the company switch is on; asking in plain words needs the **DMs** or **channels** switch on the same page.
+
+### Add another MCP server
+
+Any tool with a remote MCP server can be added. It must:
+- be at a public `https://` address (Streamable HTTP);
+- either need no sign-in, or support MCP's standard sign-in: dynamic client registration and PKCE. Otherwise Handbook says *"The server doesn't let apps register themselves"*.
+
+Steps:
+1. **Actions → + Custom server**: a **Name** (for example `Asana`) and the **MCP server address** → **Add**.
+2. If the server needs sign-in, its tools are listed once you sign in yourself: **Account → Agent → Your sign-ins → Sign in**, then **Refresh tools** on **Actions**.
+3. Turn on each tool. All start off. A tool can run as **Read** (no card) only if the server marks it read-only; otherwise it is a **Write** with a card.
+4. Each person signs in with their **own** account under **Account → Agent** the first time. Handbook registers itself with the server, so you create no app and enter no key; sign-ins return to `https://<domain>/api/act/mcp/callback`.
+
+A tool whose definition changes is turned off until you turn it on again. **Remove** forgets everyone's sign-in to it.
+
+## Your company's own Google and Slack app (optional)
+
+**Sources** also lets an admin enter a Google or Slack app there instead of in `.env`. A self-hosted install does not need this: the apps in `.env` are enough. If you do enter one, it replaces the `.env` app for your company, and every connection to that tool must be connected again (a sign-in belongs to the app that issued it). A Slack app entered there uses its own events and interactivity addresses, which **Sources** shows.
 
 ## If something does not connect
 
@@ -217,4 +245,5 @@ Agent mode is off until an admin turns it on, tool by tool, in **Admin → Actio
 | `docker compose` says *"required variable HANDBOOK_VERSION is missing a value"* | It was run outside the Handbook folder (or in an old copy of it): `cd` into the folder that holds `.env` and run it again |
 | The Slack bot does not reply | Event Subscriptions is not **Verified** (step 5 under Slack), or Handbook is not reachable from the internet |
 | The Slack bot replies *"You don't have a Handbook account yet"* | That person's Slack email has no Handbook account: invite that email under **People** |
+| Ask a friend never says a colleague replied | The app lacks the user event `message.im` or the user scope `im:history` (see "Slack app created before…" above), or the note went by email (email replies are not tracked) |
 | Live updates never arrive | The webhook secret in `.env` does not match the tool's, or Handbook is not reachable from the internet |

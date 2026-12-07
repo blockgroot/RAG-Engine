@@ -1,27 +1,9 @@
-"""Outbound email for magic links and the signup-approval queue (Phase 13).
+"""Outbound email: magic links, signup approval, invites, report notices.
 
-Minimal pluggable sender — not a full provider/factory package since there is
-only one real capability (send a message); the interface is a tiny function
-dispatch rather than a full ABC. Backends:
-
-- ``console`` (default) prints the link — local / self-hosted with zero
-  extra dependency, per CLAUDE.md §1.
-- ``smtp``  STARTTLS to a mail host. Works on a VPS or a *paid* Render
-  instance. Render's **free** web services block outbound ports 25/465/587
-  (Errno 101 Network is unreachable) — Gmail SMTP will never connect there.
-- ``resend``  HTTPS POST to Resend (port 443, already used for OAuth/LLM).
-  A Render-free-compatible path, but its sandbox sender
-  (``onboarding@resend.dev``, used before a custom domain is verified) can
-  only deliver to the Resend account's own email — every other recipient is
-  rejected with a 403. Fine for the owner-notification email; not for a
-  magic link addressed to an actual admin/employee.
-- ``sendgrid``  HTTPS POST to SendGrid (port 443, same reasoning as Resend).
-  Unlike Resend, SendGrid's **Single Sender Verification** lets one address be
-  verified with no DNS/domain at all, and once verified it can send to ANY
-  recipient — this is the free, no-domain-owned path to real delivery.
-
-Callers schedule sends via FastAPI ``BackgroundTasks`` rather than blocking
-the HTTP response on a remote round-trip.
+Backends: ``console`` (default; prints), ``smtp`` (STARTTLS; Render's free
+tier blocks its ports), ``resend`` (HTTPS; its sandbox sender reaches only
+the account's own address) and ``sendgrid`` (HTTPS; a verified Single Sender
+reaches anyone with no domain). Callers send from ``BackgroundTasks``.
 """
 
 from __future__ import annotations
@@ -29,7 +11,6 @@ from __future__ import annotations
 import html
 import logging
 import smtplib
-from collections.abc import Sequence
 from email.message import EmailMessage
 from email.utils import parseaddr
 
@@ -49,6 +30,18 @@ _SENDGRID_URL = "https://api.sendgrid.com/v3/mail/send"
 _SENDGRID_TIMEOUT_SECONDS = 20
 
 
+class EmailOutcomeUnknown(ProviderError):
+    """The message went out and no answer came back: it may have been delivered.
+    A caller must not retry it silently (a retry could send it twice)."""
+
+
+def _http_failure(service: str, exc: Exception) -> ProviderError:
+    """A connection that never opened did not send; anything later may have."""
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return ProviderError(f"Failed to send email via {service}: {exc}", cause=exc)
+    return EmailOutcomeUnknown(f"No answer from {service} after sending: {exc}", cause=exc)
+
+
 def _dispatch(
     to: str,
     subject: str,
@@ -56,32 +49,31 @@ def _dispatch(
     settings: EmailSettings | None,
     *,
     html_body: str | None = None,
+    reply_to: str | None = None,
 ) -> None:
-    """Shared console/smtp send, factored out so each template function stays
-    a one-liner (subject + body) instead of re-implementing dispatch.
+    """Shared send for every template.
 
-    ``html_body``, when given, is sent as a ``multipart/alternative`` next to
-    the plain-text ``body`` — every real mail client renders the HTML part;
-    ``body`` is what a plain-text client (or this function's ``console``
-    mode) falls back to. Console mode only ever prints ``body``: there's no
-    inbox to render HTML in, and the plain text already has usable URLs.
+    ``html_body`` goes as ``multipart/alternative`` beside the plain ``body``;
+    console mode prints only ``body``. ``reply_to``: where a reply goes (Ask a
+    friend: the asker), when it is not the sender.
     """
     settings = settings or EmailSettings.from_env()
 
     if settings.sender == "console":
-        print(f"\n[email:console] To: {to}\nSubject: {subject}\n{body}")
+        reply = f"\nReply-To: {reply_to}" if reply_to else ""
+        print(f"\n[email:console] To: {to}{reply}\nSubject: {subject}\n{body}")
         return
 
     if settings.sender == "smtp":
-        _send_smtp(to, subject, body, settings, html_body=html_body)
+        _send_smtp(to, subject, body, settings, html_body=html_body, reply_to=reply_to)
         return
 
     if settings.sender == "resend":
-        _send_resend(to, subject, body, settings, html_body=html_body)
+        _send_resend(to, subject, body, settings, html_body=html_body, reply_to=reply_to)
         return
 
     if settings.sender == "sendgrid":
-        _send_sendgrid(to, subject, body, settings, html_body=html_body)
+        _send_sendgrid(to, subject, body, settings, html_body=html_body, reply_to=reply_to)
         return
 
     raise ConfigurationError(
@@ -97,6 +89,7 @@ def _send_smtp(
     settings: EmailSettings,
     *,
     html_body: str | None,
+    reply_to: str | None = None,
 ) -> None:
     if not (settings.smtp_host and settings.smtp_from):
         raise ConfigurationError(
@@ -106,6 +99,8 @@ def _send_smtp(
     message["From"] = settings.smtp_from
     message["To"] = to
     message["Subject"] = subject
+    if reply_to:
+        message["Reply-To"] = reply_to
     message.set_content(body)
     if html_body is not None:
         message.add_alternative(html_body, subtype="html")
@@ -120,7 +115,14 @@ def _send_smtp(
             smtp.ehlo()
             if settings.smtp_username and settings.smtp_password:
                 smtp.login(settings.smtp_username, settings.smtp_password)
-            smtp.send_message(message)
+            try:
+                smtp.send_message(message)
+            except (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused, smtplib.SMTPDataError) as exc:
+                # The server answered "no": nothing was accepted.
+                raise ProviderError(f"Failed to send email via SMTP: {exc}", cause=exc) from exc
+            except (OSError, TimeoutError) as exc:
+                # Dropped mid-send: the server may have accepted it.
+                raise EmailOutcomeUnknown(f"SMTP dropped while sending: {exc}", cause=exc) from exc
     except OSError as exc:
         if getattr(exc, "errno", None) == 101 or "unreachable" in str(exc).lower():
             raise ProviderError(
@@ -142,6 +144,7 @@ def _send_resend(
     settings: EmailSettings,
     *,
     html_body: str | None,
+    reply_to: str | None = None,
 ) -> None:
     if not settings.resend_api_key:
         raise ConfigurationError(
@@ -160,6 +163,8 @@ def _send_resend(
     }
     if html_body is not None:
         payload["html"] = html_body
+    if reply_to:
+        payload["reply_to"] = reply_to
     try:
         with httpx.Client(timeout=_RESEND_TIMEOUT_SECONDS) as client:
             response = client.post(
@@ -168,7 +173,7 @@ def _send_resend(
                 json=payload,
             )
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Failed to send email via Resend: {exc}", cause=exc) from exc
+        raise _http_failure("Resend", exc) from exc
     if response.status_code >= 400:
         raise ProviderError(
             f"Resend rejected the send ({response.status_code}) "
@@ -183,13 +188,9 @@ def _send_sendgrid(
     settings: EmailSettings,
     *,
     html_body: str | None,
+    reply_to: str | None = None,
 ) -> None:
-    """SendGrid's v3 Mail Send API. Unlike Resend's sandbox sender, a
-    SendGrid **Single Sender** (verified by clicking a confirmation link —
-    no DNS/domain required) can deliver to any recipient, which is why this
-    backend exists: it is the free, no-domain-owned path to real delivery
-    for magic links addressed to actual admins/employees, not just the
-    account owner's own inbox."""
+    """SendGrid v3 Mail Send: a verified Single Sender reaches any recipient, no domain needed."""
     if not settings.sendgrid_api_key:
         raise ConfigurationError(
             "EMAIL_SENDER=sendgrid requires EMAIL_SENDGRID_API_KEY"
@@ -213,7 +214,12 @@ def _send_sendgrid(
         "from": sender,
         "subject": subject,
         "content": content,
+        # Off: click tracking rewrote sign-in links through sendgrid.net, passing
+        # their single-use token to a third party first.
+        "tracking_settings": {"click_tracking": {"enable": False, "enable_text": False}},
     }
+    if reply_to:
+        payload["reply_to"] = {"email": reply_to}
     try:
         with httpx.Client(timeout=_SENDGRID_TIMEOUT_SECONDS) as client:
             response = client.post(
@@ -222,7 +228,7 @@ def _send_sendgrid(
                 json=payload,
             )
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Failed to send email via SendGrid: {exc}", cause=exc) from exc
+        raise _http_failure("SendGrid", exc) from exc
     if response.status_code >= 400:
         raise ProviderError(
             f"SendGrid rejected the send ({response.status_code}) "
@@ -230,9 +236,33 @@ def _send_sendgrid(
         )
 
 
+def _link_email(*, title: str, lead: str, button: str, link: str, note: str) -> str:
+    """One button, not a bare URL: the address is long and means nothing to a
+    reader. The URL is still written small underneath for a client that drops
+    the button."""
+    href = html.escape(link, quote=True)
+    return f"""\
+<div style="font-family:-apple-system,'Segoe UI',Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#12201e;">
+  <p style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#0b5f5a;margin:0 0 8px;">Handbook</p>
+  <h2 style="margin:0 0 12px;font-size:20px;">{html.escape(title)}</h2>
+  <p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:#3d4f4b;white-space:pre-line;">{html.escape(lead)}</p>
+  <a href="{href}" style="{_EMAIL_APPROVE_BUTTON_STYLE}">{html.escape(button)}</a>
+  <p style="margin:20px 0 0;font-size:12px;line-height:1.5;color:#8a9a95;">{html.escape(note)}</p>
+  <p style="margin:12px 0 0;font-size:11px;line-height:1.4;color:#8a9a95;word-break:break-all;">Button not working? Paste this into your browser:<br><a href="{href}" style="color:#0b5f5a;">{html.escape(link)}</a></p>
+</div>
+"""
+
+
 def send_magic_link_email(to: str, link: str, *, settings: EmailSettings | None = None) -> None:
     body = f"Click to sign in (expires shortly, single use):\n\n{link}\n"
-    _dispatch(to, "Your sign-in link", body, settings)
+    html_body = _link_email(
+        title="Sign in to Handbook",
+        lead="Use the button below to sign in. The link works once and expires shortly.",
+        button="Sign in",
+        link=link,
+        note="If you didn't ask to sign in, ignore this email. Nobody can sign in without this link.",
+    )
+    _dispatch(to, "Your sign-in link", body, settings, html_body=html_body)
 
 
 def send_magic_link_email_safe(to: str, link: str) -> None:
@@ -250,7 +280,14 @@ def send_email_change_verification(to: str, link: str, *, settings: EmailSetting
         f"If it was you, confirm here (expires shortly, single use):\n\n{link}\n\n"
         "If it wasn't, ignore this email -- nothing changes until the link is used.\n"
     )
-    _dispatch(to, "Confirm your new sign-in email", body, settings)
+    html_body = _link_email(
+        title="Confirm your new sign-in email",
+        lead="Someone asked to change their Handbook sign-in email to this address. If it was you, confirm below. The link works once and expires shortly.",
+        button="Confirm email",
+        link=link,
+        note="If it wasn't you, ignore this email. Nothing changes until the link is used.",
+    )
+    _dispatch(to, "Confirm your new sign-in email", body, settings, html_body=html_body)
 
 
 def send_email_change_verification_safe(to: str, link: str) -> None:
@@ -275,6 +312,45 @@ def send_email_changed_notice_safe(to: str, new_email: str) -> None:
         logger.warning("Email-changed notice to %s failed: %s", to, exc)
 
 
+def send_release_email(
+    to: str, *, release, current: str | None, link: str, settings: EmailSettings | None = None
+) -> None:
+    """A newer Handbook is out: what changed, what to do, where to do it."""
+    urgent = bool(getattr(release, "security", False))
+    subject = (
+        f"Security update: Handbook {release.version} is available"
+        if urgent
+        else f"Handbook {release.version} is available"
+    )
+    points = "\n".join(f"  - {p}" for p in (release.notes or [])[:8])
+    lines = [
+        f"A new version of Handbook, {release.version}, is out."
+        + (f" This server runs {current}." if current else ""),
+        "",
+    ]
+    if urgent:
+        lines += ["It includes a security fix. Please update soon.", ""]
+    if points:
+        lines += ["What's new:", points, ""]
+    if getattr(release, "manual_steps", False):
+        lines += ["This update needs a few steps on your server first; the release notes list them.", ""]
+    lines += [f"Read the notes and update from Handbook:\n{link}"]
+    if getattr(release, "notes_url", None):
+        lines += ["", f"Full release notes: {release.notes_url}"]
+    lines += ["", "You get this once per version because you are a Handbook admin."]
+    _dispatch(to, subject, "\n".join(lines) + "\n", settings)
+
+
+def send_release_email_safe(to: str, *, release, current: str | None, link: str) -> bool:
+    """Never raises; says whether the mail went."""
+    try:
+        send_release_email(to, release=release, current=current, link=link)
+        return True
+    except (ConfigurationError, ProviderError) as exc:
+        logger.warning("Release email to %s failed: %s", to, exc)
+        return False
+
+
 def send_workspace_invite_email(
     to: str,
     link: str,
@@ -283,13 +359,10 @@ def send_workspace_invite_email(
     inviter_email: str | None = None,
     settings: EmailSettings | None = None,
 ) -> None:
-    """Sent when an existing org member is added to someone's personal
-    sub-workspace (Workspace-within-a-Workspace). Membership is already
-    granted in the DB by the time this fires, so this is a courtesy
-    notification with a sign-in shortcut, never a gate: if the link's token
-    expires unused, the person still has access and can sign in the
-    ordinary way from the login page, where the workspace is already
-    waiting in their list."""
+    """Sent when a member is added to someone's space.
+
+    Access is already granted; the link is a shortcut, never a gate.
+    """
     who = f"{inviter_email} added you" if inviter_email else "You've been added"
     body = (
         f'{who} to the "{workspace_name}" workspace.\n\n'
@@ -297,7 +370,14 @@ def send_workspace_invite_email(
         "If this link has expired, just sign in normally from the login "
         "page — the workspace will already be there.\n"
     )
-    _dispatch(to, f'You’ve been added to "{workspace_name}"', body, settings)
+    html_body = _link_email(
+        title=f'{who} to "{workspace_name}"',
+        lead="Sign in to open the space. The link works once and expires shortly.",
+        button="Open the space",
+        link=link,
+        note="If the link has expired, sign in from the login page. The space will already be there.",
+    )
+    _dispatch(to, f'You’ve been added to "{workspace_name}"', body, settings, html_body=html_body)
 
 
 def send_workspace_invite_email_safe(
@@ -323,24 +403,11 @@ def send_scheduler_report_email(
     space_name: str | None = None,
     settings: EmailSettings | None = None,
 ) -> None:
-    """Tell someone their report is ready and link them to it.
+    """Tell someone their report is ready and link to it.
 
-    The report itself is NOT in the mail. It lives in the app (see
-    ``app/schedulers/reports.py``) and this is a notification, for three
-    reasons:
-
-    - A report is a formatted document — prose, an activity list with real
-      links, coverage notes. Plain-text mail flattens all of it, and an HTML
-      mail carrying the whole thing renders differently in every client.
-    - Source links belong beside the activity they came from, laid out on a
-      page. Twenty bare URLs in a mail body is the version nobody reads.
-    - Storing first and mailing second means a delivery failure costs a
-      notification, not the run's work — the report is already readable.
-
-    Deliberately no excerpt of the report text: a two-line preview of a
-    grounded summary is exactly where "several things changed" gets read as
-    the whole answer. Counts and scope are facts; the prose is not summarised
-    a second time.
+    The report stays in the app: mail flattens its layout and links, and a
+    failed send then costs only a notice. No excerpt: a two-line preview of a
+    summary reads as the whole answer.
     """
     where = f" · {space_name}" if space_name else ""
     activity = (
@@ -385,13 +452,10 @@ def send_scheduler_report_email_safe(
     item_count: int,
     space_name: str | None = None,
 ) -> bool:
-    """Worker wrapper: a mail failure must not fail the scheduler run.
+    """Send a report notice; a mail failure must not fail the scheduler run.
 
-    Returns whether the send was accepted, so the caller can record delivery
-    honestly rather than assume it. Swallowing is deliberate: the report is
-    already saved and readable, so a transient mail error costs a
-    notification — while raising would retry the whole run and risk sending
-    the same report twice.
+    Returns whether it was accepted. Swallows errors: raising would retry the
+    run and could send the report twice.
     """
     try:
         send_scheduler_report_email(
@@ -419,7 +483,14 @@ def send_signup_approved_email(
         "Good news — your organization has been approved and is ready.\n\n"
         f"Click to sign in (expires shortly, single use):\n\n{link}\n"
     )
-    _dispatch(to, "Your organization is ready", body, settings)
+    html_body = _link_email(
+        title="Your organization is ready",
+        lead="Your request was approved. Sign in to connect your first tool. The link works once and expires shortly.",
+        button="Sign in",
+        link=link,
+        note="If the link has expired, request a new one from the login page.",
+    )
+    _dispatch(to, "Your organization is ready", body, settings, html_body=html_body)
 
 
 def send_signup_approved_email_safe(to: str, link: str) -> None:
@@ -446,12 +517,8 @@ def send_signup_rejected_email_safe(to: str, reason: str | None = None) -> None:
         logger.warning("Signup-rejected email to %s failed: %s", to, exc)
 
 
-# Inline styles only — most mail clients (Gmail, Outlook, Apple Mail) strip
-# <style> blocks or gradients, so every rule that matters is set directly on
-# the element, and `background-color` is a plain fallback next to the
-# gradient. Colors are the same tokens as frontend/app/globals.css's
-# "Harbor Desk" palette (--accent/--accent-strong for approve,
-# --ink/--ink-muted grays for the summary rows).
+# Inline styles only: most mail clients strip <style> and gradients, so
+# `background-color` backs each gradient. Colors match frontend/app/globals.css.
 _EMAIL_APPROVE_BUTTON_STYLE = (
     "display:block;text-align:center;text-decoration:none;"
     "font-family:-apple-system,'Segoe UI',Arial,sans-serif;font-weight:700;font-size:14px;"
@@ -477,11 +544,10 @@ def send_signup_request_notification_email(
     *,
     settings: EmailSettings | None = None,
 ) -> None:
-    """Sent to the platform owner (``EmailSettings.owner_notification_email``)
-    when a new org-creation request lands in ``org_signup_requests``. Each
-    button opens a confirmation page — clicking it does not itself approve/
-    reject, so a mail client or scanner prefetching the link can't trigger
-    the action (see ``app/api/auth.py``'s GET-then-POST confirm routes)."""
+    """Sent to the platform owner when an org-creation request lands.
+
+    Each button opens a confirmation page, so a prefetching scanner cannot act.
+    """
     body = (
         f"New organization request:\n\n"
         f"  Email:   {email}\n"

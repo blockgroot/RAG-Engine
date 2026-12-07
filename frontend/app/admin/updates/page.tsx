@@ -1,19 +1,17 @@
 "use client";
 
+import { PageLoader } from "@/components/shell/PageLoader";
 /**
  * Admin-only: which Handbook version this copy runs, and what is newer.
  *
- * Cloud is updated by us, so its admins only read what changed. A self-hosted
- * copy offers the update: the button asks the updater container to back up,
- * switch versions and restart, which takes this API down for a minute. The
- * progress poll therefore treats a failed request as "restarting", not as an
- * error, and reloads the page once the updater reports the new version is up.
+ * Self-hosted only offers the update (backup, switch, restart). The API is down
+ * for a minute, so the poll reads a failed request as "restarting".
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { useMe } from "@/lib/useMe";
 import { ApiError, api, type Release, type UpdateInfo, type UpdateProgress } from "@/lib/api";
 
@@ -54,6 +52,7 @@ function ReleaseNotes({ release }: { release: Release }) {
 
 export default function AdminUpdatesPage() {
   const { me, loading } = useMe({ requireAdmin: true });
+  // Cloud has no sidebar link here; its "What's new" chip opens the notes (no update controls).
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [restarting, setRestarting] = useState(false);
@@ -102,9 +101,7 @@ export default function AdminUpdatesPage() {
 
   if (loading || !me) {
     return (
-      <main className="page">
-        <p className="muted">Loading&hellip;</p>
-      </main>
+      <PageLoader />
     );
   }
 
@@ -126,6 +123,11 @@ export default function AdminUpdatesPage() {
   }
 
   const selfhosted = info?.deployment === "selfhosted";
+  // "0.2.1-66-g732955e": a copy run from the source, 66 changes after 0.2.1.
+  const dev = /^(\d+\.\d+\.\d+)-(\d+)-g[0-9a-f]+$/.exec(info?.current ?? "");
+  // "main@0b1c2d3": Cloud built straight from main, known only by its commit.
+  const build = /^main@([0-9a-f]{7,})$/.exec(info?.current ?? "");
+  const shown = dev ? dev[1] : build ? null : info?.current ?? null;
   const latest = info?.newer[0] ?? null;
   const running = progress?.state === "running";
 
@@ -136,16 +138,14 @@ export default function AdminUpdatesPage() {
           eyebrow="Company"
           title="Updates"
           description={
-            selfhosted
+            dev
+              ? "Which version of Handbook this copy runs."
+              : selfhosted
               ? "New versions of Handbook, and updating this server to them."
               : "Handbook Cloud is kept up to date by the Handbook team. Here is what changed."
           }
           meta={
-            info?.current ? (
-              <span className={`studio-chip${latest ? "" : " studio-chip-ok"}`}>
-                {latest ? `Update available: ${latest.version}` : `Up to date: ${info.current}`}
-              </span>
-            ) : null
+            null
           }
         />
 
@@ -176,16 +176,33 @@ export default function AdminUpdatesPage() {
         )}
 
         {info && (
-          <section className="studio-panel stack">
-            <div className="studio-section-head">
-              <h2>{info.current ? `You are on Handbook ${info.current}` : "Version not known"}</h2>
+          <section className="version-card" aria-label="This copy's version">
+            <div className="version-badge" aria-hidden>
+              {build ? "main" : <><span>v</span>{shown ?? "?"}</>}
             </div>
-            {!info.current && (
-              <p className="muted">
-                This copy does not report its version, so new versions cannot be checked.
-              </p>
-            )}
-            {info.current && !latest && <p className="muted">This is the latest version.</p>}
+            <div className="version-copy">
+              <p className="version-label">This copy of Handbook</p>
+              <h2>{build ? "Latest build from main" : shown ? `Handbook ${shown}` : "Version not set"}</h2>
+              {build ? (
+                <p className="version-status is-ok">
+                  Commit {build[1]} · kept current by the Handbook team as changes land
+                </p>
+              ) : dev ? (
+                <p className="version-status is-dev">
+                  {dev[2]} change{dev[2] === "1" ? "" : "s"} after {dev[1]}, not yet released
+                </p>
+              ) : info.current ? (
+                <p className={`version-status ${latest ? "is-new" : "is-ok"}`}>
+                  {latest ? `${latest.version} is available` : "Up to date"}
+                </p>
+              ) : (
+                <p className="muted">
+                  {selfhosted
+                    ? "Set HANDBOOK_VERSION in this server's .env (the installer does this), and new versions will be checked."
+                    : "This server was started without a version, so new versions cannot be checked. It is set when a release is deployed."}
+                </p>
+              )}
+            </div>
           </section>
         )}
 

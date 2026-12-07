@@ -1,6 +1,6 @@
 """The chart query grammar (`app/insights/query.py`).
 
-Step 1 of docs/plans/2026-09-30-open-ended-charts.md: the model may compose a
+Step 1 of git history: docs/plans/2026-09-30-open-ended-charts.md: the model may compose a
 chart -- a measure, a second grouping, a person/state filter -- over one
 registry metric, instead of only picking a finished chart. Pinned here:
 
@@ -63,10 +63,10 @@ def test_the_default_measure_is_the_metrics_own_select():
         assert query.default_measure(metric) == first.name
 
 
-def test_a_protected_metric_admits_no_slicing():
-    """Sentiment: a split multiplies buckets past the floor, a person filter
-    points it at one colleague, and a distinct count is a respondent tally."""
-    metric = registry.get("sentiment_by_theme")
+def test_a_protected_metric_admits_no_slicing(protected_metric):
+    """A split multiplies buckets past the floor, a person filter points it at
+    one colleague, and a distinct count is a respondent tally."""
+    metric = protected_metric
     assert query.is_protected(metric)
     assert list(query.measures_for(metric)) == ["count"]
     assert query.split_dims(metric) == ()
@@ -112,9 +112,9 @@ def test_validate_refuses_rather_than_corrects():
                    filters=(("actor", "sana"),))
 
 
-def test_store_revalidates_so_no_call_site_can_bypass_the_grammar():
+def test_store_revalidates_so_no_call_site_can_bypass_the_grammar(protected_metric):
     with pytest.raises(ValueError):
-        store.run_metric("sentiment_by_theme", org_id=str(uuid.uuid4()),
+        store.run_metric(protected_metric.key, org_id=str(uuid.uuid4()),
                          workspace_id=None, period="month",
                          group_by="subject", split_by="state")
     with pytest.raises(ValueError):
@@ -161,24 +161,17 @@ def test_a_misplaced_split_outside_the_dims_is_still_refused():
     assert intent.kind == "refuse"
 
 
-def test_the_catalogue_offers_slots_only_where_they_apply():
+def test_the_catalogue_offers_slots_only_where_they_apply(protected_metric):
     llm = FakeLLM(json.dumps({"intent": "qa"}))
-    resolve.classify_question("chart sentiment", providers=["forms", "github"],
+    resolve.classify_question("chart responses", providers=["survey", "github"],
                               llm=llm, fail_open=False)
     prompt = llm.prompts[0]
-    sentiment = next(l for l in prompt.splitlines() if l.startswith("- sentiment_by_theme"))
+    sentiment = next(l for l in prompt.splitlines() if l.startswith("- test_protected"))
     assert "measure:" not in sentiment and "split_by:" not in sentiment
     assert "filters:" not in sentiment
     merged = next(l for l in prompt.splitlines() if l.startswith("- prs_merged"))
     assert "measure: count," in merged and "people, subjects" in merged
     assert "split_by: actor, subject" in merged
-
-
-def test_patching_away_the_grouping_drops_the_split():
-    spec = ChartSpec(metric="prs_merged", group_by="actor", period="month",
-                     chart="bar", split_by="subject")
-    assert resolve.patch_spec(spec, group_by=None).split_by is None
-    assert resolve.patch_spec(spec, group_by="subject").split_by is None
 
 
 def test_a_spec_survives_the_agent_graph_state_focus_included():

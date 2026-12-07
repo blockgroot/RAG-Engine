@@ -1,10 +1,11 @@
 "use client";
 
+import { PageLoader } from "@/components/shell/PageLoader";
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { AnswerText } from "@/components/AnswerText";
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
+import { useRouter } from "next/navigation";
+import { AnswerText } from "@/components/chat/AnswerText";
+import { AppShell } from "@/components/shell/AppShell";
 import { useMe } from "@/lib/useMe";
 import { api, ReportDetail } from "@/lib/api";
 
@@ -14,9 +15,7 @@ const FREQUENCY_LABEL: Record<string, string> = {
   monthly: "Monthly",
 };
 
-/** How to name the window this report covers. "Week of 18 August" reads
- *  naturally; "Week of" on a one-day window did not, which is what the old
- *  weekly-or-else-Period ternary produced for a daily report. */
+/** Names the report's window ("Week of 18 August" only for a week). */
 const WINDOW_NOUN: Record<string, string> = {
   daily: "",
   weekly: "Week of",
@@ -29,11 +28,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   linear: "Linear",
 };
 
-/**
- * "Mon 18 – Mon 25 Aug" — the window the report covers, not when it was sent.
- * Weekday included because "which week was this?" is the question a reader
- * actually has, and a bare date makes them count.
- */
+/** "Mon 18 – Mon 25 Aug": the window covered, not when it was sent. */
 function windowLabel(start: string, end: string): string {
   const from = new Date(start);
   const to = new Date(end);
@@ -74,11 +69,77 @@ function isWebUrl(url: string | null | undefined): url is string {
   return !!url && /^https?:\/\//i.test(url);
 }
 
+/** One activity item as who / where / when / what; strips the Slack chunk
+ *  header the meta already repeats. */
+function tidyItem(item: { summary: string; meta?: string | null }) {
+  const meta = item.meta || "";
+  const cut = meta.lastIndexOf(" · ");
+  const when = cut >= 0 ? meta.slice(cut + 3) : "";
+  let where = cut >= 0 ? meta.slice(0, cut) : meta;
+  let who = "";
+  let text = item.summary;
+  const slack = /^Channel:\s*(#[\w.-]+)\s*(?:\[\d{1,2}:\d{2}\])?\s*([^:\n]{1,60}):\s*([\s\S]*)$/.exec(text);
+  if (slack) {
+    [, where, who, text] = slack;
+  }
+  text = text.replace(/\*+/g, "").replace(/\s+/g, " ").trim().replace(/^(?:\d+\.|[•\-–])\s+/, "");
+  return { who, where, when, text };
+}
+
+const ITEMS_SHOWN = 6;
+
+type Run = { id: string; created_at: string };
+
+/** "26 Nov 2026": a run's date in the list. */
+function runLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Previous / a date list of every run / Next. The list is a native select:
+ *  it scrolls and works by keyboard on its own. Hidden for a schedule's only run. */
+function RunNav({ id, runs, truncated }: { id: string; runs: Run[]; truncated: boolean }) {
+  const router = useRouter();
+  const at = runs.findIndex((r) => r.id === id);
+  if (runs.length < 2 || at < 0) return null;
+  const older = runs[at + 1];
+  const newer = runs[at - 1];
+  return (
+    <nav className="report-runs" aria-label="Other runs of this report">
+      {older ? (
+        <Link href={`/schedulers/reports/${older.id}`}>← Previous</Link>
+      ) : (
+        <span aria-disabled>← Previous</span>
+      )}
+      <select
+        className="input"
+        aria-label="Go to another run"
+        value={id}
+        onChange={(e) => router.push(`/schedulers/reports/${e.target.value}`)}
+      >
+        {runs.map((r, i) => (
+          <option key={r.id} value={r.id}>
+            {runLabel(r.created_at)}
+            {i === 0 ? " (latest)" : ""}
+          </option>
+        ))}
+        {truncated && <option disabled>Older runs not listed</option>}
+      </select>
+      {newer ? (
+        <Link href={`/schedulers/reports/${newer.id}`}>Next →</Link>
+      ) : (
+        <span aria-disabled>Next →</span>
+      )}
+    </nav>
+  );
+}
+
 export default function ReportPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { me, loading } = useMe();
   const [report, setReport] = useState<ReportDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [allItems, setAllItems] = useState(false);
+  const [runs, setRuns] = useState<{ runs: Run[]; truncated: boolean }>({ runs: [], truncated: false });
 
   useEffect(() => {
     if (!me) return;
@@ -92,11 +153,15 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
       );
   }, [me, id]);
 
+  // Apart from the report: a failure here only hides the bar.
+  useEffect(() => {
+    if (!me) return;
+    api.listReportRuns(id).then(setRuns).catch(() => setRuns({ runs: [], truncated: false }));
+  }, [me, id]);
+
   if (loading || !me) {
     return (
-      <main className="page">
-        <p className="muted">Loading…</p>
-      </main>
+      <PageLoader />
     );
   }
 
@@ -132,40 +197,41 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
       {/* page-wide, like every other studio page: `.page` is 640px, which
           squeezes the studio header's art column. The prose keeps its own
           68ch measure via .report-body, so the wider shell costs nothing. */}
-      <main className="page-wide studio-page stack">
-        <PageHeader
-          eyebrow={`${report.frequency} report`}
-          title={report.title}
-          description={`${WINDOW_NOUN[report.frequency] ?? "Period"} ${windowLabel(
-            report.window_start,
-            report.window_end
-          )} · generated ${sentLabel(report.created_at)}`}
-          scene="reports"
-          meta={
-            <>
+      <main className="reports-page">
+        <Link href="/schedulers" className="space-back">
+          ← All reports
+        </Link>
+        <header className="space-hero">
+          <div className="space-hero-copy">
+            <span className="ask-scope">
+              <span className="ask-scope-dot" aria-hidden />
+              {FREQUENCY_LABEL[report.frequency] ?? report.frequency} report
+            </span>
+            <h1>{report.title}</h1>
+            <p className="ask-hello-copy">
+              {`${WINDOW_NOUN[report.frequency] ?? "Period"} ${windowLabel(
+                report.window_start,
+                report.window_end
+              )} · generated ${sentLabel(report.created_at)}`}
+            </p>
+            <div className="space-hero-chips">
               <span className="studio-chip">{provider}</span>
               <span className="studio-chip">{report.space_name ?? "Company-wide"}</span>
-              <span className="studio-chip">
-                {FREQUENCY_LABEL[report.frequency] ?? report.frequency}
-              </span>
               {report.item_count > 0 ? (
-                <span className="studio-chip">
+                <span className="studio-chip studio-chip-ok">
                   {report.item_count} item{report.item_count === 1 ? "" : "s"}
                 </span>
               ) : (
                 <span className="studio-chip">Quiet period</span>
               )}
-            </>
-          }
-        />
+            </div>
+            <RunNav id={id} runs={runs.runs} truncated={runs.truncated} />
+          </div>
+        </header>
 
         <section className="studio-panel report-body" aria-label="Report">
-          <div className="studio-panel-glow" aria-hidden />
           {report.item_count === 0 ? (
-            // A quiet period is a RESULT, not an error, and the fixed note on
-            // its own read like something had gone wrong. Saying what was
-            // looked at and over which dates is what makes it trustworthy —
-            // and no model is asked to write any of it.
+            // A quiet period is a RESULT: say what was read and when (no model).
             <div className="report-quiet">
               <h2>Nothing happened in this period</h2>
               <p className="muted">
@@ -207,39 +273,42 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
               </p>
             </div>
             <ul className="report-items">
-              {report.items.map((item, i) => {
-                // meta above, content below: the eye lands on what happened,
-                // and the attribution is there when it is wanted. Content is
-                // clamped to two lines — one long Slack post used to fill a
-                // screen and bury every item after it — with the full text in
-                // title= so nothing is unreachable.
+              {(allItems ? report.items : report.items.slice(0, ITEMS_SHOWN)).map((item, i) => {
+                const { who, where, when, text } = tidyItem(item);
                 const body = (
                   <>
-                    {item.meta && <span className="report-item-meta">{item.meta}</span>}
-                    <span className="report-item-text">{item.summary}</span>
+                    <span className="report-item-avatar" aria-hidden>
+                      {(who || where.replace(/^#/, "") || "•").charAt(0).toUpperCase()}
+                    </span>
+                    <span className="report-item-meta">
+                      {who && <b>{who}</b>}
+                      {where && <span className="report-item-where">{where}</span>}
+                      {when && <span className="report-item-when">{when}</span>}
+                    </span>
+                    <span className="report-item-text">{text}</span>
                   </>
                 );
                 return (
                   <li key={`${i}-${item.summary}`}>
                     {isWebUrl(item.url) ? (
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        title={item.summary}
-                      >
+                      <a href={item.url} target="_blank" rel="noreferrer noopener" title={text}>
                         {body}
                         <span className="report-item-go" aria-hidden>
                           ↗
                         </span>
                       </a>
                     ) : (
-                      <div title={item.summary}>{body}</div>
+                      <div title={text}>{body}</div>
                     )}
                   </li>
                 );
               })}
             </ul>
+            {report.items.length > ITEMS_SHOWN && (
+              <button className="report-items-more" type="button" onClick={() => setAllItems((v) => !v)}>
+                {allItems ? "Show fewer" : `Show all ${report.items.length}`}
+              </button>
+            )}
           </section>
         )}
 

@@ -39,24 +39,28 @@ BENCH = Path(os.getenv("BENCH_DIR", "evaluation/reports/bench1"))
 # after Gemini v1 failed its rule-5 check and v2 still picked the wrong answers
 # as made up (see review.py and notes.md). Gemini v1 remains only where Claude
 # did not review: runs 2-3 of the repeat questions, used for run-to-run spread.
-REVIEW_DIRS = [BENCH / "reviews", BENCH / "reviews_claude"]  # later wins
+# Later benchmarks name their runs and grade folder (BENCH_SYSTEMS, BENCH_REVIEW_DIRS):
+# the LAST folder is the trusted grader for run 1; earlier ones grade runs 2-3 only.
+REVIEW_DIRS = [BENCH / d for d in os.getenv("BENCH_REVIEW_DIRS", "reviews,reviews_claude").split(",")]
 
 
 def load_reviews(system: str) -> dict:
-    """Run 1 is graded by Claude only: an answer Claude did not grade stays
-    unreviewed rather than falling back to Gemini, so the quality figures never
-    mix the two reviewers. Gemini v1 grades only runs 2-3."""
+    """Run 1 is graded by the trusted (last) reviewer only: an answer it did not
+    grade stays unreviewed rather than falling back to another reviewer, so the
+    quality figures never mix two graders."""
     out = {}
     for d in REVIEW_DIRS:
         for r in load_jsonl(d / f"{system}.jsonl"):
-            if r.get("verdict") and (d.name == "reviews_claude" or r["run"] != 1):
+            if r.get("verdict") and (d == REVIEW_DIRS[-1] or r["run"] != 1):
                 out[(r["question_id"], r["run"])] = r
     return out
-SYSTEMS = ("handbook", "onyx", "basic")
-LABELS = {"handbook": "Handbook (core mode)", "onyx": "Onyx v4.8.4", "basic": "Basic search, top 10 (reference)"}
+SYSTEMS = tuple(os.getenv("BENCH_SYSTEMS", "handbook,onyx,basic").split(","))
+LABELS = {s: s for s in SYSTEMS} | {"handbook": "Handbook (core mode)", "onyx": "Onyx v4.8.4",
+                                    "basic": "Basic search, top 10 (reference)"}
+HAS_ONYX = any(s.startswith("onyx") for s in SYSTEMS)
 BREADTH = {"completeness", "high_level"}
-# Published price of the answer model (OpenRouter, nemotron-3-super-120b-a12b), $ per 1M tokens.
-PRICE_IN, PRICE_OUT = 0.09, 0.45
+# Published price of the answer model, $ per 1M tokens (default: Benchmark 1's nemotron-3-super-120b-a12b).
+PRICE_IN, PRICE_OUT = float(os.getenv("BENCH_PRICE_IN", "0.09")), float(os.getenv("BENCH_PRICE_OUT", "0.45"))
 WINS = ("correct", "honest_idk")
 RUNAWAY_TOKENS = 100_000
 
@@ -177,19 +181,22 @@ def main() -> None:
 
     run1 = {s: metrics([r for r in by_system[s] if r["run"] == 1]) for s in SYSTEMS}
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    reviewer = "Claude (Anthropic) for every test answer of run 1; Gemini 3.1 Flash-Lite for runs 2-3"
+    reviewer = os.getenv("BENCH_REVIEWER",
+                         "Claude (Anthropic) for every test answer of run 1; Gemini 3.1 Flash-Lite for runs 2-3")
+    has_reruns = any(r["run"] > 1 for s in SYSTEMS for r in by_system[s])
     n_test = sum(1 for q in manifest["questions"] if q["split"] == "test")
     head = "| | " + " | ".join(LABELS[s] for s in SYSTEMS) + " |\n| --- | " + " | ".join("---" for _ in SYSTEMS) + " |"
 
-    L = ["# Benchmark 1: Token use and context management, Handbook vs Onyx\n"]
+    L = [f"# {os.getenv('BENCH_TITLE', 'Benchmark 1: Token use and context management, Handbook vs Onyx')}\n"]
     L.append(f"> **Pilot, not the full benchmark.** {len(manifest['questions'])} EnterpriseRAG-Bench questions "
              f"({len(manifest['questions']) - n_test} dev / {n_test} test, all 10 types) over "
              f"{len(manifest['gold_doc_ids']) + len(manifest['noise_doc_ids'])} documents "
              f"({len(manifest['gold_doc_ids'])} gold + {len(manifest['noise_doc_ids'])} noise; the real corpus has "
              "~507,000). Less noise makes search easier, so accuracy here is higher than the full benchmark would "
-             "show. Tokens are measured exactly, from the provider's own usage field, by one proxy both systems call.\n")
-    L.append(f"Generated {date.today()} · Handbook commit `{commit}` · Onyx `v4.8.4` · answer model "
-             f"`{os.getenv('BENCH_MODEL')}` (both systems, through the proxy) · reviewers: {reviewer}\n")
+             "show. Tokens are measured exactly, from the provider's own usage field, by one proxy "
+             + ("both systems call.\n" if HAS_ONYX else "the system calls.\n"))
+    L.append(f"Generated {date.today()} · Handbook commit `{commit}`{' · Onyx `v4.8.4`' if HAS_ONYX else ''} · answer model "
+             f"`{os.getenv('BENCH_REPORT_MODEL') or os.getenv('BENCH_MODEL')}` ({'both systems, ' if HAS_ONYX else ''}through the proxy) · reviewers: {reviewer}\n")
 
     L.append(f"## Main result (test split, {n_test} questions, run 1)\n")
     L.append(head)
@@ -231,7 +238,13 @@ def main() -> None:
     L.append("| Failed LLM calls / errored questions / unreviewed | " + " | ".join(
         f"{run1[s]['failed_calls']} / {run1[s]['errors']} / {run1[s]['unreviewed']}" for s in SYSTEMS) + " |")
     L.append("")
-    L.append("¹ All LLM tokens (answer path + background) ÷ wins. ² At the answer model's published price, "
+    if not HAS_ONYX:
+        L.append("¹ All LLM tokens (answer path + background) ÷ wins. ² At the answer model's published price, "
+                 f"${PRICE_IN} / ${PRICE_OUT} per 1M input / output tokens. ³ Rate-limit waits removed; Handbook "
+                 "streams only an already-decided answer, so its first word is the end of the pipeline. "
+                 "⁴⁵⁶ Onyx-only rows. ⁷ Handbook sends everything it retrieves to the model, so both recall rows match.\n")
+    else:
+        L.append("¹ All LLM tokens (answer path + background) ÷ wins. ² At the answer model's published price, "
              f"${PRICE_IN} / ${PRICE_OUT} per 1M input / output tokens; the run itself used a free tier. "
              "³ Free-tier rate-limit waits removed. Handbook streams only an already-decided answer, so its first "
              "word is the end of the pipeline; Onyx's is the first token of its answer call. "
@@ -266,6 +279,12 @@ def main() -> None:
             L.append(f"| {label} | " + " | ".join(fmt(same[s][key], f) for s in SYSTEMS) + " |")
         L.append("")
 
+    if has_reruns:
+        _rerun_section(L, head, by_system, repeat_ids)
+    _tail(L, head, by_system, questions, repeat_ids)
+
+
+def _rerun_section(L, head, by_system, repeat_ids) -> None:
     L.append(f"## Run-to-run variation ({len(repeat_ids)} repeat test questions, 3 runs)\n")
     L.append(head)
     rep = {}
@@ -295,6 +314,8 @@ def main() -> None:
     L.append("Run 1 is graded by Claude; runs 2-3 by Gemini 3.1 Flash-Lite (v1), whose made-up calls proved unreliable "
              "(see notes). Read the made-up row and the same-bucket row here as rough; the token row is exact.\n")
 
+
+def _tail(L, head, by_system, questions, repeat_ids) -> None:
     L.append("## By question type (test split, run 1)\n")
     L.append("| Type | " + " | ".join(f"Win % {LABELS[s]}" for s in SYSTEMS) + " | " +
              " | ".join(f"Tokens/q {LABELS[s]}" for s in SYSTEMS) + " |")
@@ -325,7 +346,15 @@ def main() -> None:
         L.append("")
 
     L.append("## How this was run, and where it departs from benchmarks.md\n")
-    L.append("- Same answer model, same documents, same questions for both systems (rules 1, 2). Nothing was tuned "
+    if not HAS_ONYX:
+        L.append("- Handbook only. Run settings are in `run.sh` in this folder; the summary is `RESULTS.md`.\n"
+                 "- One run per question, one reviewer call per answer (correctness, facts and groundedness "
+                 "together), graded against the exact input the answer model received (proxy). `handcheck.csv` "
+                 "holds a 10% sample for a person to check.\n"
+                 "- Scores use our own review prompt, so they are not comparable with the public "
+                 "EnterpriseRAG-Bench leaderboard.\n")
+    else:
+        L.append("- Same answer model, same documents, same questions for both systems (rules 1, 2). Nothing was tuned "
              "on the test split (rule 3).\n"
              f"- **Rule 4, partly:** 3 runs on {len(repeat_ids)} test questions (5 per type), 1 run on the rest.\n"
              "- **Rule 5, partly:** one reviewer call per answer (correctness, facts and groundedness together), not "

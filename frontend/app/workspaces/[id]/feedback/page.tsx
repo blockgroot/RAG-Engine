@@ -1,11 +1,12 @@
 "use client";
 
+import { PageLoader } from "@/components/shell/PageLoader";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
-import { AppShell } from "@/components/AppShell";
-import { GapTopics } from "@/components/GapTopics";
-import { PageHeader } from "@/components/PageHeader";
+import { AppShell } from "@/components/shell/AppShell";
+import { GapTopics } from "@/components/admin/GapTopics";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { api } from "@/lib/api";
 import { useMe } from "@/lib/useMe";
 
@@ -25,9 +26,7 @@ export default function SpaceFeedbackPage() {
 
   if (loading || !me) {
     return (
-      <main className="page">
-        <p className="muted">Loading…</p>
-      </main>
+      <PageLoader />
     );
   }
 
@@ -38,7 +37,6 @@ export default function SpaceFeedbackPage() {
           eyebrow={name ? `Space · ${name}` : "Space"}
           title="What we couldn’t answer"
           description="Topics this space's members asked about and couldn't get answered, or got an answer they marked wrong. Each is a document worth adding to the space."
-          scene="spaces"
         />
         <GapTopics workspaceId={workspaceId} />
       </main>

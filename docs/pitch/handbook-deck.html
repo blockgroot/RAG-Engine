@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handbook Deck</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* Colours from frontend/app/globals.css and the app icon. */
+:root {
+  --bg: #f7f9fa; --white: #fff; --line: #e4e7ec; --soft: #eef2f5;
+  --ink: #101828; --muted: #5b6575;
+  --teal: #0f766e; --teal-dark: #0d5c56; --teal-soft: #e3f6f3;
+  --deep: #10201e; --lime: #d8f36b; --amber: #b54708; --amber-soft: #fff6e5;
+  --notion: #37352f; --drive: #1a73e8; --slack: #e01e5a; --linear: #5e6ad2; --github: #24292f;
+  --font: "Plus Jakarta Sans", "Avenir Next", "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #0b1514; font-family: var(--font); color: var(--ink); }
+body { overflow: hidden; }
+.deck { position: fixed; inset: 0; display: grid; place-items: center; }
+
+/* Every slide: 1280x720, same margins, same header position. */
+.slide { position: absolute; width: 1280px; height: 720px; padding: 64px 88px; background: var(--bg);
+  display: none; flex-direction: column; transform-origin: center; overflow: hidden; }
+.slide.on { display: flex; }
+.slide.dark { background: linear-gradient(135deg, var(--deep) 0%, #0f3f3a 60%, var(--teal) 100%); color: #f4fff8; }
+
+.label { font-size: 15px; font-weight: 700; color: var(--teal); letter-spacing: .02em; margin-bottom: 14px; }
+.dark .label { color: var(--lime); }
+h1 { font-size: 68px; line-height: 1.05; letter-spacing: -.03em; margin: 0; font-weight: 800; }
+h2 { font-size: 46px; line-height: 1.1; letter-spacing: -.025em; margin: 0; font-weight: 800; max-width: 1000px; }
+.lead { font-size: 24px; line-height: 1.45; color: var(--muted); margin: 18px 0 0; max-width: 900px; }
+.dark .lead { color: rgba(244,255,248,.8); }
+.note { font-size: 13px; color: var(--muted); margin-top: auto; }
+.dark .note { color: rgba(244,255,248,.55); }
+.teal { color: var(--teal); }
+.brand { position: absolute; right: 88px; top: 64px; display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 16px; color: var(--muted); }
+.brand i { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, var(--deep), var(--teal)); }
+.dark .brand { color: #f4fff8; }
+
+/* Split layout: words left, picture right. Used by persona and every feature slide. */
+.split { display: grid; grid-template-columns: 1fr 1.05fr; gap: 64px; align-items: center; flex: 1; }
+.split p.body { font-size: 22px; line-height: 1.5; color: var(--muted); margin: 20px 0 0; }
+.moment { margin-top: 28px; padding: 16px 20px; border-left: 4px solid var(--teal); background: var(--teal-soft); border-radius: 0 12px 12px 0; font-size: 18px; line-height: 1.45; }
+.moment b { color: var(--teal-dark); }
+.num { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--teal); color: #fff; font-weight: 800; font-size: 20px; margin-bottom: 18px; }
+
+/* The one "screen" picture style. */
+.screen { background: var(--white); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 50px -30px rgba(15,118,110,.45), 0 2px 6px rgba(16,24,40,.05); overflow: hidden; }
+.screen .bar { padding: 12px 20px; border-bottom: 1px solid var(--line); font-size: 14px; font-weight: 600; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.screen .bar::before { content: "● ● ●"; letter-spacing: 2px; color: var(--line); font-size: 11px; }
+.screen .in { padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; }
+.ask { align-self: flex-end; max-width: 88%; background: var(--teal); color: #fff; padding: 12px 16px; border-radius: 16px 16px 4px 16px; font-size: 17px; line-height: 1.4; }
+.ans { font-size: 17px; line-height: 1.55; }
+.src { border-top: 1px solid var(--line); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; font-size: 15px; color: var(--muted); }
+.src span { display: flex; align-items: center; gap: 10px; }
+.src span::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+.warn { background: var(--amber-soft); color: var(--amber); border-radius: 10px; padding: 12px 14px; font-size: 15px; line-height: 1.4; }
+.btns { display: flex; gap: 10px; } .btns span { padding: 9px 18px; border-radius: 10px; font-size: 15px; font-weight: 700; background: var(--soft); }
+.btns span:first-child { background: var(--teal); color: #fff; }
+
+/* Cover slide */
+.cover { justify-content: center; }
+.cover-logo { position: absolute; left: 88px; top: 64px; display: flex; align-items: center; gap: 14px; font-size: 24px; font-weight: 800; letter-spacing: -.01em; }
+.cover-logo .mark { width: 48px; height: 48px; }
+.cover-body { max-width: 760px; position: relative; z-index: 1; }
+.cover h1 { font-size: 54px; line-height: 1.12; letter-spacing: -.025em; }
+.cover .lead { font-size: 24px; margin-top: 24px; color: var(--lime); font-weight: 600; }
+.cover-ring { position: absolute; right: -90px; top: 50%; width: 520px; height: 520px; transform: translateY(-50%); }
+
+/* Soft background slides + problem slide */
+.slide.soft { background: #e8efed; }
+.brand .mark-sm { width: 26px; height: 26px; }
+.brand { color: var(--ink); font-size: 17px; gap: 10px; }
+.h-md { font-size: 40px; }
+.prob { display: grid; grid-template-columns: .85fr 1.15fr; gap: 24px; margin-top: 32px; flex: 1; min-height: 0; }
+.pcard { background: #fff; border-radius: 20px; padding: 28px 32px; box-shadow: 0 1px 2px rgba(16,24,40,.05), 0 16px 32px -24px rgba(16,24,40,.25); display: flex; flex-direction: column; }
+.pcard .k { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.pcard p { font-size: 20px; line-height: 1.45; color: var(--ink); margin: 12px 0 0; }
+.big-stat { font-size: 60px; font-weight: 800; letter-spacing: -.04em; color: var(--ink); margin-top: 20px; line-height: 1; }
+.big-stat small { font-size: 26px; letter-spacing: -.01em; color: var(--ink); }
+.cite { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; color: var(--muted); }
+.scatter { position: relative; height: 290px; margin-top: 12px; }
+.wires { position: absolute; inset: 0; width: 100%; height: 100%; }
+.qpill { position: absolute; left: 282px; top: 118px; transform: translate(-50%,-50%); background: #fff; color: var(--ink); font-size: 15px; font-weight: 600; padding: 10px 16px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--border-q, #d0d5dd); box-shadow: 0 8px 20px -12px rgba(16,24,40,.35); }
+.tool { position: absolute; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.tool .tile { width: 60px; height: 60px; border-radius: 16px; background: #fff; border: 1px solid var(--line); display: grid; place-items: center; box-shadow: 0 6px 14px -10px rgba(16,24,40,.35); }
+.tool .tile img, .tool .tile svg { width: 34px; height: 34px; }
+.tool span { font-size: 13px; font-weight: 700; white-space: nowrap; color: var(--ink); }
+
+.week { display: grid; grid-template-columns: repeat(5,1fr); gap: 8px; margin-top: auto; }
+.week div { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.week i { display: block; width: 100%; height: 46px; border-radius: 10px; background: var(--soft); }
+.week span { font-size: 13px; font-weight: 600; color: var(--muted); }
+.week .lost i { background: repeating-linear-gradient(135deg, #ff8c75 0 8px, #ffa48f 8px 16px); }
+.week .lost span { color: #c4462d; font-weight: 800; }
+.hunt { list-style: none; margin: 28px 0 0; padding: 0; display: flex; flex-direction: column; gap: 28px; }
+.hunt li { display: grid; grid-template-columns: 30px 1fr auto; gap: 14px; align-items: start; }
+.hunt .n { width: 30px; height: 30px; border-radius: 50%; background: var(--soft); display: grid; place-items: center; font-weight: 800; font-size: 14px; color: var(--muted); }
+.hunt b { display: block; font-size: 18px; } .hunt small { display: block; font-size: 15px; color: var(--muted); margin-top: 2px; }
+.hunt em { font-style: normal; font-weight: 700; font-size: 16px; color: var(--muted); padding-top: 3px; }
+.hunt-total { margin-top: auto; display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid var(--line); padding-top: 16px; }
+.hunt-total span { font-size: 16px; font-weight: 700; color: var(--muted); } .hunt-total strong { font-size: 32px; font-weight: 800; color: #c4462d; letter-spacing: -.02em; }
+.pcard p.hunt-note { font-size: 15px; color: var(--muted); margin-top: 8px; }
+/* Day table */
+.day { margin-top: 36px; border-collapse: collapse; width: 100%; font-size: 21px; }
+.day th { text-align: left; font-size: 15px; font-weight: 700; color: var(--muted); padding: 0 16px 12px; border-bottom: 2px solid var(--line); }
+.day td { padding: 15px 16px; border-bottom: 1px solid var(--line); }
+.day td:first-child { color: var(--muted); width: 90px; font-variant-numeric: tabular-nums; }
+.day .b { color: var(--muted); width: 190px; text-align: right; } .day .a { color: var(--teal); font-weight: 800; width: 190px; text-align: right; }
+.day th.r { text-align: right; }
+.day tr.total td { border: 0; padding-top: 20px; font-weight: 800; font-size: 26px; } .day tr.total .b { color: var(--ink); }
+
+/* Big numbers */
+.stat { font-size: 150px; font-weight: 800; letter-spacing: -.05em; line-height: 1; color: var(--teal); }
+.cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 48px; }
+.cols > div { border-top: 3px solid var(--line); padding-top: 20px; }
+.cols > div.hi { border-color: var(--teal); }
+.cols .k { font-size: 17px; font-weight: 700; color: var(--muted); }
+.cols .v { font-size: 46px; font-weight: 800; letter-spacing: -.03em; margin-top: 10px; }
+.cols .hi .v { color: var(--teal); }
+.cols p { font-size: 18px; color: var(--muted); margin: 10px 0 0; line-height: 1.45; }
+
+.tools { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 44px; }
+.tools span { display: inline-flex; align-items: center; gap: 10px; padding: 10px 18px; border-radius: 999px; background: var(--white); border: 1px solid var(--line); font-size: 18px; font-weight: 600; color: var(--ink); }
+.tools span::before { content: ""; width: 12px; height: 12px; border-radius: 4px; background: var(--c); }
+
+.nav { position: fixed; bottom: 16px; right: 18px; display: flex; gap: 6px; align-items: center; padding: 5px; border-radius: 12px; background: rgba(255,255,255,.95); box-shadow: 0 4px 16px rgba(0,0,0,.25); font-size: 13px; font-weight: 700; color: #101828; z-index: 5; }
+.nav button { background: #eef2f5; color: #101828; border: 0; border-radius: 8px; width: 30px; height: 28px; cursor: pointer; font-size: 15px; }
+.nav button:focus-visible { outline: 2px solid var(--lime); }
+@media print {
+  @page { size: 1280px 720px; margin: 0; }
+  html, body { overflow: visible; height: auto; background: none; }
+  .deck { position: static; display: block; }
+  .slide { display: flex !important; position: relative; transform: none !important; break-after: page; }
+  .nav { display: none; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<main class="deck">
+
+<!-- 1 -->
+<section class="slide dark cover">
+  <div class="cover-logo"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbt)" stroke="rgba(244,255,248,.35)" stroke-width="2"/><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg><span>Handbook</span></div>
+  <div class="cover-body">
+    <h1>Ask a question.<br>Get the answer from your company's own tools.</h1>
+    <p class="lead">Every answer shows where it came from.</p>
+  </div>
+  <svg class="cover-ring" viewBox="0 0 400 400" aria-hidden="true"><circle cx="200" cy="200" r="190" fill="none" stroke="#d8f36b" stroke-opacity=".14" stroke-width="2"/><circle cx="200" cy="200" r="130" fill="none" stroke="#d8f36b" stroke-opacity=".08" stroke-width="2"/></svg>
+</section>
+
+<!-- 2 -->
+<section class="slide soft">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="label">The problem</div>
+  <h2 class="h-md">Finding information at work takes too long.</h2>
+  <div class="prob">
+    <div class="pcard">
+      <div class="k">Answering one question today</div>
+      <ol class="hunt">
+        <li><span class="n">1</span><div><b>Search Notion</b><small>Finds 3 pages. Which one is current?</small></div><em>5 min</em></li>
+        <li><span class="n">2</span><div><b>Check Google Drive</b><small>Finds an older PDF. Still not sure.</small></div><em>5 min</em></li>
+        <li><span class="n">3</span><div><b>Ask on Slack</b><small>Waits for a colleague to reply.</small></div><em>15 min</em></li>
+      </ol>
+      <div class="hunt-total"><span>One answer</span><strong>25 min</strong></div>
+      <p class="hunt-note">A few questions like this a day adds up to about <b>one day a week</b>, per person.</p>
+    </div>
+    <div class="pcard">
+      <div class="k">Why it happens</div>
+      <div class="scatter">
+        <svg class="wires" viewBox="0 0 564 290"><g stroke="#c3ccd5" stroke-width="1.6" stroke-dasharray="5 6"><line x1="282" y1="118" x2="50" y2="36"/><line x1="282" y1="118" x2="50" y2="226"/><line x1="282" y1="118" x2="514" y2="36"/><line x1="282" y1="118" x2="514" y2="226"/><line x1="282" y1="118" x2="282" y2="244"/></g></svg>
+        <div class="qpill">"Where's our leave policy?"</div>
+        <div class="tool" style="left:20px;top:6px"><div class="tile"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAIAAABMXPacAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAARGVYSWZNTQAqAAAACAABh2kABAAAAAEAAAAaAAAAAAADoAEAAwAAAAEAAQAAoAIABAAAAAEAAACAoAMABAAAAAEAAACAAAAAAEiOBHcAAAHLaVRYdFhNTDpjb20uYWRvYmUueG1wAAAAAAA8eDp4bXBtZXRhIHhtbG5zOng9ImFkb2JlOm5zOm1ldGEvIiB4OnhtcHRrPSJYTVAgQ29yZSA2LjAuMCI+CiAgIDxyZGY6UkRGIHhtbG5zOnJkZj0iaHR0cDovL3d3dy53My5vcmcvMTk5OS8wMi8yMi1yZGYtc3ludGF4LW5zIyI+CiAgICAgIDxyZGY6RGVzY3JpcHRpb24gcmRmOmFib3V0PSIiCiAgICAgICAgICAgIHhtbG5zOmV4aWY9Imh0dHA6Ly9ucy5hZG9iZS5jb20vZXhpZi8xLjAvIj4KICAgICAgICAgPGV4aWY6Q29sb3JTcGFjZT4xPC9leGlmOkNvbG9yU3BhY2U+CiAgICAgICAgIDxleGlmOlBpeGVsWERpbWVuc2lvbj40NDc8L2V4aWY6UGl4ZWxYRGltZW5zaW9uPgogICAgICAgICA8ZXhpZjpQaXhlbFlEaW1lbnNpb24+NDQ3PC9leGlmOlBpeGVsWURpbWVuc2lvbj4KICAgICAgPC9yZGY6RGVzY3JpcHRpb24+CiAgIDwvcmRmOlJERj4KPC94OnhtcG1ldGE+Cmbdny4AABBpSURBVHgB7d1lzB1VGgfwFooV22VZvLgGWCS4a7GgwS0USYAEd4JDkeAeNMUDH4AECMGahQ9I0FAIhBb3RYpsgUX31/ck0zfvvXfszp2Ze3vPh8mZ4+f/PMee58wzw//6669hfVcdAjNUV3W/5qkI9AlQMR/0CdAnQMUIVFx9fwT0CVAxAhVXP6Li+kus/n8D7r8DjvePP/5Q+YgRI+aee+75559/5plnLrEt06rqegL89ttvv//++y+//PLDDz/AdsqUKd9+++1XX331448/8vxnwP3000+TJ0/2+t1330kJfbn+/PNPMMw444wjR45cZJFFNtxww913391zhhlKnZaH1/Mghj3B9Ouvv8IUlD///PP3338PVk8Qf/nll/wB1q+//loCsAbWjpCdxmOpfaAfPXr0GWecse6666bO1G7CUgmA2DDFsEAMDAvZb775BppecShkARq42CtMkQG4coUZo93upsg/66yzHn300aeccspcc82VInm7SYohQJgEwIRDoQZWQx6UYOVMA1COYOXBvJLxgLWeQ9AguOqqq9ZYY412AU7Kn4EARvq77777wQcffPHFFxCEKQ8+DbMtD9yHzLBJtdc63gg488wzjzzySAt1BxuKARMdoM2Myy+//EwzzdTBppRYtI6YatIgu+OOO06cODERotwJkkfAG2+8scsuu2hEifjkrMpWcvbZZ4fsbLPN9rcBxzPPPPPMN9989ppzzDHHPwYcD+6eZZZZwgqkg/8ecIZy04ptUi+99NJ99tmnaWybgQkEMJVvttlmr732WpvVtJPd5gRYHLYFIGChzAPWeeedF5r/HHAC+cXOOeecKCE9SqSvd8KECSb9cePGWc+a5jrwwAPHjh27wAILNI3NHZhAgIsvvvjEE0/MXXpMRrDagHPAAhlAcSUQA5rCvUacC1avCDCQY2RMsW1GPf7447ZAb731VtNylllmmSuvvHKbbbZpGpsvMI4A9tRrr732q6++mqnowH2mV5D9fcCBFZQcoEHJA26Tg2mBw6eyeHUmylRRhxJ/9tlnxx9//D333NO0fExw3HHHFbhJjSPARx99tPLKK9tHNm2KwPXWW2+ttdYCKMaEKeaFNZTBKiTMxVrcKnttw62oN91006mnnmqn17SRa6655tVXX407m8ZmC4xZvl955ZWYfcKYMWMMkZjs3R6l+zisFZqY7JJLLnFObLObw2Lyv/TSSzHTwk477WQXEZO9B6Lsi04++eSYQWw9mDRpUjs9zU8ArLHttts6l7VTfVfkffDBBxdddNFWQ4Eg77bbbsvdkbYIoE1LLrnk+PHjc1ffLRnx2W677daKBsIPOOAAx9Uc3WmXAOq227nmmmty1N1dWYitHMdsMVqRgaTg4YcfztqpAggQGnT44YeTxGWtvuvSWxdXWWWVVjSwZ7Fm2Dem71dhBNCmjTfe+O23305fd3elNAKCENdpuRUBQvg666zz4osvpuxd3Dng5ZdfttXNJIgfNWrUDTfcUOxZMb63+WKhEwluSdHxrA0P8Tg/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" alt=""></div><span>Notion</span></div><div class="tool" style="left:20px;top:196px"><div class="tile"><img src="data:image/png;base64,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" alt=""></div><span>Google Drive</span></div><div class="tool" style="left:484px;top:6px"><div class="tile"><img src="data:image/png;base64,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" alt=""></div><span>Slack</span></div><div class="tool" style="left:484px;top:196px"><div class="tile"><svg viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#5E6AD2"/><circle cx="14.5" cy="9.5" r="6" fill="#fff"/><g stroke="#fff" stroke-width="2.2" stroke-linecap="round"><line x1="10.8" y1="16.2" x2="7.2" y2="19.8"/><line x1="8.3" y1="13.4" x2="4.6" y2="17.1"/><line x1="6.4" y1="10.2" x2="3.2" y2="13.4"/></g></svg></div><span>Linear</span></div><div class="tool" style="left:252px;top:214px"><div class="tile"><svg viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#181717"/><path fill="#fff" d="M12 4.4c-4.2 0-7.6 3.4-7.6 7.6 0 3.4 2.2 6.2 5.2 7.2.4.1.5-.2.5-.4v-1.4c-2.1.5-2.6-1-2.6-1-.3-.9-.8-1.1-.8-1.1-.7-.5.1-.5.1-.5.8.1 1.2.8 1.2.8.7 1.200 1.8.8 2.2.6.1-.5.3-.8.5-1-1.700-.2-3.500-.9-3.500-3.800 0-.8.3-1.500.8-2.100-.1-.2-.4-1 .1-2.100 0 0 .7-.2 2.200.8a7.600 7.600 0 0 1 4 0c1.500-1 2.200-.8 2.200-.8.5 1.100.2 1.900.1 2.100.5.6.8 1.300.8 2.100 0 2.900-1.800 3.600-3.500 3.800.3.3.5.7.5 1.500v2.200c0 .2.1.5.5.4 3-.1 5.200-3.800 5.200-7.200 0-4.200-3.400-7.600-7.600-7.600Z"/></svg></div><span>GitHub</span></div>
+      </div>
+      <p style="margin-top:auto">The answer exists. It's just spread across many tools.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 3 -->
+<section class="slide">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="split">
+    <div>
+      <div class="label">Meet Ananya</div>
+      <h2>A team lead who needs answers fast.</h2>
+      <p class="body">She has been at her company for two months. Every day she needs to know company rules, past decisions and her team's numbers.</p>
+      <div class="moment">"I don't need more documents. I need to know <b>which one is right</b>."</div>
+    </div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:22px">
+      <svg viewBox="0 0 240 240" width="260" height="260" aria-hidden="true">
+        <circle cx="120" cy="120" r="118" fill="#e3f6f3"/>
+        <circle cx="120" cy="98" r="44" fill="#0f766e"/>
+        <path d="M44 210c8-42 40-66 76-66s68 24 76 66" fill="#0f766e"/>
+        <circle cx="120" cy="98" r="34" fill="#f2c9a5"/>
+        <path d="M84 92c2-26 20-40 38-40s34 12 36 38c-12-10-28-14-42-14s-24 6-32 16z" fill="#10201e"/>
+      </svg>
+      <div style="text-align:center"><div style="font-size:26px;font-weight:800">Ananya</div><div style="font-size:18px;color:var(--muted);margin-top:4px">Team lead, Operations</div></div>
+    </div>
+  </div>
+  <p class="note">Ananya and her company are made up for this example.</p>
+</section>
+
+<!-- 4 -->
+<section class="slide">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="label">Ananya's day</div>
+  <h2>Five questions. Two hours gone.</h2>
+  <table class="day">
+    <tr><th>Time</th><th>What she needed to know</th><th class="r">Without Handbook</th><th class="r">With Handbook</th></tr>
+    <tr><td>09:30</td><td>How much leave a new hire gets</td><td class="b">15 min</td><td class="a">15 sec</td></tr>
+    <tr><td>11:00</td><td>Why the team made a past decision</td><td class="b">30 min</td><td class="a">20 sec</td></tr>
+    <tr><td>14:00</td><td>Team spending against the budget</td><td class="b">45 min</td><td class="a">10 sec</td></tr>
+    <tr><td>16:30</td><td>What the team agreed in Slack</td><td class="b">20 min</td><td class="a">1 min</td></tr>
+    <tr><td>17:30</td><td>A rule nobody has written down</td><td class="b">20 min</td><td class="a">10 sec</td></tr>
+    <tr class="total"><td></td><td>Total</td><td class="b">2 h 10 min</td><td class="a">About 2 min</td></tr>
+  </table>
+  <p class="note">Example times for illustration, not measured results.</p>
+</section>
+
+<!-- 5 -->
+<section class="slide">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="split">
+    <div>
+      <div class="num">1</div>
+      <h2>It shows where every answer came from.</h2>
+      <p class="body">Handbook searches all your tools at once. Each answer lists the documents it used, so you can check them in one click.</p>
+      <div class="moment"><b>11:00</b> · Ananya asks why a plan was dropped. The answer comes from Slack, Linear and Notion together.</div>
+    </div>
+    <div class="screen"><div class="bar">Handbook</div><div class="in">
+      <div class="ask">Why did we stop the annual plan for small customers?</div>
+      <div class="ans">It was stopped in June. Small customers often left before renewing, and support cost more than the plan earned. They now get a monthly plan instead.</div>
+      <div class="src"><span style="--c:var(--slack)">Pricing discussion · Slack</span><span style="--c:var(--linear)">OPS-214 · Linear</span><span style="--c:var(--notion)">Plans and pricing · Notion</span></div>
+    </div></div>
+  </div>
+</section>
+
+<!-- 6 -->
+<section class="slide">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="split">
+    <div>
+      <div class="num">2</div>
+      <h2>You only see what you're allowed to see.</h2>
+      <p class="body">Handbook follows the sharing settings in each tool. If a file isn't shared with you, it isn't used in your answer, and Handbook tells you something was left out.</p>
+      <div class="moment">A salary sheet stays private, even when it matches the question.</div>
+    </div>
+    <div class="screen"><div class="bar">Handbook</div><div class="in">
+      <div class="ask">What's the budget for new hires this year?</div>
+      <div class="ans">The plan allows 6 new hires in Operations this year, starting in Q2.</div>
+      <div class="src"><span style="--c:var(--notion)">Hiring plan 2026 · Notion</span></div>
+      <div class="warn">Some related files in Google Drive aren't shared with you, so they were left out.</div>
+    </div></div>
+  </div>
+</section>
+
+<!-- 7 -->
+<section class="slide">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="split">
+    <div>
+      <div class="num">3</div>
+      <h2>No answer? It says so.</h2>
+      <p class="body">Handbook never guesses. When nothing answers the question, it says so plainly, and the person who owns that topic is told it's missing.</p>
+      <div class="moment"><b>17:30</b> · Ananya asks about gifts from clients. There's no policy, and HR now knows people are asking.</div>
+    </div>
+    <div class="screen"><div class="bar">Handbook</div><div class="in">
+      <div class="ask">Can we accept gifts from clients?</div>
+      <div class="ans">I couldn't find this in your company's documents, so I won't guess.</div>
+      <div class="btns"><span>Ask a colleague</span></div>
+    </div></div>
+  </div>
+</section>
+
+<!-- 8 -->
+<section class="slide">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="split">
+    <div>
+      <div class="num">4</div>
+      <h2>Ask for a chart, get real numbers.</h2>
+      <p class="body">Handbook builds charts from your sheets and tools. The numbers are counted from your data, never made up by AI. It can send the chart every week.</p>
+      <div class="moment"><b>14:00</b> · Ananya checks spending against budget. No spreadsheet work needed.</div>
+    </div>
+    <div class="screen"><div class="bar">Handbook</div><div class="in">
+      <div class="ask">Team spending against budget this quarter</div>
+      <div style="font-size:16px;font-weight:700">Spending vs budget (₹ lakh)</div>
+      <svg viewBox="0 0 480 130" width="100%" role="img" aria-label="July 7.2 of 8, August 8.4 of 8, September 6.1 of 8">
+        <g font-family="Plus Jakarta Sans, sans-serif" font-size="15" fill="#5b6575">
+          <text x="0" y="22">July</text><rect x="70" y="8" width="320" height="20" rx="5" fill="#eef2f5"/><rect x="70" y="8" width="288" height="20" rx="5" fill="#0f766e"/><text x="402" y="24" fill="#101828" font-weight="700">7.2 of 8</text>
+          <text x="0" y="68">Aug</text><rect x="70" y="54" width="320" height="20" rx="5" fill="#eef2f5"/><rect x="70" y="54" width="336" height="20" rx="5" fill="#b54708"/><text x="414" y="70" fill="#b54708" font-weight="700">8.4</text>
+          <text x="0" y="114">Sept</text><rect x="70" y="100" width="320" height="20" rx="5" fill="#eef2f5"/><rect x="70" y="100" width="244" height="20" rx="5" fill="#0f766e"/><text x="402" y="116" fill="#101828" font-weight="700">6.1 of 8</text>
+        </g></svg>
+      <div class="src"><span style="--c:var(--drive)">Counted from the Ops Budget sheet · Google Drive</span></div>
+    </div></div>
+  </div>
+</section>
+
+<!-- 9 -->
+<section class="slide">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="split">
+    <div>
+      <div class="num">5</div>
+      <h2>It works in Slack, and can do the task for you.</h2>
+      <p class="body">Ask Handbook inside any Slack thread. It can also draft a task, message or document in your tools. Nothing is sent until you approve it.</p>
+      <div class="moment"><b>16:30</b> · Ananya checks what was agreed, then creates the follow-up task in one click.</div>
+    </div>
+    <div class="screen" style="border-top:4px solid var(--slack)"><div class="bar">Slack · #ops-team</div><div class="in">
+      <div class="ans"><b>Ananya:</b> @Handbook what did we agree for the Q4 handover?</div>
+      <div class="ans"><b class="teal">Handbook:</b> The handover is on 15 Dec. Ravi takes billing and Sana takes onboarding.</div>
+      <div style="border:1px solid var(--line);border-radius:12px;padding:14px 16px">
+        <div style="font-size:16px;font-weight:700">Create a task in Linear?</div>
+        <div style="font-size:15px;color:var(--muted);margin:4px 0 12px">"Q4 handover checklist" for the Ops team</div>
+        <div class="btns"><span>Approve</span><span>Edit</span><span>Cancel</span></div>
+      </div>
+    </div></div>
+  </div>
+</section>
+
+<!-- 10 -->
+<section class="slide">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="label">How it works</div>
+  <h2>Three steps.</h2>
+  <div class="cols" style="margin-top:56px">
+    <div><div class="k">Step 1</div><div class="v">Connect</div><p>An admin connects your tools once. Handbook keeps them up to date on its own.</p></div>
+    <div><div class="k">Step 2</div><div class="v">Ask</div><p>Anyone asks a question in plain words, on the web or in Slack.</p></div>
+    <div class="hi"><div class="k">Step 3</div><div class="v">Get the answer</div><p>A short answer with its sources. Or a chart. Or an honest "not found".</p></div>
+  </div>
+  <div class="tools" style="margin-top:auto">
+    <span style="--c:var(--notion)">Notion</span><span style="--c:var(--drive)">Google Drive</span><span style="--c:var(--slack)">Slack</span><span style="--c:var(--linear)">Linear</span><span style="--c:var(--github)">GitHub</span>
+  </div>
+</section>
+
+<!-- 11 -->
+<section class="slide">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div class="label">Time saved</div>
+  <h2>Hours back, every week.</h2>
+  <div class="cols" style="margin-top:64px">
+    <div><div class="k">Ananya, in one day</div><div class="v">2 h → 2 min</div><p>Five questions answered, each with its source.</p></div>
+    <div class="hi"><div class="k">Ananya, in one week</div><div class="v">7 h → 15 min</div><p>Almost a full working day back.</p></div>
+    <div><div class="k">A 120-person company</div><div class="v">240 hours</div><p>saved every week, if each person saves just 2 hours.</p></div>
+  </div>
+  <p class="note">Example figures for illustration, not measured results. To be replaced with real data from a pilot.</p>
+</section>
+
+<!-- 12 -->
+<section class="slide dark">
+  <div class="brand"><svg class="mark-sm" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hbs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10201e"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hbs)" /><circle cx="50" cy="17" r="12" fill="none" stroke="#d8f36b" stroke-opacity=".35"/><text x="9" y="47" textLength="44" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800"><tspan fill="#f4fff8">H</tspan><tspan fill="#d8f36b">B</tspan></text><circle cx="52" cy="51" r="2.5" fill="#ff8c75"/></svg>Handbook</div>
+  <div style="margin:auto 0">
+    <div class="label">Try it</div>
+    <h1>Your company already<br>knows the answer.</h1>
+    <p class="lead">Connect one tool. Ask the questions your team asks every week. See what comes back.</p>
+  </div>
+  <p class="note">Handbook</p>
+</section>
+
+</main>
+<nav class="nav" aria-label="Slides"><button id="prev" aria-label="Previous slide">‹</button><span id="count" style="min-width:44px;text-align:center"></span><button id="next" aria-label="Next slide">›</button></nav>
+<script>
+const slides = [...document.querySelectorAll('.slide')];
+let i = Math.max(0, Math.min(slides.length - 1, (parseInt(location.hash.slice(1)) || 1) - 1));
+function fit() { const s = Math.min(innerWidth / 1280, innerHeight / 720); slides.forEach(el => el.style.transform = `scale(${s})`); }
+function show(n) {
+  i = Math.max(0, Math.min(slides.length - 1, n));
+  slides.forEach((el, k) => el.classList.toggle('on', k === i));
+  document.getElementById('count').textContent = `${i + 1} / ${slides.length}`;
+  history.replaceState(null, '', '#' + (i + 1));
+}
+addEventListener('keydown', e => {
+  if (['ArrowRight', 'PageDown', ' '].includes(e.key)) show(i + 1);
+  if (['ArrowLeft', 'PageUp'].includes(e.key)) show(i - 1);
+});
+document.getElementById('next').onclick = () => show(i + 1);
+document.getElementById('prev').onclick = () => show(i - 1);
+addEventListener('resize', fit); fit(); show(i);
+</script>
+</body>
+</html>

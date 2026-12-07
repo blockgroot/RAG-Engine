@@ -67,7 +67,7 @@ def test_queue_failure_never_breaks_the_caller(monkeypatch, calls):
 def test_scoped_providers_are_the_ones_that_need_a_folder_channels_or_teams():
     # Connect-time queueing skips these; their adapters raise without a scope,
     # so an eager job would only ever fail.
-    assert set(autosync.SCOPED_PROVIDERS) == {"google", "slack", "linear"}
+    assert set(autosync.SCOPE_KEYS) == {"google", "slack", "linear"}
 
 
 # -- reconnect is not the same event as connect -----------------------------
@@ -142,10 +142,9 @@ def test_the_scope_key_map_has_exactly_one_definition():
     """`api/notifications` reports "connected but indexing nothing" from the
     same mapping. Two copies drift, and the drift is silent."""
     from app.api import notifications
-    from app.jobs.autosync import SCOPE_KEYS, SCOPED_PROVIDERS
+    from app.jobs.autosync import SCOPE_KEYS
 
     assert notifications._SCOPE_KEYS is SCOPE_KEYS
-    assert set(SCOPED_PROVIDERS) == set(SCOPE_KEYS)
 
 
 @pytest.mark.parametrize(

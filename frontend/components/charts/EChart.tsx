@@ -22,7 +22,7 @@ import {
 } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import type { EChartsOption } from "echarts";
-import { SERIES_COLORS } from "../chartColors";
+import { SERIES_COLORS } from "./chartColors";
 import { DEFAULT_THEME, type ChartTheme } from "./toOption";
 
 echarts.use([

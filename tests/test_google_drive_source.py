@@ -85,7 +85,6 @@ def test_list_documents_flat_folder_skips_non_docs(monkeypatch):
     root_doc = _file("doc-1", "Handbook", DOC_MIME)
     subfolder = _file("folder-2", "Nested", FOLDER_MIME)
     shortcut = _file("shortcut-1", "A Shortcut", SHORTCUT_MIME)
-    trashed_doc = _file("doc-trashed", "Old Doc", DOC_MIME, trashed=True)
 
     calls = []
 
@@ -252,34 +251,6 @@ def test_fetch_document_wraps_export_failure_as_source_error(monkeypatch):
     adapter = GoogleDriveAdapter(token="tok-abc", folder_id="root")
     with pytest.raises(SourceError):
         adapter.fetch_document("doc-huge")
-
-
-# --- get_last_modified ---------------------------------------------------------
-
-
-def test_get_last_modified_success(monkeypatch):
-    def fake_get(url, *, params=None, headers=None, timeout=None):
-        assert url.endswith("/files/doc-1")
-        assert params["fields"] == "modifiedTime"
-        return FakeResponse({"modifiedTime": "2026-03-10T12:00:00.000Z"})
-
-    monkeypatch.setattr("app.sources.google_drive.httpx.get", fake_get)
-
-    adapter = GoogleDriveAdapter(token="tok-abc", folder_id="root")
-    result = adapter.get_last_modified("doc-1")
-
-    assert result == datetime(2026, 3, 10, 12, 0, 0, tzinfo=timezone.utc)
-
-
-def test_get_last_modified_wraps_http_failure_as_source_error(monkeypatch):
-    def fake_get(url, *, params=None, headers=None, timeout=None):
-        return FakeResponse(status_code=500)
-
-    monkeypatch.setattr("app.sources.google_drive.httpx.get", fake_get)
-
-    adapter = GoogleDriveAdapter(token="tok-abc", folder_id="root")
-    with pytest.raises(SourceError):
-        adapter.get_last_modified("doc-1")
 
 
 # --- shape sanity -------------------------------------------------------------
@@ -547,7 +518,6 @@ def test_a_sheet_is_fetched_as_a_table_in_one_export(monkeypatch):
 
 
 def test_a_sheet_too_big_to_export_as_a_workbook_still_reads_its_first_tab(monkeypatch):
-    import httpx
 
     def fake_get(url, *, params=None, headers=None, timeout=None):
         if url.endswith("/export"):

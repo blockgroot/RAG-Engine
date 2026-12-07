@@ -1,15 +1,17 @@
 "use client";
 
+import { PageLoader } from "@/components/shell/PageLoader";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { clearMeCache, useMe } from "@/lib/useMe";
 import { ApiError, LinkedIdentities, LinkedIdentity, api } from "@/lib/api";
-import { ActPanel } from "@/components/ActPanel";
-import { MemoryPanel } from "@/components/MemoryPanel";
-import { SignInEmailPanel } from "@/components/SignInEmailPanel";
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
+import { ActPanel } from "@/components/account/ActPanel";
+import { MemoryPanel } from "@/components/account/MemoryPanel";
+import { SignInEmailPanel } from "@/components/account/SignInEmailPanel";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
+import { spaceStyle } from "@/components/brand/SpaceMark";
 
 const TOOL_NAMES: Record<string, string> = {
   github: "GitHub",
@@ -33,16 +35,17 @@ function toolName(provider: string) {
 
 function accountLabel(identity: LinkedIdentity) {
   if (identity.provider === "github") return `@${identity.account}`;
-  return identity.display_name || identity.email || identity.account.replace(/^email:/, "");
+  return (
+    identity.display_name ||
+    identity.email ||
+    identity.account.replace(/^email:/, "")
+  );
 }
 
 /**
  * Linked accounts: which accounts in your company's tools are you.
- *
- * Handbook links most of them by itself, when a tool reports the same email
- * you sign in with. GitHub gives out usernames, not emails, so that one you
- * link yourself. A link only changes who Handbook credits for work — it never
- * changes what you or anyone else can read.
+ * Matched by email; GitHub (usernames only) is linked by hand. A link changes
+ * credit for work, never what anyone can read.
  */
 function AccountContent() {
   const { me, loading } = useMe();
@@ -77,24 +80,24 @@ function AccountContent() {
 
   if (loading || !me) {
     return (
-      <main className="page">
-        <p className="muted">Loading…</p>
-      </main>
+      <PageLoader />
     );
   }
 
   const linked = params.get("linked") === "github";
   const linkFailed = params.get("link_error") === "github";
-  const hasGitHub = data?.identities.some((i) => i.provider === "github") ?? false;
+  const slackLinked = params.get("linked") === "slack";
+  const slackFailed = params.get("link_error") === "slack";
+  const hasGitHub =
+    data?.identities.some((i) => i.provider === "github") ?? false;
 
   return (
     <AppShell me={me}>
       <main className="page-wide studio-page stack account-page">
         <PageHeader
           eyebrow="You"
-          title="Linked accounts"
-          description="Your accounts in the tools your company connected. Handbook uses these to know which Slack messages, documents and pull requests are yours. Linking never changes what you or anyone else can see."
-          scene="people"
+          title="Your account"
+          description="Your name, the accounts in each tool that are yours, and your settings."
         />
 
         {linked && (
@@ -104,7 +107,18 @@ function AccountContent() {
         )}
         {linkFailed && (
           <div className="banner banner-warn" role="alert">
-            GitHub didn’t confirm your account, so nothing was linked. You can try again.
+            GitHub didn’t confirm your account, so nothing was linked. You can
+            try again.
+          </div>
+        )}
+        {slackLinked && (
+          <div className="banner banner-ok" role="status">
+            Your Slack is connected. Go back to your chat to send your question.
+          </div>
+        )}
+        {slackFailed && (
+          <div className="banner banner-warn" role="alert">
+            Slack didn’t connect. Sign in to your company’s Slack workspace and try again.
           </div>
         )}
         {error && (
@@ -113,19 +127,50 @@ function AccountContent() {
           </div>
         )}
 
-        {me && <YourName current={me.name} />}
+        <section
+          className="studio-panel account-profile"
+          aria-labelledby="name-title"
+        >
+          <span
+            className="account-avatar"
+            style={spaceStyle(me.email)}
+            aria-hidden
+          >
+            {(me.name || me.email || "?").trim().charAt(0).toUpperCase()}
+          </span>
+          <div className="account-profile-body">
+            <h2 id="name-title" className="sr-only">
+              Your name
+            </h2>
+            <YourName current={me.name} />
+            <p className="account-profile-meta">
+              <span>{me.email}</span>
+              <span className={`role-chip role-${me.role}`}>
+                {me.role === "admin" ? "Admin" : "Member"}
+              </span>
+              {me.org_name && <span>{me.org_name}</span>}
+            </p>
+          </div>
+        </section>
 
-        <section className="studio-panel stack account-identities" aria-labelledby="linked-title">
+        <section
+          className="studio-panel stack account-identities"
+          aria-labelledby="linked-title"
+        >
           <div className="account-identities-head">
             <div className="studio-section-head">
               <h2 id="linked-title">Your accounts</h2>
               <p className="muted">
-                Slack, Google Drive, Notion and Linear link automatically when they use your
-                sign-in email.
+                Handbook uses these to know which messages, documents and pull
+                requests are yours. Private GitHub repositories are answered only
+                for a linked GitHub account that can open them.
               </p>
             </div>
             {data?.github_link_available && (
-              <a className="button button-secondary button-sm account-github-link" href={api.githubLinkUrl()}>
+              <a
+                className="button button-secondary button-sm account-github-link"
+                href={api.githubLinkUrl()}
+              >
                 {hasGitHub ? "Link another GitHub" : "Link GitHub"}
               </a>
             )}
@@ -135,39 +180,53 @@ function AccountContent() {
             <p className="muted">Loading…</p>
           ) : data.identities.length === 0 ? (
             <p className="muted">
-              Nothing is linked yet. If your tools use a different email from the one you sign
-              in with, they won’t link on their own.
+              Nothing is linked yet. If your tools use a different email from
+              the one you sign in with, they won’t link on their own.
             </p>
           ) : (
             <ul className="account-identity-list">
               {data.identities.map((identity) => (
-                <li key={identity.id} className="account-identity-row">
+                <li
+                  key={identity.id}
+                  className={`account-identity-row is-${identity.provider}`}
+                >
                   <span className="account-identity-mark" aria-hidden="true">
-                    <BrandGlyph name={TOOL_BRANDS[identity.provider] ?? "document"} size={26} />
+                    <BrandGlyph
+                      name={TOOL_BRANDS[identity.provider] ?? "document"}
+                      size={26}
+                    />
                   </span>
                   <div className="account-identity-copy">
                     <strong>{toolName(identity.provider)}</strong>
                     <span>{accountLabel(identity)}</span>
                   </div>
-                  <span className="account-identity-method">
-                    {identity.verified_by === "oauth" ? "Signed in by you" : "Matched by email"}
-                  </span>
-                  {identity.can_unlink && (
-                    <button
-                      type="button"
-                      className="account-identity-unlink"
-                      disabled={busy === identity.id}
-                      onClick={() => unlink(identity)}
+                  <div className="account-identity-foot">
+                    <span
+                      className="account-identity-method"
+                      data-oauth={identity.verified_by === "oauth"}
                     >
-                      {busy === identity.id ? "Unlinking…" : "Unlink"}
-                    </button>
-                  )}
+                      {identity.verified_by === "oauth"
+                        ? "Signed in by you"
+                        : "Matched by email"}
+                    </span>
+                    {identity.can_unlink && (
+                      <button
+                        type="button"
+                        className="account-identity-unlink"
+                        disabled={busy === identity.id}
+                        onClick={() => unlink(identity)}
+                      >
+                        {busy === identity.id ? "Unlinking…" : "Unlink"}
+                      </button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
           )}
         </section>
 
+        <AskFriendSlackPanel />
         {me.act_enabled && <ActPanel />}
 
         <div className="account-settings-grid">
@@ -179,13 +238,59 @@ function AccountContent() {
   );
 }
 
+/**
+ * Ask a friend's own Slack sign-in, shown only once connected (connecting starts
+ * from the chat). Disconnecting revokes it at Slack, so their DMs stop reaching us.
+ */
+function AskFriendSlackPanel() {
+  const [connected, setConnected] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    api.askFriendSlack().then((r) => setConnected(r.connected)).catch(() => {});
+  }, []);
+
+  if (!connected) return null;
+
+  async function disconnect() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await api.askFriendSlackDisconnect();
+      setConnected(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="studio-panel stack" aria-labelledby="ask-friend-slack-title">
+      <div className="account-identities-head">
+        <div className="studio-section-head">
+          <h2 id="ask-friend-slack-title">Slack for Ask a friend</h2>
+          <p className="muted">
+            Questions you send a colleague go from your own Slack, and Handbook tells you
+            when they reply. It keeps only that they replied and a link, never what anyone wrote.
+          </p>
+        </div>
+        <button type="button" className="button button-secondary button-sm"
+                disabled={busy} onClick={disconnect}>
+          {busy ? "Disconnecting…" : "Disconnect"}
+        </button>
+      </div>
+      {failed && <p className="muted" role="alert">Couldn’t disconnect. Try again.</p>}
+    </section>
+  );
+}
+
 export default function AccountPage() {
   return (
     <Suspense
       fallback={
-        <main className="page">
-          <p className="muted">Loading…</p>
-        </main>
+        <PageLoader />
       }
     >
       <AccountContent />
@@ -199,11 +304,7 @@ function YourName({ current }: { current: string | null }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   return (
-    <section className="studio-panel stack" aria-labelledby="name-title">
-      <div className="studio-section-head">
-        <h2 id="name-title">Your name</h2>
-        <p className="muted">How your name shows in Handbook.</p>
-      </div>
+    <div className="account-name">
       <form
         className="account-name-form"
         onSubmit={(e) => {
@@ -218,7 +319,13 @@ function YourName({ current }: { current: string | null }) {
               setNote("Saved.");
               clearMeCache();
             })
-            .catch((err) => setNote(err instanceof ApiError ? err.message : "Could not save. Try again."))
+            .catch((err) =>
+              setNote(
+                err instanceof ApiError
+                  ? err.message
+                  : "Could not save. Try again.",
+              ),
+            )
             .finally(() => setBusy(false));
         }}
       >
@@ -238,7 +345,11 @@ function YourName({ current }: { current: string | null }) {
           {busy ? "Saving…" : "Save"}
         </button>
       </form>
-      {note && <p className="muted" role="status">{note}</p>}
-    </section>
+      {note && (
+        <p className="muted account-name-note" role="status">
+          {note}
+        </p>
+      )}
+    </div>
   );
 }

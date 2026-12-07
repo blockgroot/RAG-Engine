@@ -1,6 +1,6 @@
 """Every simple field a source returns, kept and DISCOVERED for charts.
 
-Step 2 of docs/plans/2026-09-30-open-ended-charts.md. It first kept six
+Step 2 of git history: docs/plans/2026-09-30-open-ended-charts.md. It first kept six
 hand-picked fields, which left the original problem in place: a field nobody
 listed (a PR's milestone, a Linear cycle) was dropped at sync and could never
 be charted. Now the writers keep every SIMPLE field (`insights/fields.py`) and
@@ -20,7 +20,6 @@ be charted. Now the writers keep every SIMPLE field (`insights/fields.py`) and
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -113,6 +112,9 @@ def test_linear_feed_keeps_every_simple_field_in_one_call():
     calls = []
 
     class Adapter:
+        def _team_filter(self):  # no teams picked: every team the token reads
+            return {}
+
         def _query(self, text, variables):
             calls.append(text)
             return {"issues": {
@@ -147,9 +149,9 @@ def test_hints_are_bare_identifiers():
         assert KEY_RE.match(a.key) and a.type in registry.ATTR_TYPES, a
 
 
-def test_sentiment_reads_no_attributes_even_when_offered():
-    metric = registry.get("sentiment_by_theme")
-    fake = (registry.Attr("team", "forms", ("sentiment",), "category", "team"),)
+def test_a_protected_metric_reads_no_attributes_even_when_offered(protected_metric):
+    metric = protected_metric
+    fake = (registry.Attr("team", "survey", ("survey",), "category", "team"),)
     assert query.readable_attrs(metric, fake) == ()
 
 

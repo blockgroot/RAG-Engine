@@ -6,7 +6,7 @@ the chat disappears on reload.
 
 from __future__ import annotations
 
-from app.api.chat import _keep_standalone_turn
+from app.api.chat_stream import _keep_standalone_turn
 
 from .fakes import InMemoryConversationStore
 

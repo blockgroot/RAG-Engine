@@ -16,7 +16,16 @@ from fastapi.testclient import TestClient
 
 from app.auth import OAuthTokens, create_admin, create_session_token, save_connection
 from app.db.connection import get_connection
-from app.jobs import enqueue, mark_succeeded
+from app.jobs import enqueue
+from app.jobs import mark_succeeded as _mark_succeeded
+
+
+def mark_succeeded(job_id, *, doc_count):
+    """The worker claims a job before it finishes it; an outcome on a queued job is refused."""
+    with get_connection() as conn:
+        conn.execute("UPDATE ingestion_jobs SET status = 'running', started_at = now() WHERE id = %s", (job_id,))
+        conn.commit()
+    _mark_succeeded(job_id, doc_count=doc_count)
 from app.auth.users import invite_member as invite_org_member
 
 from .conftest import requires_db

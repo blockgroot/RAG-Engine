@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-import pytest
 
 from app.agent.github_agent import GitHubAgent
 from app.config.settings import GitHubAgentSettings
@@ -383,4 +382,3 @@ def test_about_only_mode_a_fetches_commits_for_richer_answer():
     assert response.grounded is True
     assert response.recovery_used is True
     assert "vector store" in response.answer.lower()
-

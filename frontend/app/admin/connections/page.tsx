@@ -1,17 +1,17 @@
 "use client";
 
+import { PageLoader } from "@/components/shell/PageLoader";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
-import { ConnectionCard } from "@/components/ConnectionCard";
-import { FormsCard } from "@/components/FormsCard";
-import { OwnAppSetup } from "@/components/OwnAppSetup";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
+import { ConnectionCard } from "@/components/admin/ConnectionCard";
+import { OwnAppSetup } from "@/components/admin/OwnAppSetup";
 import { useMe } from "@/lib/useMe";
 import { api, ApiError, ConnectionRecord, ConnectorApp, JobRecord, SyncChanges } from "@/lib/api";
 import { ACTIVE_JOB_STATUSES, useJobPolling } from "@/lib/jobPoll";
 import { clearedSyncChanges } from "@/lib/syncChanges";
-import { syncPagesDetail, syncPhaseHeadline, updateCompleteMessage } from "@/lib/syncProgress";
+import { latestJobByConnection, syncPagesDetail, syncPhaseHeadline, updateCompleteMessage } from "@/lib/syncProgress";
 import { invalidateSuggestionsCache } from "@/lib/suggestionsCache";
 
 const PROVIDERS: ("notion" | "google" | "github" | "slack" | "linear")[] = [
@@ -23,24 +23,11 @@ const PROVIDERS: ("notion" | "google" | "github" | "slack" | "linear")[] = [
 ];
 const ACTIVE_STATUSES = ACTIVE_JOB_STATUSES;
 
-function latestJobByConnection(jobs: JobRecord[]): Record<string, JobRecord> {
-  const latest: Record<string, JobRecord> = {};
-  for (const job of jobs) {
-    const current = latest[job.connection_id];
-    if (!current || job.created_at > current.created_at) {
-      latest[job.connection_id] = job;
-    }
-  }
-  return latest;
-}
-
 export default function ConnectionsPage() {
   return (
     <Suspense
       fallback={
-        <main className="page">
-          <p className="muted">Loading…</p>
-        </main>
+        <PageLoader />
       }
     >
       <ConnectionsPageInner />
@@ -123,9 +110,7 @@ function ConnectionsPageInner() {
         if (c.provider === "slack" && !c.source_config?.channel_ids?.length) return;
         try {
           next[c.id] = await api.checkConnectionChanges(c.id);
-          // A rename changes no content, so it never shows up as "1 updated" —
-          // but the stored channel labels the suggestion chips were built from
-          // are now wrong, and those are cached client-side.
+          // A rename changes no content but stales the cached chip labels.
           if (next[c.id].renamed?.length) {
             const moved = next[c.id]
               .renamed!.map((r) => `#${r.from} → #${r.to}`)
@@ -167,10 +152,8 @@ function ConnectionsPageInner() {
     });
   }, []);
 
-  /** Re-read jobs and adopt any already running. See the space page's copy:
-   *  the server queues the first ingest itself on connect / scope-save
-   *  (``autosync.sync_now``), so a page that only knows about jobs it started
-   *  shows "first check due within the hour" over a running ingest. */
+  /** Re-read jobs and adopt running ones: the server queues the first ingest
+   *  itself (`autosync.sync_now`). */
   const adoptJobs = useCallback(async () => {
     const list = await api.listJobs().catch(() => null);
     if (!list) return;
@@ -230,7 +213,9 @@ function ConnectionsPageInner() {
       const prev = prevStatuses.current[connectionId];
       const curr = job.status;
       if (ACTIVE_STATUSES.has(curr)) {
-        setMessage(`${syncPhaseHeadline(job)} ${syncPagesDetail(job)}`);
+        setMessage(
+          `${syncPhaseHeadline(job)} ${syncPagesDetail(job, connections.find((c) => c.id === connectionId)?.provider)}`,
+        );
         setError(null);
       } else if (prev && ACTIVE_STATUSES.has(prev) && !ACTIVE_STATUSES.has(curr)) {
         if (curr === "succeeded") {
@@ -286,9 +271,7 @@ function ConnectionsPageInner() {
 
   if (loading || !me) {
     return (
-      <main className="page">
-        <p className="muted">Loading…</p>
-      </main>
+      <PageLoader />
     );
   }
 
@@ -296,11 +279,63 @@ function ConnectionsPageInner() {
   const linkedCount = connections.length;
   const needsAttention = PROVIDERS.filter((p) => {
     const c = connections.find((x) => x.provider === p);
-    if (!c) return true;
+    if (!c) return false;   // not connected is a choice, not a problem
     if (p === "google" && !c.source_config?.folder_id) return true;
     if (p === "slack" && !c.source_config?.channel_ids?.length) return true;
     return Boolean(changesById[c.id]?.has_changes);
   }).length;
+
+  const linked = PROVIDERS.filter((p) => connections.some((c) => c.provider === p));
+  const unlinked = PROVIDERS.filter((p) => !linked.includes(p));
+  const renderSource = (provider: (typeof PROVIDERS)[number]) => {
+    const connection = connections.find((c) => c.provider === provider);
+    return (
+      <ConnectionCard
+        key={provider}
+        provider={provider}
+        setupFirst={
+          (provider === "google" || provider === "slack") &&
+          Boolean(apps) &&
+          !apps![provider].configured &&
+          !apps![provider].server_app
+        }
+        connection={connection}
+        lastJob={connection ? lastJobs[connection.id] : undefined}
+        changes={connection ? changesById[connection.id] : null}
+        checkingChanges={connection ? checkingIds.has(connection.id) : false}
+        onUpdate={handleUpdate}
+        onConfigSaved={(updated) => {
+          setConnections((prev) =>
+            prev.map((c) => (c.id === updated.id ? updated : c))
+          );
+          // Saving the folder/channels queues the ingest server-side.
+          void adoptJobs();
+          refreshChanges([updated]);
+          invalidateSuggestionsCache(null);
+        }}
+        onDisconnected={(connectionId) => {
+          setConnections((prev) => prev.filter((c) => c.id !== connectionId));
+          setChangesById((prev) => {
+            const next = { ...prev };
+            delete next[connectionId];
+            return next;
+          });
+          setReauthById((prev) => {
+            const next = { ...prev };
+            delete next[connectionId];
+            return next;
+          });
+          invalidateSuggestionsCache(null);
+          setMessage("Disconnected. Indexed docs for that source were removed.");
+        }}
+        needsReauth={Boolean(connection && (connection.needs_reauth || reauthById[connection.id]))}
+        onNeedsReauth={(needed) => {
+          if (!connection) return;
+          setReauthById((prev) => ({ ...prev, [connection.id]: needed }));
+        }}
+      />
+    );
+  };
 
   return (
     <AppShell me={me} variant="admin">
@@ -308,24 +343,20 @@ function ConnectionsPageInner() {
         <PageHeader
           eyebrow="Company"
           title="Sources"
-          description="Connect Notion, Google Drive, Slack, Linear, and company GitHub. Spaces need their own GitHub account — never the same install as here."
-          scene="sources"
+          description="Where Handbook reads from. Connect a tool once and it stays in sync."
           meta={
             loadingConnections ? (
-              <>
-                <span className="studio-chip">{PROVIDERS.length} providers</span>
-                <span className="studio-chip">Loading…</span>
-              </>
+              <span className="hero-facts">Loading…</span>
             ) : (
-              <>
-                <span className="studio-chip studio-chip-ok">{linkedCount} linked</span>
-                <span className="studio-chip">{PROVIDERS.length} providers</span>
+              <span className="hero-facts">
+                <b>{linkedCount}</b> of {PROVIDERS.length} connected
+                <span aria-hidden>·</span>
                 {needsAttention > 0 ? (
-                  <span className="studio-chip studio-chip-warn">{needsAttention} need attention</span>
+                  <span className="hero-fact-warn">{needsAttention} need attention</span>
                 ) : (
-                  <span className="studio-chip studio-chip-ok">All set</span>
+                  <span className="hero-fact-ok">All set</span>
                 )}
-              </>
+              </span>
             )
           }
         />
@@ -347,10 +378,10 @@ function ConnectionsPageInner() {
             <div className="studio-section-head">
               <h2>Your company&apos;s apps</h2>
               <p className="muted">
-                Google Drive and Slack connect through an app your company owns. Set each one up once, then connect below.
+                Drive and Slack connect through an app your company owns. Set it up once.
               </p>
             </div>
-            <div className="source-bento">
+            <div className="own-apps-grid">
               {(["google", "slack"] as const).map((provider) => (
                 <OwnAppSetup
                   key={provider}
@@ -366,78 +397,23 @@ function ConnectionsPageInner() {
             </div>
           </section>
         )}
-        <section className="studio-section" aria-label="Source connections">
+        <section className="studio-section room-sources" aria-label="Source connections">
           <div className="studio-section-head">
             <h2>Your connections</h2>
-            <p className="muted">Each source keeps its own sync boundary — never mixed across providers.</p>
           </div>
           <div className="source-bento">
             {loadingConnections
               ? PROVIDERS.map((provider) => (
                   <div key={provider} className="studio-skeleton source-skeleton" aria-hidden />
                 ))
-              : PROVIDERS.map((provider) => {
-              const connection = connections.find((c) => c.provider === provider);
-              return (
-                <ConnectionCard
-                  key={provider}
-                  provider={provider}
-                  setupFirst={
-                    (provider === "google" || provider === "slack") &&
-                    Boolean(apps) &&
-                    !apps![provider].configured &&
-                    !apps![provider].server_app
-                  }
-                  connection={connection}
-                  lastJob={connection ? lastJobs[connection.id] : undefined}
-                  changes={connection ? changesById[connection.id] : null}
-                  checkingChanges={connection ? checkingIds.has(connection.id) : false}
-                  onUpdate={handleUpdate}
-                  onConfigSaved={(updated) => {
-                    setConnections((prev) =>
-                      prev.map((c) => (c.id === updated.id ? updated : c))
-                    );
-                    // Saving the folder/channels queues the ingest server-side.
-                    void adoptJobs();
-                    refreshChanges([updated]);
-                    invalidateSuggestionsCache(null);
-                  }}
-                  onDisconnected={(connectionId) => {
-                    setConnections((prev) => prev.filter((c) => c.id !== connectionId));
-                    setChangesById((prev) => {
-                      const next = { ...prev };
-                      delete next[connectionId];
-                      return next;
-                    });
-                    setReauthById((prev) => {
-                      const next = { ...prev };
-                      delete next[connectionId];
-                      return next;
-                    });
-                    invalidateSuggestionsCache(null);
-                    setMessage("Disconnected. Indexed docs for that source were removed.");
-                  }}
-                  needsReauth={Boolean(connection && (connection.needs_reauth || reauthById[connection.id]))}
-                  onNeedsReauth={(needed) => {
-                    if (!connection) return;
-                    setReauthById((prev) => ({ ...prev, [connection.id]: needed }));
-                  }}
-                />
-              );
-                })}
-            {/* Surveys ride the same Google connection but are shown apart:
-                indexing a folder and reading a survey once have different
-                consequences, and one card made them look like one decision. */}
-            {!loadingConnections && (
-              <FormsCard
-                connection={connections.find((c) => c.provider === "google")}
-                onConfigSaved={(updated) =>
-                  setConnections((prev) =>
-                    prev.map((c) => (c.id === updated.id ? updated : c))
-                  )
-                }
-              />
-            )}
+              : (
+                  <>
+                    {linked.length > 0 && <p className="room-sub">Connected · {linked.length}</p>}
+                    {linked.map(renderSource)}
+                    {unlinked.length > 0 && <p className="room-sub">Add a source</p>}
+                    <div className="room-add-grid">{unlinked.map(renderSource)}</div>
+                  </>
+                )}
           </div>
         </section>
       </main>

@@ -1,23 +1,9 @@
-"""What needs the viewer's attention, in one list.
+"""What needs the viewer's attention, in one list: broken connections, gaps,
+flagged documents, their own Act sign-ins, and Ask a friend (a reply, an ask to
+share, answers to review).
 
-A connection whose token expires stops syncing SILENTLY. Nothing in the
-product said so unless someone happened to open Sources, so a space kept
-answering from a corpus that had quietly stopped updating -- and the person
-asking could not tell a stale answer from a current one. `needs_reauth` was
-already stored and already rendered on the card; the gap was that nobody
-goes looking at a card that has never given them a reason to.
-
-Scoped to what the viewer can actually FIX, not to what is wrong. An org-wide
-connection is an admin's to reconnect and a space's is its OWNER's, so a
-member sees neither: a notification naming a problem you cannot act on is an
-alarm with no off switch. That also means this endpoint leaks nothing -- every
-item names a scope the caller already administers.
-
-Deliberately NOT a stored table. Each item is derived from the connection row
-that is already the source of truth, so an item disappears the moment the
-thing is fixed and there is no read/unread state to keep in agreement with
-reality. Notifications that outlive their cause are the reason people stop
-reading them.
+Scoped to what the viewer can FIX (org-wide: admins; a space: its owner), so it
+leaks nothing. Derived from rows, not stored, so an item disappears once fixed.
 """
 
 from __future__ import annotations
@@ -32,19 +18,15 @@ from ..guard.flagged import MAX_LISTED, flagged_documents
 from ..auth.session import SessionClaims
 from ..auth.user_connections import list_user_connections
 from ..jobs.autosync import SCOPE_KEYS
+from ..config.settings import UpdateSettings
 from ..updates import update_status
 from ..workspaces.store import list_my_workspaces
 from .deps import get_session
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
-#: Connectors that index NOTHING until someone picks their scope, and the
-#: `source_config` key that says they have. Drive without a folder and Slack
-#: without channels both report "Linked" while holding zero documents, which
-#: reads as a working connection (CLAUDE.md §5 Sources).
-#:
-#: Imported rather than restated: `autosync` needs the same mapping to decide
-#: whether a reconnect can ingest immediately, and two copies of one fact drift.
+#: Connectors that index nothing until a scope is picked, and the
+#: `source_config` key that says so (shared with `autosync`).
 _SCOPE_KEYS = SCOPE_KEYS
 
 _PROVIDER_NAMES: dict[str, str] = {
@@ -74,9 +56,7 @@ def _items_in(org_id: str, workspace_id: str | None, scope: str, href: str,
                     "provider": conn.provider,
                     "scope": scope,
                     "title": f"{name} needs reconnecting",
-                    # The reason is the provider's own, so it is shown rather
-                    # than summarised -- "expired" and "access revoked" send
-                    # someone to two different places.
+                    # The provider's own reason: "expired" and "revoked" need different fixes.
                     "detail": (
                         sanitize_reauth_reason(conn.provider, conn.reauth_reason)
                         if conn.reauth_reason
@@ -104,14 +84,20 @@ def _items_in(org_id: str, workspace_id: str | None, scope: str, href: str,
                     "href": href,
                 }
             )
-    return items + _flagged_items(org_id, workspace_id, scope, href) + _gap_items(
-        org_id, workspace_id, scope, feedback_href
+    answers_href = feedback_href.replace("/feedback", "/answers")
+    return items + _flagged_items(org_id, workspace_id, scope, href) + _review_items(
+        org_id, workspace_id, scope, answers_href
+    ) + _gap_items(org_id, workspace_id, scope, feedback_href) + _duplicate_items(
+        org_id, workspace_id, scope, feedback_href.replace("/feedback", "/organise")
     )
 
 
 def _update_items() -> list[dict]:
-    """A newer version (self-hosted) or what the last update changed. Admins
-    only, and never fails the bell: an unreachable feed is no item."""
+    """A newer version or what the last update changed, on a self-hosted copy.
+    Admins only, and never fails the bell: an unreachable feed is no item.
+    Cloud is kept current for its companies: nothing to tell them."""
+    if UpdateSettings.from_env().deployment != "selfhosted":
+        return []
     try:
         status = update_status()
     except Exception:  # noqa: BLE001 - a missing item, never a broken bell
@@ -177,6 +163,75 @@ def _act_items(org_id: str, user_id: str) -> list[dict]:
     ]
 
 
+def _reply_items(org_id: str, user_id: str) -> list[dict]:
+    """A colleague answered the caller's Ask a friend note. Their own notes only;
+    the bell drops one once opened. Never fails the bell."""
+    try:
+        from ..askfriend.service import reply_items
+
+        return reply_items(org_id, user_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+
+
+def _share_items(org_id: str, user_id: str) -> list[dict]:
+    """A colleague asked to save the caller's answer for everyone; only they decide.
+    Never fails the bell."""
+    try:
+        from ..askfriend.answers import waiting_on_me
+
+        asks = waiting_on_me(org_id, user_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    return [{
+        "kind": "answer", "severity": "medium", "provider": "", "scope": "Ask a friend",
+        "title": f"{a['asker_name']} would like to save your answer for {a['audience']}",
+        "detail": a["question"] if len(a["question"]) <= 140 else a["question"][:139] + "\u2026",
+        "action": "Review", "href": f"/answers/{a['id']}",
+    } for a in asks]
+
+
+def _review_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
+    """Suggested answers waiting for the person who approves this scope. Never fails the bell."""
+    try:
+        from ..askfriend.answers import review_count
+
+        waiting = review_count(org_id, workspace_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    if not waiting:
+        return []
+    return [{
+        "kind": "answer", "severity": "medium", "provider": "", "scope": scope,
+        "title": f"{waiting} suggested answer{'s' if waiting > 1 else ''} to review",
+        "detail": "A colleague's answer to a question Handbook couldn't answer. Approve it and Handbook answers it next time.",
+        "action": "Review", "href": href,
+    }]
+
+
+def _duplicate_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
+    """Groups of copies waiting for a decision: a count, never a title (some
+    may hold documents this reviewer cannot open). Never fails the bell."""
+    try:
+        from ..organise.review import open_group_count
+
+        n = open_group_count(org_id, workspace_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    if not n:
+        return []
+    return [{
+        "kind": "duplicates",
+        "severity": "medium",
+        "provider": "",
+        "scope": scope,
+        "title": f"{n} group{'' if n == 1 else 's'} of copies of the same document",
+        "detail": "Choose which copy to keep, or mark them as not duplicates.",
+        "action": "Review",
+        "href": href,
+    }]
+
+
 def _gap_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
     """Topics enough different people could not get answered. Never fails the bell."""
     try:
@@ -209,6 +264,10 @@ def _gap_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> 
     return items
 
 
+def _is_web(uri: str | None) -> bool:
+    return bool(uri) and uri.lower().startswith(("https://", "http://"))
+
+
 def _flagged_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
     """Documents enforce mode is leaving out of answers. Never fails the bell."""
     guard = GuardSettings.from_env()
@@ -231,10 +290,12 @@ def _flagged_items(org_id: str, workspace_id: str | None, scope: str, href: str)
                 f"Handbook leaves it out of answers until it changes. Open it in "
                 f"{_label(provider or '')} and remove the instruction-like or hidden text."
             ),
-            "action": "Review sources",
-            "href": href,
+            # The page itself, so they land on the text to fix; http(s) only
+            # (as for citations), else the Sources page.
+            "action": f"Open in {_label(provider or '')}" if _is_web(uri) else "Review sources",
+            "href": uri if _is_web(uri) else href,
         }
-        for title, provider in docs[:MAX_LISTED]
+        for title, provider, uri in docs[:MAX_LISTED]
     ]
     if len(docs) > MAX_LISTED:
         items[-1]["detail"] += " More documents are affected."
@@ -243,8 +304,9 @@ def _flagged_items(org_id: str, workspace_id: str | None, scope: str, href: str)
 
 @router.get("")
 def list_notifications(session: SessionClaims = Depends(get_session)):
-    """Everything wrong that this caller can fix, highest severity first."""
-    items: list[dict] = _act_items(session.org_id, session.user_id)
+    """Everything this caller can fix or decide, highest severity first."""
+    items: list[dict] = _act_items(session.org_id, session.user_id) + _reply_items(
+        session.org_id, session.user_id) + _share_items(session.org_id, session.user_id)
     owned =[s for s in list_my_workspaces(session.org_id, session.user_id) if s.role == "owner"]
     if session.role == "admin" or owned:
         assign_topics_soon(session.org_id)

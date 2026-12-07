@@ -1,13 +1,7 @@
-"""Apply the database schema.
+"""Apply ``schema.sql`` (idempotent; safe to rerun) via ``apply_schema()``.
 
-Reads ``schema.sql`` (which is idempotent — every statement uses IF NOT EXISTS)
-and executes it. Safe to run repeatedly.
-
-Uses a direct connection, NOT the pooled ``get_connection``: this may run against
-a brand-new database where the ``vector`` extension does not exist yet, and the
-pool's configure hook registers pgvector adapters (which requires the extension).
-Migration only runs plain DDL and passes no vector params, so it needs neither
-the pool nor the adapters.
+A direct connection, not the pool: the ``vector`` extension may not exist
+yet, and the pool's hook needs it.
 """
 
 from __future__ import annotations
@@ -22,6 +16,9 @@ from .connection import DatabaseError
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
+#: Advisory lock key for ``apply_schema`` (any constant no other code uses).
+_SCHEMA_LOCK = 0x48424B53  # "HBKS"
+
 
 def apply_schema(settings: DatabaseSettings | None = None) -> None:
     """Create the extension and tables if they don't already exist."""
@@ -32,6 +29,10 @@ def apply_schema(settings: DatabaseSettings | None = None) -> None:
     sql = SCHEMA_PATH.read_text()
     try:
         with psycopg.connect(settings.url) as conn:
+            # One apply at a time: two instances booting together raced the
+            # CREATE ... IF NOT EXISTS statements and the schema_marks fixes.
+            # Transaction-scoped, so it is released by the commit below.
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK,))
             conn.execute(sql)
             conn.commit()
     except psycopg.Error as exc:

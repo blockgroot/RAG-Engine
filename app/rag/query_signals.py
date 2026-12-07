@@ -1,4 +1,4 @@
-"""Structured per-query production signals (Phase 22).
+"""Structured per-query production signals.
 
 Emits one JSON log line per answered question so gate/reuse thresholds can be
 validated against real traffic (top_score distribution, response modes, refusal
@@ -34,7 +34,6 @@ def log_query_signal(
         "answered": result.answered,
         "source": result.final_answer_source or result.source,
         "retrieval_reused": result.retrieval_reused,
-        "cache_hit": result.cache_hit,
         "recovery_used": result.recovery_used,
         "question_decomposed": result.question_decomposed,
         "latency_ms": result.latency_ms,

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 
-from app.api import chat
+from app.api import chat_stream
 from app.config.settings import RateLimitSettings
 
 TOKEN = "event: token\ndata: \"hi\"\n\n"
@@ -27,7 +27,7 @@ def _settings(n: int, wait: float = 0.05, per_person: int = 0) -> RateLimitSetti
 
 
 def _slot(settings: RateLimitSettings, user: str = "u1"):
-    return chat._in_a_slot(_answer(), settings, user)
+    return chat_stream._in_a_slot(_answer(), settings, user)
 
 
 async def _collect(stream) -> list[str]:
@@ -85,6 +85,19 @@ def test_a_person_over_their_own_cap_is_told_at_once():
     assert len(third) == 1 and third[0].startswith("event: error")
     assert "You already have 2 answers being written" in third[0]
     assert someone_else == [TOKEN]
+
+
+def test_a_waiter_is_logged_once_not_on_every_retry(caplog):
+    async def scenario():
+        holder = _slot(_settings(1), "u1")
+        await holder.__anext__()
+        return await _collect(_slot(_settings(1, wait=1), "u2"))  # ~4 retries
+
+    with caplog.at_level("WARNING", logger="app.security.rate_limit"):
+        events = asyncio.run(scenario())
+    assert events[-1].startswith("event: error")
+    refused = [r for r in caplog.records if "rate limit refused" in r.getMessage()]
+    assert len(refused) == 1
 
 
 def test_leaving_mid_answer_gives_both_places_back():

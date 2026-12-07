@@ -1,11 +1,7 @@
-"""Act mode routes (docs/plans/2026-10-13-write-actions.md).
+"""Agent mode (Act) routes: draft, edit, approve and switch.
 
-A separate surface from Ask and Chart: its own page, its own routes, its own
-package. ``org_id`` and the person come from the session here, as everywhere;
-an action id from the URL is only ever looked up together with both.
-
-Which tools exist and each person's sign-in to them are MCP's
-(``api/mcp_actions.py``); these routes draft, edit, approve and switch.
+``org_id`` and the person come from the session; an action id is looked up
+only with both. Tools and per-person sign-ins are MCP's (``api/mcp_actions.py``).
 """
 
 from __future__ import annotations
@@ -76,23 +72,11 @@ def _vstore():
 def ask_search(user_id: str):
     """How Act finds content: Ask's own reading, never a search of its own.
 
-    Routing is Ask's (``choose_agent``: a tool the words name, else the best
-    match by meaning, with the knowledge graph's plan when it is on), run on
-    the words that name the content: "create a Linear issue from the Slack
-    message about X" names Linear as where it GOES and Slack as where it IS.
-
-    Several tools named ("the Slack discussion and the Notion spec") are each
-    read, as the chat's connected answer reads exactly the tools a question
-    names; the passages are interleaved so every tool gets its share. With the
-    graph on, its plan is used exactly as the chat uses it, so linked
-    documents from other tools come in too, walked as this viewer.
-
-    An indexed tool is searched by that agent's pipeline as Ask does
-    (``RagPipeline.retrieve_passages``); GitHub is read live by Ask's GitHub
-    agent (``read_evidence``), limited to the repositories the asker can open.
-    A Slack channel's draft stays in that channel, read by the room, like a
-    channel reply. Charts hold no passages, so they fall back to the
-    company-wide (or space) search.
+    Ask's routing runs on the words naming the content ("a Linear issue from the
+    Slack message" reads Slack). Several named tools are each read, interleaved;
+    the graph plan is used as chat uses it. Indexed tools use the agent's
+    ``retrieve_passages``; GitHub is read live over repos the asker can open. A
+    channel's draft reads only that channel, as the room.
     """
     from ..actions.base import Source
     from ..actions.service import indexed_context
@@ -100,7 +84,7 @@ def ask_search(user_id: str):
     from ..config.settings import GraphSettings
     from ..graph import plan as graph_plan
     from ..rag.deep import reset_deep_read, use_deep_read
-    from . import chat, deps
+    from . import chat_stream, deps
 
     per_source = {"slack": deps.get_slack_agent, "linear": deps.get_linear_agent,
                   "notion": deps.get_notion_agent, "google": deps.get_drive_agent}
@@ -146,7 +130,7 @@ def ask_search(user_id: str):
         except Exception:  # noqa: BLE001 - routing is a narrowing, never a requirement
             logger.warning("Act routing failed; searching everything", exc_info=True)
             key = None
-        named = set(chat._named_connected_tools(text, org_id, workspace_id))
+        named = set(chat_stream._named_connected_tools(text, org_id, workspace_id))
         named |= named_providers(text, ("github",))
         tools = sorted(named) if len(named) > 1 else [key]
         if plan is not None and GraphSettings.from_env().connected_enabled:
@@ -282,24 +266,11 @@ def act_status(session: SessionClaims = Depends(get_session)):
 def _selectable_model(org_id: str, model: str) -> bool:
     from ..llm import catalog, org_model
 
-    if catalog.is_selectable(model):
-        return True
-    own = org_model.get_org_model_summary(org_id)
-    return bool(own and own["model"] == model)
+    return catalog.is_selectable(model) or org_model.offers(org_id, model)
 
 
 _NO_TOOLS = ("This model can't use tools, so it can't run Agent mode. Nothing was sent. "
              "Pick another model in the model menu.")
-
-
-def _cannot_call_tools(org_id: str, model: str) -> bool:
-    """The company's own model failed Agent mode's test when it was saved
-    (``llm_model._agent_probe``): said before drafting, never a request that
-    quietly drafts nothing. Untested or unknown is allowed."""
-    from ..llm import org_model
-
-    own = org_model.get_org_model_summary(org_id)
-    return bool(own and own["model"] == model and own.get("agent") == "none")
 
 
 class ActRequest(BaseModel):
@@ -324,15 +295,18 @@ _MODEL_KEY = ("The model's API key was refused. Nothing was sent. "
 
 
 def _model_down(exc: LLMProviderError) -> str:
-    """Say why, so the right person acts instead of everyone retrying: a
-    request too large for the plan (Groq's 413: a model choice, not a wait),
-    a refused key, or no credit. The provider's status code and words are
-    the only signal; a 429 is the quota by our rules."""
+    """Say why a model call failed, so the right person acts instead of retrying.
+
+    A request too large for the plan (413), a refused key, or no credit; a 429 is the quota.
+    """
     said = str(exc).lower()
     if "error code: 413" in said or "request too large" in said or "maximum number of items" in said:
         return _MODEL_TOO_LARGE
     if "error code: 401" in said or "error code: 403" in said:
         return _MODEL_KEY
+    # A model that cannot call tools: no models are tested when they are added.
+    if ("error code: 400" in said or "error code: 404" in said) and ("tool" in said or "function" in said):
+        return _NO_TOOLS
     if isinstance(exc, LLMRateLimitError) or "credit balance" in said or "quota" in said:
         return _MODEL_UNPAID
     return _MODEL_DOWN
@@ -342,7 +316,7 @@ def _act_args(body: ActRequest, session: SessionClaims) -> dict:
     """Every check before drafting, raised as HTTP errors BEFORE any stream
     starts; then what ``service.propose`` takes."""
     settings = _require_on(session.org_id)
-    limit_question(session)
+    limit_question(session, body.model)
     user = get_user(session.user_id)
     viewer = viewer_for(session)
     if user is None or not user.email or viewer.is_unrestricted or not viewer.email:
@@ -350,8 +324,6 @@ def _act_args(body: ActRequest, session: SessionClaims) -> dict:
         raise HTTPException(status_code=403, detail="Sign in again to use Agent mode.")
     if body.model and not _selectable_model(session.org_id, body.model):
         raise HTTPException(status_code=400, detail="Unknown model")
-    if body.model and _cannot_call_tools(session.org_id, body.model):
-        raise HTTPException(status_code=400, detail=_NO_TOOLS)
     workspace_id = str(body.workspace_id) if body.workspace_id else None
     if workspace_id is not None:
         try:
@@ -391,7 +363,7 @@ def act_stream(body: ActRequest, session: SessionClaims = Depends(get_session)):
     same reply as ``done``. The lines come from steps that ran, never the model."""
     from fastapi.responses import StreamingResponse
 
-    from .chat import _sse_event, _with_progress
+    from .chat_stream import _sse_event, _with_progress
 
     args = _act_args(body, session)
 
@@ -442,7 +414,7 @@ def continue_stream(action_id: str, session: SessionClaims = Depends(get_session
     null when nothing continues)."""
     from fastapi.responses import StreamingResponse
 
-    from .chat import _sse_event, _with_progress
+    from .chat_stream import _sse_event, _with_progress
 
     _require_on(session.org_id)
     return StreamingResponse(_with_progress(lambda: iter([_sse_event("done", _continue(session, action_id))])),
@@ -450,10 +422,10 @@ def continue_stream(action_id: str, session: SessionClaims = Depends(get_session
 
 
 def _continue(session: SessionClaims, action_id: str) -> dict | None:
-    """What a chain drafts next once the cards it waited on are decided, as
-    ``/act`` replies; ``None`` when nothing continues. The approval itself has
-    already run and is reported either way, so a model failure here is said,
-    never an error for the approve click."""
+    """What a chain drafts next once its awaited cards are decided, as ``/act`` replies; ``None`` when it ends.
+
+    The approval already ran, so a model failure here is said, never an error for the click.
+    """
     user, viewer = get_user(session.user_id), viewer_for(session)
     if user is None or not user.email or viewer.is_unrestricted or not viewer.email:
         return None
@@ -515,7 +487,7 @@ class ReviseRequest(BaseModel):
 def revise(action_id: str, body: ReviseRequest, session: SessionClaims = Depends(get_session)):
     """Rework a pending draft's words as the person asks; returns the new card."""
     _require_on(session.org_id)
-    limit_question(session)
+    limit_question(session, body.model)
     if body.model and not _selectable_model(session.org_id, body.model):
         raise HTTPException(status_code=400, detail="Unknown model")
     try:

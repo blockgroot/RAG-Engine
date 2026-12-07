@@ -1,17 +1,9 @@
 """Mask personal identifiers in every prompt; restore them in every reply.
 
-**Why here.** Every model call in the app — answers, rewrites, audits, live
-reads, charts, Agent drafts, ingest contextualization — goes through one of
-the two factory-built providers, so wrapping them covers all of it without
-touching a single caller. The reply is restored before it leaves this wrapper,
-so citations, link provenance, caching, storage and Slack see real values
-exactly as before.
-
-**Tool calls.** Arguments are restored before the caller sees them: a GitHub
-lookup or a draft needs the real value, never a placeholder.
-
-**Failure.** If the text cannot be checked, the call fails as an
-``LLMProviderError`` — every caller already handles that — and nothing is sent.
+Every model call goes through one of the two factory-built providers, so
+wrapping them covers all of it. Replies and tool-call arguments are
+restored before any caller sees them. If the text cannot be checked, the
+call fails as ``LLMProviderError`` and nothing is sent.
 """
 
 from __future__ import annotations
@@ -52,6 +44,7 @@ class MaskingLLMProvider(LLMProvider):
         tools: list[dict] | None = None,
         tool_choice: str | None = None,
         timeout: float | None = None,
+        max_tokens: int | None = None,
     ) -> ChatResult:
         vault = Vault(self._detector)
         try:
@@ -61,7 +54,9 @@ class MaskingLLMProvider(LLMProvider):
         if vault.used and sent and isinstance(sent[0].get("content"), str):
             sent[0] = {**sent[0], "content": PLACEHOLDER_NOTE + sent[0]["content"]}
         result = self._inner.generate_with_tools(
-            sent, tools=tools, tool_choice=tool_choice, timeout=timeout
+            sent, tools=tools, tool_choice=tool_choice, timeout=timeout,
+            # Only when set: a provider (or test fake) may not take the keyword.
+            **({"max_tokens": max_tokens} if max_tokens else {}),
         )
         return ChatResult(
             text=vault.restore(result.text),
