@@ -44,7 +44,6 @@ from ..security.client_ip import resolve_client_ip
 from ..security.rate_limit import limit_email
 from ..vectorstore import build_vector_store
 from ..askfriend import slack_link
-from ..organise import archive as organise_archive
 from ..auth.oauth_state import LINK_GITHUB, peek_state_provider
 from ..workspaces import assert_member
 from .deps import SESSION_COOKIE_FLAGS, SESSION_COOKIE_NAME, get_session, public_api_url
@@ -499,17 +498,6 @@ def callback(
             logger.info("ask-friend: Slack sign-in failed: %s", exc)
             return _frontend_redirect(settings, "/account?link_error=slack")
         return _frontend_redirect(settings, "/account?linked=slack")
-
-    if provider.lower() == "google" and peek_state_provider(state) == organise_archive.PROVIDER:
-        # The reviewer's own Google sign-in for archiving copies, routed the same way.
-        workspace_id = peek_state_workspace(state, provider=organise_archive.PROVIDER)
-        page = f"/workspaces/{workspace_id}/organise" if workspace_id else "/admin/organise"
-        try:
-            organise_archive.finish(code, state)
-        except (OAuthError, ConfigurationError) as exc:
-            logger.info("organise: Google sign-in failed: %s", exc)
-            return _frontend_redirect(settings, f"{page}?link_error=google")
-        return _frontend_redirect(settings, f"{page}?linked=google")
 
     try:
         org_id, workspace_id = consume_state(state, provider=provider)

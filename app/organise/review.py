@@ -1,4 +1,6 @@
-"""What a reviewer sees and decides: groups of copies, "not duplicates", "keep this one".
+"""What a reviewer sees and decides: groups of copies ("keep this one", "not the
+same"), conflicting figures ("not a conflict"; fixed in the tool) and old versions
+("mark outdated" keeps the newer one, "still current").
 
 The reviewer is whoever can FIX a scope: an admin company-wide, a space's
 owner in a space (`api/organise.py` checks the role). Being admin grants no
@@ -25,6 +27,8 @@ MAX_DECISION_DOCS = 50
 
 #: A scope's rows: NULL is company-wide, and never matches a space.
 SCOPE = "workspace_id IS NOT DISTINCT FROM %s"
+#: Verdicts that are copies of one document (grouped); the others are pairs.
+COPIES = ("duplicate", "contained")
 
 
 # --- the switch ---------------------------------------------------------------
@@ -94,24 +98,35 @@ def _union(pairs: list[tuple[str, str]]) -> list[set[str]]:
     return sorted(groups.values(), key=lambda g: (-len(g), sorted(g)))
 
 
-def _open_pairs(conn, org_id: str, workspace_id: str | None) -> tuple[list[tuple[str, str, str]], bool]:
+def _open_pairs(conn, org_id: str, workspace_id: str | None,
+                verdicts: tuple[str, ...] = COPIES) -> tuple[list[tuple[str, str, str]], bool]:
     rows = conn.execute(
         f"""
         SELECT doc_a::text, doc_b::text, verdict FROM duplicate_pairs
-         WHERE org_id = %s AND {SCOPE} AND status = 'open'
+         WHERE org_id = %s AND {SCOPE} AND status = 'open' AND verdict = ANY(%s)
          ORDER BY found_at DESC, doc_a, doc_b
          LIMIT %s
         """,
-        (org_id, workspace_id, MAX_PAIRS + 1),
+        (org_id, workspace_id, list(verdicts), MAX_PAIRS + 1),
     ).fetchall()
     return [tuple(r) for r in rows[:MAX_PAIRS]], len(rows) > MAX_PAIRS
 
 
+def _not_replaced(org_id: str, pairs: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """Conflicts and old versions whose documents are both still in use. A
+    reviewer who kept one copy has one conflict left, not one per copy: the
+    replaced copy no longer answers, and goes when they remove it."""
+    gone = replaced_by(org_id, {x for a, b, _ in pairs for x in (a, b)})
+    return [p for p in pairs if p[0] not in gone and p[1] not in gone]
+
+
 def open_group_count(org_id: str, workspace_id: str | None) -> int:
-    """Groups waiting in a scope, for the bell (a count, never a title)."""
+    """Items waiting in a scope, for the bell (a count, never a title): groups
+    of copies, plus each conflict and old version."""
     with get_connection() as conn:
         pairs, _ = _open_pairs(conn, org_id, workspace_id)
-    return len(_union([(a, b) for a, b, _ in pairs]))
+        others, _ = _open_pairs(conn, org_id, workspace_id, ("conflict", "outdated"))
+    return len(_union([(a, b) for a, b, _ in pairs])) + len(_not_replaced(org_id, others))
 
 
 def documents(conn, org_id: str, ids: list[str], viewer: Viewer) -> dict[str, dict]:
@@ -173,21 +188,56 @@ def groups(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
                 for a, b, verdict in pairs if a in members and b in members
             ],
         })
-    return {"groups": out, "hidden": hidden, "more": more,
-            "decided": decided(org_id, workspace_id, viewer)}
+    found = findings(org_id, workspace_id, viewer)
+    return {"groups": out, "hidden": hidden + found.pop("hidden"), "more": more or found.pop("more"),
+            **found, "decided": decided(org_id, workspace_id, viewer)}
 
 
-#: How long a kept group stays on the page, to archive its copies or restore them.
+def findings(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
+    """Open conflicts and old versions the viewer can open both sides of.
+
+    A conflict is checked again on the documents' CURRENT text: once one side
+    is fixed in its tool and synced, it is no longer shown (the weekly run then
+    removes it). An old version is ``[older, newer]`` by the titles' years.
+    """
+    with get_connection(org_id=org_id) as conn:
+        pairs, more = _open_pairs(conn, org_id, workspace_id, ("conflict", "outdated"))
+    pairs = _not_replaced(org_id, pairs)
+    with get_connection(org_id=org_id) as conn:
+        docs = documents(conn, org_id, sorted({x for a, b, _ in pairs for x in (a, b)}), viewer)
+        visible = [p for p in pairs if docs.get(p[0], {}).get("visible") and docs.get(p[1], {}).get("visible")]
+        texts = detect.load_sentences(
+            conn, org_id, sorted({x for a, b, v in visible if v == "conflict" for x in (a, b)}))
+    shown = lambda d: {k: v for k, v in docs[d].items() if k != "visible"}  # noqa: E731
+    conflicts, outdated = [], []
+    for a, b, verdict in visible:
+        if verdict == "conflict":
+            lines = detect.number_conflicts(texts.get(a, {}), texts.get(b, {}))
+            if lines and len(conflicts) < MAX_GROUPS:
+                conflicts.append({"id": f"{a},{b}", "documents": [shown(a), shown(b)],
+                                  "conflicts": [list(line) for line in lines]})
+            continue
+        va, vb = (detect.title_version(docs[d]["title"] or "") for d in (a, b))
+        if va and vb and va[1] != vb[1] and len(outdated) < MAX_GROUPS:
+            old, new = (a, b) if va[1] < vb[1] else (b, a)
+            outdated.append({"id": f"{a},{b}", "documents": [shown(old), shown(new)]})
+    return {"conflicts": conflicts, "outdated": outdated,
+            "hidden": len(pairs) - len(visible), "more": more}
+
+
+#: How long a kept group stays on the page, a list of what to remove in the tools.
 DECIDED_DAYS = 30
 
 
 def decided(org_id: str, workspace_id: str | None, viewer: Viewer) -> list[dict]:
-    """Groups a copy was kept in, recently: the kept copy, the others, and which
-    of them are archived. Only groups the viewer can open in full."""
+    """Groups a copy was kept in, recently (an old version marked outdated is
+    kept like a copy: the newer one is kept): the kept copy first, then the
+    others, for the reviewer to remove in their tool. Only groups the viewer
+    can open in full."""
     with get_connection() as conn:
         rows = conn.execute(
             f"""
-            SELECT doc_a::text, doc_b::text, kept_doc::text FROM duplicate_pairs
+            SELECT doc_a::text, doc_b::text, kept_doc::text, verdict FROM duplicate_pairs
              WHERE org_id = %s AND {SCOPE} AND status = 'resolved' AND kept_doc IS NOT NULL
                AND decided_at > now() - make_interval(days => %s)
              ORDER BY decided_at DESC
@@ -195,15 +245,14 @@ def decided(org_id: str, workspace_id: str | None, viewer: Viewer) -> list[dict]
             """,
             (org_id, workspace_id, DECIDED_DAYS, MAX_PAIRS),
         ).fetchall()
-        kept_of = {}
-        for a, b, kept in rows:
+        kept_of, outdated = {}, set()
+        for a, b, kept, verdict in rows:
             kept_of[a] = kept_of[b] = kept
-        all_groups = _union([(a, b) for a, b, _ in rows])
+            if verdict == "outdated":
+                outdated |= {a, b}
+        all_groups = _union([(a, b) for a, b, _, _ in rows])
         ids = sorted({x for g in all_groups for x in g})
         docs = documents(conn, org_id, ids, viewer)
-        archived = {r[0]: r[1].isoformat() for r in conn.execute(
-            "SELECT document_id::text, archived_at FROM archived_copies "
-            "WHERE org_id = %s AND document_id = ANY(%s::uuid[])", (org_id, ids)).fetchall()}
     out = []
     for members in all_groups:
         if not all(docs.get(d, {}).get("visible") for d in members) or len(out) >= MAX_GROUPS:
@@ -212,8 +261,9 @@ def decided(org_id: str, workspace_id: str | None, viewer: Viewer) -> list[dict]
         out.append({
             "id": ",".join(sorted(members)),
             "kept": kept,
+            "outdated": bool(members & outdated),
             "documents": [
-                {**{k: v for k, v in docs[d].items() if k != "visible"}, "archived_at": archived.get(d)}
+                {k: v for k, v in docs[d].items() if k != "visible"}
                 for d in sorted(members, key=lambda d: d != kept)
             ],
         })
@@ -239,6 +289,8 @@ def check_group(conn, org_id: str, workspace_id: str | None, doc_ids: list[str],
 
 def _decide(org_id: str, workspace_id: str | None, doc_ids: list[str], viewer: Viewer,
             user_id: str, status: str, kept: str | None) -> int:
+    # A conflict is only dismissed: nothing is "kept" between two different documents.
+    verdicts = [*COPIES, "outdated"] if kept else [*COPIES, "outdated", "conflict"]
     with get_connection() as conn:
         check_group(conn, org_id, workspace_id, doc_ids, viewer)
         n = conn.execute(
@@ -246,9 +298,9 @@ def _decide(org_id: str, workspace_id: str | None, doc_ids: list[str], viewer: V
             UPDATE duplicate_pairs
                SET status = %s, kept_doc = %s, decided_by = %s, decided_at = now()
              WHERE org_id = %s AND {SCOPE} AND status = 'open'
-               AND doc_a = ANY(%s::uuid[]) AND doc_b = ANY(%s::uuid[])
+               AND doc_a = ANY(%s::uuid[]) AND doc_b = ANY(%s::uuid[]) AND verdict = ANY(%s)
             """,
-            (status, kept, user_id, org_id, workspace_id, doc_ids, doc_ids),
+            (status, kept, user_id, org_id, workspace_id, doc_ids, doc_ids, verdicts),
         ).rowcount
     if not n:
         raise NotReviewable("nothing open between these documents")
@@ -257,7 +309,7 @@ def _decide(org_id: str, workspace_id: str | None, doc_ids: list[str], viewer: V
 
 def dismiss(org_id: str, workspace_id: str | None, doc_ids: list[str], viewer: Viewer,
             user_id: str) -> int:
-    """"Not duplicates": never suggested again."""
+    """"Not the same" / "not a conflict" / "still current": never suggested again."""
     return _decide(org_id, workspace_id, doc_ids, viewer, user_id, "dismissed", None)
 
 
@@ -276,9 +328,9 @@ def keep(org_id: str, workspace_id: str | None, doc_ids: list[str], kept: str, v
 def replaced_by(org_id: str, doc_ids: set[str]) -> dict[str, str]:
     """``{replaced copy: kept copy}`` among ``doc_ids``'s decided groups.
 
-    Only `duplicate` pairs: in a `contained` pair the copy not kept may be the
-    larger document (the handbook holding the policy), whose other pages must
-    stay findable.
+    `duplicate` pairs and old versions marked outdated. Not `contained`: the
+    copy not kept may be the larger document (the handbook holding the policy),
+    whose other pages must stay findable.
     """
     if not doc_ids:
         return {}
@@ -287,7 +339,7 @@ def replaced_by(org_id: str, doc_ids: set[str]) -> dict[str, str]:
             """
             SELECT CASE WHEN doc_a = kept_doc THEN doc_b ELSE doc_a END::text, kept_doc::text
               FROM duplicate_pairs
-             WHERE org_id = %s AND status = 'resolved' AND verdict = 'duplicate'
+             WHERE org_id = %s AND status = 'resolved' AND verdict IN ('duplicate', 'outdated')
                AND kept_doc IS NOT NULL
                AND (doc_a = ANY(%s::uuid[]) OR doc_b = ANY(%s::uuid[]))
             """,

@@ -137,7 +137,7 @@ Who sees what: Drive and Slack follow their sharing; Linear follows team members
 
 | When | Task |
 | --- | --- |
-| Weekly | Feedback and unanswered topics; approve or reject **Colleague answers** |
+| Weekly | Feedback and unanswered topics; approve or reject **Suggestions** |
 | Monthly | Review admins and space owners |
 | Quarterly | Re-check every tool's scope against Part 5 |
 | Each release | Read "What's new"; tell employees what changed |

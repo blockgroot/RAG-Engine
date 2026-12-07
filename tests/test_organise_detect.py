@@ -73,3 +73,63 @@ def test_candidate_pairs_are_nearest_and_once():
     vectors = np.array([[1.0, 0.0], [0.99, 0.05], [0.0, 1.0]])
     pairs = detect.candidate_pairs(["a", "b", "c"], vectors, neighbours=2, min_cosine=0.9)
     assert [(a, b) for a, b, _ in pairs] == [("a", "b")]
+
+
+def test_conflicting_figures_across_different_documents():
+    handbook = detect.sentences(
+        "Welcome to the company. Employees get 18 days of paid leave per year. "
+        "The office opens at nine in the morning."
+    )
+    policy = detect.sentences(POLICY)
+    assert detect.number_conflicts(policy, handbook) == [
+        ("Employees get 21 days of paid leave per year.", "Employees get 18 days of paid leave per year.")]
+    # Same figures, or different wording with no number, is no conflict.
+    assert detect.number_conflicts(policy, policy) == []
+    assert detect.number_conflicts(detect.sentences("Leave must be approved by the manager."),
+                                   detect.sentences("Leave must be approved by the director.")) == []
+
+
+def _pair(a_title, b_title, a_text, b_text, *, a_provider="google", b_provider="google", b_public=True):
+    a = Doc("1", a_title, a_provider, True, ())
+    b = Doc("2", b_title, b_provider, b_public, () if b_public else ("x@a.com", "y@a.com"))
+    sa, sb = detect.sentences(a_text), detect.sentences(b_text)
+    return detect.Pair(a, b, 0.9, detect.containment(sa, sb), detect.containment(sb, sa),
+                       detect.changed_sentences(sa, sb), detect.number_conflicts(sa, sb))
+
+
+def test_pair_verdicts():
+    handbook = POLICY + " The office opens at nine. Laptops are issued on day one. Badges are worn at all times."
+    changed = handbook.replace("21 days", "18 days").replace(POLICY.split(". ")[1], "Managers approve leave in Keka")
+    # A copy across tools or sharing is not a copy; a differing figure is still a conflict.
+    assert _pair("Leave", "Leave", POLICY, POLICY).verdict == "duplicate"
+    assert _pair("Leave", "Leave", POLICY, POLICY, b_provider="notion").verdict == "related"
+    assert _pair("Leave", "Handbook", "Employees get 21 days of paid leave per year. Other text here entirely.",
+                 changed, b_provider="notion").verdict == "conflict"
+    # A series of records ("Status 12 Nov") differs in numbers by nature.
+    assert _pair("Status 12 Nov", "Status 19 Nov", "We shipped 4 features this week.",
+                 "We shipped 6 features this week.").verdict == "related"
+
+
+def test_outdated_versions_by_title():
+    docs = [Doc("1", "Holiday List 2024", "google", True, ()),
+            Doc("2", "Holiday List 2026", "notion", True, ()),
+            Doc("3", "Holiday List 2025", "google", True, ()),
+            Doc("4", "Onboarding v2", "notion", True, ()),
+            Doc("5", "Onboarding v3", "notion", True, ()),
+            Doc("6", "Status 12 Nov", "google", True, ()),
+            Doc("7", "Status 19 Nov", "google", True, ())]
+    found = {(o.id, n.id) for o, n in detect.outdated_pairs(docs)}
+    assert found == {("1", "2"), ("3", "2"), ("4", "5")}
+
+
+def test_summary_with_a_wrong_figure_is_a_conflict_not_a_copy():
+    """Keeping the policy never replaces a summary inside it, so a wrong figure
+    there must reach Conflicts, where the admin fixes it in the tool."""
+    lines = [f"Rule number {w} applies to every team in the company." for w in
+             ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")]
+    policy = " ".join(lines + ["Employees get 21 days of paid leave per year.", "Badges are worn at all times.",
+                               "Laptops are issued on day one.", "The office opens at nine each day."])
+    summary = " ".join(lines + ["Employees get 18 days of paid leave per year."])
+    assert _pair("Leave Policy", "Leave summary", summary, policy).verdict == "conflict"
+    fixed = summary.replace("18 days", "21 days")
+    assert _pair("Leave Policy", "Leave summary", fixed, policy).verdict == "contained"

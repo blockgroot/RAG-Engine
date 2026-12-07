@@ -1,4 +1,5 @@
-"""The weekly run: find each company's copies and keep them as suggestions.
+"""The weekly run: find each company's copies, conflicting figures and replaced
+versions (`detect`), and keep them as suggestions.
 
 On only where the company's admin switched it on (an ``action_policies`` row
 ``organise``); a space's owner can switch it off there, never on (the same
@@ -6,9 +7,10 @@ rule as Agent mode). Run from ``jobs.worker.run_upkeep``, which every worker
 calls hourly: a company is CLAIMED by one conditional UPDATE, so two workers
 never run it twice in a week. Nothing in a source tool is touched.
 
-Only pairs the same people can open are kept (CLAUDE.md §3): merging two
-copies with different sharing either shows one audience the other's copy or
-takes access away. Personal documents never reach here (`detect.find_pairs`).
+Copies are kept only when the same people can open both (CLAUDE.md §3):
+keeping one of two copies with different sharing either shows one audience the
+other's copy or takes access away. A conflict or an old version needs no such
+rule: nothing is merged, and a reviewer sees it only when they can open both. Personal documents never reach here (`detect.find_pairs`).
 """
 
 from __future__ import annotations
@@ -76,7 +78,7 @@ def save_scope(conn, org_id: str, workspace_id: str | None, pairs: list[detect.P
     not find again is removed, unless the run stopped early (it may simply not
     have been read). Returns how many pairs were kept.
     """
-    kept = [p for p in pairs if p.verdict != "related" and detect.same_sharing(p.a, p.b)]
+    kept = [p for p in pairs if p.verdict != "related"]
     for p in kept:
         conn.execute(
             """

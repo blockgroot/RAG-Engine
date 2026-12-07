@@ -210,7 +210,7 @@ def _review_items(org_id: str, workspace_id: str | None, scope: str, href: str) 
 
 
 def _duplicate_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
-    """Groups of copies waiting for a decision: a count, never a title (some
+    """Copies, conflicts and old versions waiting for a decision: a count, never a title (some
     may hold documents this reviewer cannot open). Never fails the bell."""
     try:
         from ..organise.review import open_group_count
@@ -225,8 +225,8 @@ def _duplicate_items(org_id: str, workspace_id: str | None, scope: str, href: st
         "severity": "medium",
         "provider": "",
         "scope": scope,
-        "title": f"{n} repeated document{'' if n == 1 else 's'} to clean up",
-        "detail": "Keep one copy of each so people find the right one.",
+        "title": f"{n} document{'' if n == 1 else 's'} to clean up",
+        "detail": "Copies, conflicting figures or old versions, so people find the right one.",
         "action": "Review",
         "href": href,
     }]

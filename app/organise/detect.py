@@ -1,4 +1,9 @@
-"""Find documents that are copies of each other, within one scope.
+"""Find documents that are copies of each other, disagree, or were replaced, within one scope.
+
+Three findings, one per pair (the strongest wins): ``duplicate``/``contained``
+(copies), ``outdated`` (titles equal but for a year or version, "Holiday List
+2024" / "Holiday List 2026") and ``conflict`` (two different documents whose
+nearly identical sentences state different numbers, "21 days" / "18 days").
 
 Embeddings only pick CANDIDATES: they place related text close together, not
 identical text ("18 days" and "21 days" embed alike; two regions' leave
@@ -28,8 +33,9 @@ MAX_DOCS = 5000
 #: Nearest documents looked at per document.
 NEIGHBOURS = 10
 #: Cosine between document vectors (mean of chunk vectors) to be a candidate.
-#: Deliberately loose: the words decide, this only limits what is compared.
-CANDIDATE_COSINE = 0.85
+#: Deliberately loose: the words decide, this only limits what is compared. Looser
+#: than a copy needs, so a policy and the handbook that restates it are compared.
+CANDIDATE_COSINE = 0.75
 #: Share of one document's sentences found in the other.
 SAME_TEXT = 0.9
 #: Similarity for two differing sentences to be shown as one changed sentence.
@@ -45,6 +51,9 @@ _KEYWORDS_PREFIX = "Keywords: "
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 _EDGE_PUNCT = re.compile(r"^[\W_]+|[\W_]+$")
 _DIGITS = re.compile(r"\d+")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+#: A title's year or version: "2024", "v2", "v2.1".
+_TITLE_VERSION = re.compile(r"\b(?:19|20)\d{2}\b|\bv\d+(?:\.\d+)*\b", re.IGNORECASE)
 
 
 def raw_chunk_text(stored: str) -> str:
@@ -102,6 +111,45 @@ def changed_sentences(a: dict[str, str], b: dict[str, str], limit: int = 3) -> l
     return pairs
 
 
+#: Similarity of two sentences, numbers masked, to state the same thing.
+SAME_CLAIM = 0.9
+
+
+def _mask(sentence: str) -> str:
+    return _NUMBER.sub("#", sentence)
+
+
+def number_conflicts(a: dict[str, str], b: dict[str, str], limit: int = 3) -> list[tuple[str, str]]:
+    """Sentences that say the same thing with different numbers, as written:
+    "Employees get 21 days…" / "All employees get 18 days…". Only numbers:
+    wording alone differing is style, not a disagreement."""
+    in_a, in_b = set(a), set(b)
+    masked_b: dict[str, list[str]] = {}
+    for s in b:
+        if s not in in_a and _NUMBER.search(s):
+            masked_b.setdefault(_mask(s), []).append(s)
+    keys = list(masked_b)[:MAX_DIFF_SENTENCES]
+    out: list[tuple[str, str]] = []
+    for s in [s for s in a if s not in in_b and _NUMBER.search(s)][:MAX_DIFF_SENTENCES]:
+        for key in difflib.get_close_matches(_mask(s), keys, n=1, cutoff=SAME_CLAIM):
+            other = next((o for o in masked_b[key] if _NUMBER.findall(o) != _NUMBER.findall(s)), None)
+            if other:
+                out.append((a[s], b[other]))
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def title_version(title: str) -> tuple[str, tuple[int, ...]] | None:
+    """``(title with its year/version masked, the numbers)``, or None when the
+    title has none. "Holiday List 2024" -> ("holiday list #", (2024,))."""
+    found = _TITLE_VERSION.findall(title)
+    if not found:
+        return None
+    nums = tuple(int(n) for f in found for n in re.findall(r"\d+", f))
+    return _TITLE_VERSION.sub("#", title.lower()).strip(), nums
+
+
 def verdict(a_in_b: float, b_in_a: float) -> str:
     """``duplicate`` (each holds the other), ``contained`` (one is part of the
     other, e.g. a policy that is also a section of the handbook) or ``related``."""
@@ -152,10 +200,44 @@ class Pair:
     a_in_b: float = 0.0
     b_in_a: float = 0.0
     changed: list[tuple[str, str]] = field(default_factory=list)
+    conflicts: list[tuple[str, str]] = field(default_factory=list)
+    #: Set for a pair found by its titles, not its words (``outdated``).
+    found_as: str | None = None
 
     @property
     def verdict(self) -> str:
-        return verdict(self.a_in_b, self.b_in_a)
+        """What the weekly run keeps: a copy needs the same tool and the same
+        people able to open both (CLAUDE.md §3); anything else is ``related``.
+
+        A ``contained`` document with a differing figure (a summary saying 18
+        days where the policy says 21) is a conflict, not a copy: keeping the
+        larger one does not replace the smaller (`review.replaced_by`), so it
+        would go on answering with the wrong figure. Once it is fixed, the next
+        run finds it contained."""
+        copies = verdict(self.a_in_b, self.b_in_a)
+        same = self.a.provider == self.b.provider and same_sharing(self.a, self.b)
+        if same and (copies == "duplicate" or (copies == "contained" and not self.conflicts)):
+            return copies
+        if self.found_as:
+            return self.found_as
+        if self.conflicts and not looks_like_series(self.a, self.b):
+            return "conflict"
+        return "related"
+
+
+def outdated_pairs(docs: list[Doc]) -> list[tuple[Doc, Doc]]:
+    """``(older, newest)`` for titles equal but for a year or version. Only the
+    newest of a series replaces; "Status 12 Nov" has no year and is a record."""
+    series: dict[str, list[tuple[tuple[int, ...], Doc]]] = {}
+    for d in docs:
+        tv = title_version(d.title)
+        if tv:
+            series.setdefault(tv[0], []).append((tv[1], d))
+    out = []
+    for members in series.values():
+        newest_v, newest = max(members, key=lambda m: m[0])
+        out += [(d, newest) for v, d in members if v < newest_v]
+    return out
 
 
 def candidate_pairs(ids: list[str], vectors, *, neighbours: int = NEIGHBOURS,
@@ -248,17 +330,22 @@ def load_sentences(conn, org_id: str, doc_ids: list[str]) -> dict[str, dict[str,
 
 
 def find_pairs(conn, org_id: str, workspace_id: str | None) -> tuple[list[Pair], int, bool]:
-    """Every candidate pair of one scope, measured. Returns ``(pairs, docs_read,
-    truncated)``. Personal documents and pairs of different providers are skipped."""
+    """Every candidate pair of one scope, measured, one per two documents.
+    Returns ``(pairs, docs_read, truncated)``. Personal documents are skipped."""
     docs, vectors, truncated = load_docs(conn, org_id, workspace_id)
     by_id = {d.id: d for d in docs}
     kept = [i for i, d in enumerate(docs) if not d.personal]
     raw = candidate_pairs([docs[i].id for i in kept], [vectors[i] for i in kept])
-    raw = [(a, b, s) for a, b, s in raw if by_id[a].provider == by_id[b].provider]
     texts = load_sentences(conn, org_id, sorted({x for a, b, _ in raw for x in (a, b)}))
-    pairs = []
+    pairs: dict[tuple[str, str], Pair] = {}
     for a, b, score in raw:
         sa, sb = texts.get(a, {}), texts.get(b, {})
-        pairs.append(Pair(by_id[a], by_id[b], score, containment(sa, sb), containment(sb, sa),
-                          changed_sentences(sa, sb)))
-    return pairs, len(docs), truncated
+        pairs[(a, b)] = Pair(by_id[a], by_id[b], score, containment(sa, sb), containment(sb, sa),
+                             changed_sentences(sa, sb), number_conflicts(sa, sb))
+    for old, new in outdated_pairs([docs[i] for i in kept]):
+        key = (old.id, new.id) if old.id < new.id else (new.id, old.id)
+        if key in pairs:
+            pairs[key].found_as = "outdated"  # still a copy if the words say so
+        else:
+            pairs[key] = Pair(by_id[key[0]], by_id[key[1]], 0.0, found_as="outdated")
+    return list(pairs.values()), len(docs), truncated

@@ -785,28 +785,37 @@ export type DuplicateGroup = {
   pairs: { a: string; b: string; verdict: "duplicate" | "contained"; changed: [string, string][] }[];
 };
 
-/** A group a copy was kept in (last 30 days): archive the others, or restore. */
+/** A group a copy was kept in (last 30 days): the others, to remove in their tool. */
 export type DecidedGroup = {
   id: string;
   kept: string;
-  /** The kept copy first. `archived_at`: when Handbook archived it, or null. */
-  documents: (DuplicateDocument & { archived_at: string | null })[];
+  /** An old version marked outdated: `kept` is the newer one. */
+  outdated: boolean;
+  /** The kept copy first. */
+  documents: DuplicateDocument[];
 };
 
-export type ArchiveResult = {
+/** Two different documents stating different figures. `conflicts`: each one's
+ * sentence, `documents[0]`'s first, read from their current text. */
+export type ConflictPair = {
   id: string;
-  title: string;
-  status: "archived" | "partly" | "skipped";
-  reason: string | null;
+  documents: DuplicateDocument[];
+  conflicts: [string, string][];
+};
+
+/** An old version: `documents` is [older, newer], by the titles' years or versions. */
+export type OutdatedPair = {
+  id: string;
+  documents: DuplicateDocument[];
 };
 
 export type OrganisePage = {
   enabled: boolean;
   company_enabled: boolean;
-  /** The reviewer signed in to Google as themselves (needed to archive). */
-  google_connected: boolean;
   decided: DecidedGroup[];
   groups: DuplicateGroup[];
+  conflicts: ConflictPair[];
+  outdated: OutdatedPair[];
   /** Groups holding a document this reviewer cannot open: counted, never named. */
   hidden: number;
   more: boolean;

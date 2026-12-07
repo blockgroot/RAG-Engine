@@ -588,7 +588,7 @@ function WorkspaceDetailPageInner() {
               <a href="#space-people-title">People</a>
               <a href="#space-sources">Sources</a>
               <a href="#space-act-title">Agent mode</a>
-              <Link href={`/workspaces/${workspaceId}/answers`}>Colleague answers</Link>
+              <Link href={`/workspaces/${workspaceId}/answers`}>Suggestions</Link>
               <Link href={`/workspaces/${workspaceId}/organise`}>Cleanup</Link>
             </nav>
           )}

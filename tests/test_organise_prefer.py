@@ -33,6 +33,12 @@ def test_kept_copy_is_preferred(store, org_cleanup):
     hits = [_hit(org, old, 0.9), _hit(org, kept, 0.88), _hit(org, handbook), _hit(org, other)]
     # The old copy goes; the handbook stays (a "contained" pair never hides the larger document).
     assert [h.document_id for h in _prefer_kept(org, hits)] == [kept, handbook, other]
+    # An old version marked outdated gives way to the newer one the same way.
+    with get_connection() as conn:
+        a, b = sorted((other, handbook))
+        conn.execute("INSERT INTO duplicate_pairs (org_id, doc_a, doc_b, verdict, status, kept_doc) "
+                     "VALUES (%s, %s, %s, 'outdated', 'resolved', %s)", (org, a, b, handbook))
+    assert [h.document_id for h in _prefer_kept(org, [_hit(org, other), _hit(org, handbook)])] == [handbook]
     # Without the kept copy among the results (e.g. the asker cannot open it), nothing is hidden.
     assert _prefer_kept(org, [_hit(org, old), _hit(org, other)]) == [_hit(org, old), _hit(org, other)]
 
