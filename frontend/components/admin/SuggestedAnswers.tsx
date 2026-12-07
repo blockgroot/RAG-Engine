@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Shared answers: what the colleague already agreed to share, for the scope's approver
+ * Suggestions: what the colleague already agreed to share, for the scope's approver
  * (admin: /admin/answers; space owner: /workspaces/<id>/answers). Add indexes the
  * (editable) text and, unless left out, the files; Reject drops it; a live one can be removed.
  */
@@ -99,7 +99,7 @@ export function SuggestedAnswers({ workspaceId }: { workspaceId?: string | null 
   const shown = tab ?? (waiting.length || !live.length ? "waiting" : "live");
 
   return (
-    <section className="rv" aria-label="Shared answers">
+    <section className="rv" aria-label="Suggestions">
       <div className="rv-tabs" role="tablist" aria-label="Show">
         <button type="button" role="tab" aria-selected={shown === "waiting"} onClick={() => setTab("waiting")}>
           Waiting for you <span className="rv-tab-n">{waiting.length}</span>

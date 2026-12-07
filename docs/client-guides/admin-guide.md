@@ -90,7 +90,7 @@ If the colleague's answer is useful for everyone, they can choose to share it. S
 
 ### Approving shared answers
 
-The bell tells you when an answer is waiting. Open **Shared answers** to read it.
+The bell tells you when an answer is waiting. Open **Suggestions** to read it.
 
 - **Add to Handbook**: Handbook starts using it to answer the next person who asks. You can edit it first.
 - **Reject**: it's not used, and it's deleted.

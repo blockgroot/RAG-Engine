@@ -13,7 +13,7 @@
  * as the reviewer (their own Google sign-in); Restore undoes it. Nothing is
  * deleted. Notion copies are linked, for the reviewer to archive in Notion.
  *
- * Laid out like Shared answers: two tabs (to review, kept). A group's copies
+ * Laid out like Suggestions: two tabs (to review, kept). A group's copies
  * sit side by side as choices, each with its own wording where they differ, so
  * comparing and picking are one step. What archiving does is said once.
  */

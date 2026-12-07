@@ -293,7 +293,7 @@
 .room-sources .room-add-grid .source-row-actions .button { line-height: 1.25; }
 
 /* Cleanup (components/admin/Cleanup.tsx): the gap list, plus a summary bar and copy rows. */
-/* ===== Review queues: Shared answers and Cleanup ======================
+/* ===== Review queues: Suggestions and Cleanup ======================
    Tabs over one list; each item is one plain card, its parts set apart by
    space and rules, not boxes inside boxes. Muted tint, no bright greens. */
 .rv { display: grid; gap: 1rem; }
@@ -326,7 +326,7 @@
 .rv-sub { margin: 0.35rem 0 0; font-size: 0.82rem; color: var(--ink-muted); }
 .rv-flag { flex: none; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.72rem; font-weight: 650; color: #93370d; background: #fdf3e7; }
 
-/* Shared answers: the reply is one tile, like a Cleanup copy; it lights up while edited. */
+/* Suggestions: the reply is one tile, like a Cleanup copy; it lights up while edited. */
 .rv-tile {
   margin-top: 1rem; display: grid; gap: 0.55rem; padding: 0.85rem 0.95rem; border-radius: 14px;
   border: 1px solid var(--mk-line); background: #fbfcfc; transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;

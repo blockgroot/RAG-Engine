@@ -364,7 +364,7 @@ export function AppShell({
                     <IconAnswers />
                   </span>
                   <span className="rail-link-copy">
-                    <span className="rail-link-title">Shared answers</span>
+                    <span className="rail-link-title">Suggestions</span>
                     <span className="rail-link-hint">From Ask a friend</span>
                   </span>
                 </Link>
