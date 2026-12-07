@@ -110,8 +110,8 @@ function IconAnswers() {
   );
 }
 
-function IconDuplicates() {
-  // Two overlapping pages: copies of one document.
+function IconCleanup() {
+  // Two overlapping pages: one document saved twice.
   return (
     <RailIcon>
       <path d="M8.5 4.5h9a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 7 16V6a1.5 1.5 0 0 1 1.5-1.5z" {...SOFT} {...LINE} />
@@ -376,11 +376,11 @@ export function AppShell({
                   aria-current={pathname.startsWith("/admin/organise") ? "page" : undefined}
                 >
                   <span className="rail-ico">
-                    <IconDuplicates />
+                    <IconCleanup />
                   </span>
                   <span className="rail-link-copy">
-                    <span className="rail-link-title">Duplicates</span>
-                    <span className="rail-link-hint">Copies of one document</span>
+                    <span className="rail-link-title">Cleanup</span>
+                    <span className="rail-link-hint">Repeated documents</span>
                   </span>
                 </Link>
                 {/* Always shown to admins: this is where they turn Act on. */}

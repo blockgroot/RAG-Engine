@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
 import { AppShell } from "@/components/shell/AppShell";
-import { DuplicateGroups } from "@/components/admin/DuplicateGroups";
+import { Cleanup } from "@/components/admin/Cleanup";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { api } from "@/lib/api";
 import { useMe } from "@/lib/useMe";
@@ -32,10 +32,10 @@ export default function SpaceOrganisePage() {
       <main className="page-wide studio-page stack">
         <PageHeader
           eyebrow={name ? `Space · ${name}` : "Space"}
-          title="Duplicates"
-          description="Documents in this space that are copies of each other. Keep the right one so members stop finding the old copy."
+          title="Cleanup"
+          description="Documents saved more than once in this space. Keep one, and members find the right one."
         />
-        <DuplicateGroups workspaceId={workspaceId} />
+        <Cleanup workspaceId={workspaceId} />
       </main>
     </AppShell>
   );
