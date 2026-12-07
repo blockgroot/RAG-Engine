@@ -219,7 +219,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         BodyLimitMiddleware,
         max_bytes=settings.max_request_bytes,
-        # One request carries every file picked (`frontend/lib/api.ts`), up to a
+        # One request carries every file picked (`frontend/lib/api/chat.ts`), up to a
         # chat's whole allowance, each at the per-file cap, plus multipart room.
         upload_max_bytes=attachments.max_bytes * attachments.max_per_conversation
         + 1024 * 1024,

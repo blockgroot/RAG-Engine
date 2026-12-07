@@ -314,8 +314,7 @@ first, only the first `FULL_DETAIL` with their values (the rest headers only).
 A breakdown asked beside a period that the chart cannot draw is refused, also on
 a read page's Period column.
 The model is shown every value of a small category column (up to
-`extract.CATEGORY_SAMPLES`; tables stored with five are re-sampled from their rows once,
-`schema_marks` `category_samples_twelve`). With no column
+`extract.CATEGORY_SAMPLES`). With no column
 from the model, a column the question names by its header is the breakdown, not the
 date column; a column of which the question types exactly ONE value, undrawn and
 unfiltered, is filtered on it (`resolve._typed_values`); two values are a comparison.
@@ -462,7 +461,7 @@ its column header reaches the table form even when the model's check said no
 named column lacks moves to the ONE column holding it; a name or a period the table
 does not hold is STATED in the passage (`_Absent`), never answered as 0 or dropped.
 A filter whose value is also a word of the table's own headers ("Applied" beside
-"Applied Via") is worked out BOTH ways, labelled (`_without_header_words`): the
+"Applied Via") is worked out BOTH ways, labelled (`table_answers._broader`): the
 word may name what the sheet holds, not a stage. The form QUOTES every person, company or item the question names (`named`, kept only
 when the quote is in the question); one that no cell of the offered tables holds as
 whole words (`store.holds_words`) drops every figure and the passage says so: a figure

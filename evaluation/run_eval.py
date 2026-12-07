@@ -114,7 +114,7 @@ def main() -> int:
             r.source == "policy" for r in results if r.case.category == "web"
         )
         if ragas_report is not None:
-            print(f"RAGAS means: " + ", ".join(
+            print("RAGAS means: " + ", ".join(
                 f"{m}={ragas_report.means.get(m, float('nan')):.3f}"
                 for m in ragas_report.means
             ))

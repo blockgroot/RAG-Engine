@@ -462,7 +462,8 @@ def main(only: list[str]) -> int:
         print(f"{'PASS' if not wrong else 'FAIL'} {name} ({time.time() - t:.0f}s, {trace.model_calls} model calls)"
               + "".join(f"\n   - {w}" for w in wrong), flush=True)
         for tool, args in trace.cards:
-            print(f"   card: {tool} {re.sub(r'\\s+', ' ', json.dumps(args))[:240]}", flush=True)
+            shown = re.sub(r"\s+", " ", json.dumps(args))[:240]
+            print(f"   card: {tool} {shown}", flush=True)
         if trace.reads:
             print(f"   read: {trace.reads}" + (f" (live: {TRACE_CHANNEL})" if TRACE_CHANNEL else ""), flush=True)
         if trace.gaps:

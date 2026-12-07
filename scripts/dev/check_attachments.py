@@ -27,7 +27,7 @@ from app.db import get_connection
 from app.config.settings import CloudinarySettings
 
 _folder = CloudinarySettings.from_env().folder
-print(f"database: the DATABASE_URL in your environment")
+print("database: the DATABASE_URL in your environment")
 print(f"cloudinary folder: {_folder}")
 print(
     "  NOTE: these two are configured separately. Reading the PRODUCTION "
