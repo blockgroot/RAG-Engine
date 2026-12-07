@@ -380,7 +380,7 @@ export function AppShell({
                   </span>
                   <span className="rail-link-copy">
                     <span className="rail-link-title">Cleanup</span>
-                    <span className="rail-link-hint">Repeated documents</span>
+                    <span className="rail-link-hint">Copies, conflicts, old files</span>
                   </span>
                 </Link>
                 {/* Always shown to admins: this is where they turn Act on. */}

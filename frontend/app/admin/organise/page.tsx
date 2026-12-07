@@ -24,7 +24,7 @@ export default function OrganisePage() {
         <PageHeader
           eyebrow="Company"
           title="Cleanup"
-          description="Documents saved more than once in Google Drive and Notion. Keep one, and people find the right one."
+          description="Copies, conflicting figures and old versions in Google Drive and Notion. Sort them out, and people find the right one."
         />
         <Cleanup />
       </main>

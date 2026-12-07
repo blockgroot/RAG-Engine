@@ -33,7 +33,7 @@ export default function SpaceOrganisePage() {
         <PageHeader
           eyebrow={name ? `Space · ${name}` : "Space"}
           title="Cleanup"
-          description="Documents saved more than once in this space. Keep one, and members find the right one."
+          description="Copies, conflicting figures and old versions in this space. Sort them out, and members find the right one."
         />
         <Cleanup workspaceId={workspaceId} />
       </main>

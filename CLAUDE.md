@@ -154,12 +154,17 @@ GitHub; employees get answers from *their* data.
   a personal document is never considered. A reviewer sees a group only when they can open
   every document in it (others are a count), re-checked on each decision. Answers drop a
   replaced copy only when its KEPT copy is also a candidate (`retrieval._prefer_kept`),
-  `duplicate` pairs only (a `contained` pair's other copy may be the larger document).
-  Archiving (`organise/archive.py`) is the reviewer's OWN Google sign-in (`google_archive`,
-  drive scope, their work address), never the read-only sync connection; it marks, renames
-  and moves a copy into an `Archive` folder in the SAME parent (sharing is inherited from
-  the folder), never deletes or trashes, and records each step so Restore reverses it.
-  Notion pages are not written.
+  `duplicate` and `outdated` pairs only (a `contained` pair's other copy may be the larger
+  document). The same run also keeps `conflict` (two different documents, any tool or
+  sharing, whose sentences match with only their NUMBERS changed; never kept, only
+  dismissed, and re-read on the current text so a synced fix hides it) and `outdated`
+  (titles equal but for a year or version; "Mark outdated" keeps the newer one like a copy).
+  A copy needs the same tool AND sharing; a conflict or old version needs neither, since
+  nothing is merged. Precedence per pair: copy, then outdated, then conflict; a `contained`
+  pair with a differing figure is a conflict (keeping the larger never replaces the smaller).
+  A conflict or old version with a side already replaced (a copy not kept) is not shown.
+  Handbook only SUGGESTS: it writes nothing to Drive or Notion; Kept links the other
+  copies for the reviewer to remove in their tool.
 
 ## 4. Grounding and citations
 

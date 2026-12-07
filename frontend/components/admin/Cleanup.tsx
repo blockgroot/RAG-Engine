@@ -8,21 +8,28 @@
  *
  * Only groups the reviewer can open in full are listed; others are a count.
  * After "Keep", answers read the kept copy wherever both match
- * (`retrieval._prefer_kept`), and the group moves to "Kept". There, "Archive"
- * marks, renames and moves the Drive copies into an Archive folder beside them,
- * as the reviewer (their own Google sign-in); Restore undoes it. Nothing is
- * deleted. Notion copies are linked, for the reviewer to archive in Notion.
+ * (`retrieval._prefer_kept`), and the group moves to "Kept": a list of the other
+ * copies, each linked, for the reviewer to remove in its tool. Handbook only
+ * suggests; it changes nothing in Drive or Notion.
  *
- * Laid out like Suggestions: two tabs (to review, kept). A group's copies
+ * Conflicts: two different documents stating different figures. Nothing is
+ * kept; the reviewer fixes the wrong one in its tool (the card goes once that
+ * syncs) or says it is not a conflict. Old versions: titles equal but for a
+ * year or version; "Mark outdated" keeps the newer one, like a copy.
+ *
+ * Laid out like Suggestions: tabs (copies, conflicts, old versions, kept). A group's copies
  * sit side by side as choices, each with its own wording where they differ, so
- * comparing and picking are one step. What archiving does is said once.
+ * comparing and picking are one step.
  */
 
 import { useEffect, useState } from "react";
 
 import {
-  ApiError, api, type ArchiveResult, type DecidedGroup, type DuplicateGroup, type OrganisePage,
+  ApiError, api, type ConflictPair, type DecidedGroup, type DuplicateDocument,
+  type DuplicateGroup, type OrganisePage, type OutdatedPair,
 } from "@/lib/api/index";
+
+type Tab = "review" | "conflicts" | "outdated" | "kept";
 
 const TOOL: Record<string, string> = { google: "Google Drive", notion: "Notion" };
 const LOGO: Record<string, string> = { google: "/brands/drive.png", notion: "/brands/notion.png" };
@@ -60,15 +67,10 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
-  const [results, setResults] = useState<Record<string, ArchiveResult[]>>({});
-  const [tab, setTab] = useState<"review" | "kept" | null>(null);
+  const [tab, setTab] = useState<Tab | null>(null);
 
   useEffect(() => {
     api.organise(workspaceId).then(setPage).catch(() => setError("Could not load this page."));
-    // Back from Google's sign-in.
-    if (new URLSearchParams(window.location.search).get("link_error") === "google") {
-      setError("Google sign-in didn't work. Use your own work Google account and allow Drive access.");
-    }
   }, [workspaceId]);
 
   async function run(key: string, work: () => Promise<unknown>, failed: string) {
@@ -78,11 +80,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
       await work();
       setPage(await api.organise(workspaceId));
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.message === "google_not_connected"
-          ? "Connect your Google account first."
-          : err instanceof ApiError ? err.message : failed,
-      );
+      setError(err instanceof ApiError ? err.message : failed);
     } finally {
       setBusy(null);
     }
@@ -93,21 +91,23 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
   }
 
   const blockedByCompany = !!workspaceId && !page.company_enabled;
-  const connectUrl = api.organiseGoogleConnectUrl(workspaceId);
-  const needsArchive = page.decided.some((g) => g.documents.slice(1).some((d) => d.provider === "google" && !d.archived_at));
 
-  const shown = tab ?? (page.groups.length || !page.decided.length ? "review" : "kept");
+  const counts: Record<Tab, number> = {
+    review: page.groups.length, conflicts: page.conflicts.length, outdated: page.outdated.length, kept: page.decided.length,
+  };
+  const shown: Tab = tab ?? (["review", "conflicts", "outdated", "kept"] as Tab[]).find((t) => counts[t]) ?? "review";
+  const TABS: [Tab, string][] = [["review", "Copies"], ["conflicts", "Conflicts"], ["outdated", "Old versions"], ["kept", "Kept"]];
+  const finding = shown === "review" || shown === "conflicts" || shown === "outdated";
 
   return (
     <section className="rv" aria-label="Cleanup">
       <div className="rv-bar">
         <div className="rv-tabs" role="tablist" aria-label="Show">
-          <button type="button" role="tab" aria-selected={shown === "review"} onClick={() => setTab("review")}>
-            To review <span className="rv-tab-n">{page.enabled ? page.groups.length : 0}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={shown === "kept"} onClick={() => setTab("kept")}>
-            Kept <span className="rv-tab-n">{page.decided.length}</span>
-          </button>
+          {TABS.map(([t, label]) => (
+            <button key={t} type="button" role="tab" aria-selected={shown === t} onClick={() => setTab(t)}>
+              {label} <span className="rv-tab-n">{counts[t]}</span>
+            </button>
+          ))}
         </div>
         <label className="rv-switch">
           <span>
@@ -129,17 +129,48 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
 
       {error && <p className="act-card-error" role="alert">{error}</p>}
 
-      {shown === "review" && (!page.enabled ? (
+      {finding && !page.enabled ? (
         <div className="rv-empty">
           <b>{blockedByCompany ? "Your company's admin has turned Cleanup off" : "Cleanup is off"}</b>
-          <p>{blockedByCompany ? "Ask them to turn it on." : "Turn on the weekly check to look for documents saved more than once in Google Drive and Notion."}</p>
+          <p>{blockedByCompany ? "Ask them to turn it on." : "Turn on the weekly check to find copies, conflicting figures and old versions in Google Drive and Notion."}</p>
         </div>
-      ) : page.groups.length === 0 ? (
+      ) : finding && counts[shown] === 0 ? (
         <div className="rv-empty">
-          <b>{page.hidden ? "Nothing here you can review" : "Nothing to clean up"}</b>
+          <b>{{ review: "No copies", conflicts: "No conflicting figures", outdated: "No old versions", kept: "" }[shown]}</b>
           <p>Handbook checks again within a week.</p>
         </div>
-      ) : (
+      ) : null}
+
+      {shown === "conflicts" && page.enabled && counts.conflicts > 0 && (
+        <ol className="rv-stack">
+          {page.conflicts.map((c, i) => (
+            <ConflictItem
+              key={c.id}
+              pair={c}
+              index={i}
+              busy={busy === c.id}
+              onDismiss={() => run(c.id, () => api.dismissDuplicates(c.documents.map((d) => d.id), workspaceId), "Could not save that.")}
+            />
+          ))}
+        </ol>
+      )}
+
+      {shown === "outdated" && page.enabled && counts.outdated > 0 && (
+        <ol className="rv-stack">
+          {page.outdated.map((o, i) => (
+            <OutdatedItem
+              key={o.id}
+              pair={o}
+              index={i}
+              busy={busy === o.id}
+              onMark={() => run(o.id, () => api.keepDuplicate(o.documents.map((d) => d.id), o.documents[1].id, workspaceId), "Could not save that.")}
+              onDismiss={() => run(o.id, () => api.dismissDuplicates(o.documents.map((d) => d.id), workspaceId), "Could not save that.")}
+            />
+          ))}
+        </ol>
+      )}
+
+      {shown === "review" && page.enabled && counts.review > 0 && (
         <ol className="rv-stack">
           {page.groups.map((g, i) => (
             <GroupItem
@@ -154,8 +185,8 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
             />
           ))}
         </ol>
-      ))}
-      {shown === "review" && page.enabled && (page.hidden > 0 || page.more) && (
+      )}
+      {finding && page.enabled && (page.hidden > 0 || page.more) && (
         <p className="rv-aside">
           {page.hidden > 0 &&
             `${page.hidden} more hold${page.hidden === 1 ? "s" : ""} documents you can't open, so ${page.hidden === 1 ? "it isn't" : "they aren't"} shown. `}
@@ -166,40 +197,12 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
       {shown === "kept" && (page.decided.length === 0 ? (
         <div className="rv-empty">
           <b>Nothing kept in the last 30 days</b>
-          <p>When you keep one copy, it appears here, and you can archive the others.</p>
+          <p>When you keep one copy or mark an old version, it appears here with links to the others, to remove in their tool.</p>
         </div>
       ) : (
-        <>
-          {needsArchive && (
-            <div className="rv-note rv-archive-note">
-              <span>
-                <b>Archive</b> renames the other Drive copies &ldquo;Old –&rdquo; and moves them into an Archive folder
-                beside them, as you. Nothing is deleted, and Restore undoes it.
-              </span>
-              {!page.google_connected && (
-                <a href={connectUrl} className="button button-sm">Connect Google</a>
-              )}
-            </div>
-          )}
           <ul className="rv-rows">
-            {page.decided.map((g) => (
-              <DecidedItem
-                key={g.id}
-                group={g}
-                busy={busy === g.id}
-                canArchive={page.google_connected}
-                results={results[g.id]}
-                onArchive={() =>
-                  run(g.id, async () => {
-                    const { results: done } = await api.archiveCopies(g.documents.map((d) => d.id), workspaceId);
-                    setResults((r) => ({ ...r, [g.id]: done }));
-                  }, "Could not archive them.")
-                }
-                onRestore={(id) => run(g.id, () => api.restoreCopy(id, workspaceId), "Could not restore it.")}
-              />
-            ))}
+            {page.decided.map((g) => <DecidedItem key={g.id} group={g} />)}
           </ul>
-        </>
       ))}
     </section>
   );
@@ -286,21 +289,8 @@ function GroupItem({
   );
 }
 
-function DecidedItem({
-  group, busy, canArchive, results, onArchive, onRestore,
-}: {
-  group: DecidedGroup;
-  busy: boolean;
-  canArchive: boolean;
-  results?: ArchiveResult[];
-  onArchive: () => void;
-  onRestore: (id: string) => void;
-}) {
+function DecidedItem({ group }: { group: DecidedGroup }) {
   const [kept, ...others] = group.documents;
-  const toArchive = others.filter((d) => d.provider === "google" && !d.archived_at);
-  const failed = (results ?? []).filter((r) => r.status !== "archived" && r.reason);
-  const archived = others.filter((d) => d.archived_at).length;
-
   return (
     <li className="rv-kept">
       <div className="rv-kept-head">
@@ -308,45 +298,108 @@ function DecidedItem({
         <span className="rv-row-main">
           <b>{kept.title}</b>
           <small>
-            Kept · {others.length} other cop{others.length === 1 ? "y" : "ies"}
-            {archived ? ` · ${archived === others.length ? "all" : archived} archived` : ""}
+            {group.outdated
+              ? `Newer version · replaces ${others.length} older`
+              : `Kept · ${others.length} other cop${others.length === 1 ? "y" : "ies"}`}
           </small>
         </span>
-        {toArchive.length > 0 && canArchive && (
-          <button type="button" className="button button-secondary button-sm" disabled={busy} onClick={onArchive}>
-            {busy ? "Archiving…" : `Archive ${toArchive.length === 1 ? "the other copy" : `${toArchive.length} copies`}`}
-          </button>
-        )}
+        <OpenLink uri={kept.uri} title={kept.title} />
       </div>
       <ul className="rv-copies">
-        {others.map((d) => {
-          const at = when(d.archived_at);
-          return (
-            <li key={d.id}>
-              <ToolLogo provider={d.provider} />
-              <span className="rv-row-main">
-                <b>{d.title}</b>
-                <small>
-                  {at ? `Archived ${at}` : d.provider === "google" ? "Not archived" : "Archive it in Notion yourself"}
-                </small>
-              </span>
-              <OpenLink uri={d.uri} title={d.title} />
-              {d.archived_at && (
-                <button type="button" className="rv-link" disabled={busy} onClick={() => onRestore(d.id)}>
-                  Restore
-                </button>
-              )}
-            </li>
-          );
-        })}
+        {others.map((d) => (
+          <li key={d.id}>
+            <ToolLogo provider={d.provider} />
+            <span className="rv-row-main">
+              <b>{d.title}</b>
+              <small>Remove it in {TOOL[d.provider] ?? d.provider} when you&rsquo;re ready</small>
+            </span>
+            <OpenLink uri={d.uri} title={d.title} />
+          </li>
+        ))}
       </ul>
-      {failed.length > 0 && (
-        <ul className="rv-note is-warn rv-failed">
-          {failed.map((r) => (
-            <li key={r.id}><b>{r.title}</b>: {r.reason}</li>
-          ))}
-        </ul>
-      )}
+    </li>
+  );
+}
+
+/** One document beside another: its tool, title, last edit and, where given,
+ * its own side of each sentence that differs. Not a choice: just to compare. */
+function Side({ doc, label, lines }: { doc: DuplicateDocument; label: string; lines: { text: string; other: string }[] }) {
+  const edited = when(doc.last_modified);
+  return (
+    <div className="rv-choice rv-side">
+      <span className="rv-choice-top">
+        <ToolLogo provider={doc.provider} />
+        <span className="rv-choice-tool">{TOOL[doc.provider] ?? doc.provider}</span>
+        <span className="rv-choice-pick">{label}</span>
+      </span>
+      <b className="rv-choice-title">{doc.title}</b>
+      <small className="rv-choice-meta">
+        {edited ? `Edited ${edited}` : "Edit date unknown"}
+        {doc.last_editor ? ` by ${doc.last_editor}` : ""}
+      </small>
+      {lines.map((w, i) => (
+        <span key={i} className="rv-choice-quote"><Marked text={w.text} other={w.other} /></span>
+      ))}
+      <OpenLink uri={doc.uri} title={doc.title} />
+    </div>
+  );
+}
+
+function ConflictItem({ pair, index, busy, onDismiss }: {
+  pair: ConflictPair; index: number; busy: boolean; onDismiss: () => void;
+}) {
+  const [a, b] = pair.documents;
+  return (
+    <li className="rv-card" style={{ ["--i" as string]: index }}>
+      <div className="rv-card-head">
+        <div>
+          <p className="rv-kicker">Different figures</p>
+          <h3 className="rv-question">{a.title} and {b.title}</h3>
+        </div>
+      </div>
+      <p className="rv-sub">
+        People may be told either. Correct the wrong one in its tool; this goes once the change syncs.
+      </p>
+      <div className="rv-choices">
+        <Side doc={a} label="Says" lines={pair.conflicts.map(([x, y]) => ({ text: x, other: y }))} />
+        <Side doc={b} label="Says" lines={pair.conflicts.map(([x, y]) => ({ text: y, other: x }))} />
+      </div>
+      <div className="rv-foot">
+        <button type="button" className="rv-link" disabled={busy} onClick={onDismiss}>
+          {busy ? "Saving…" : "Not a conflict"}
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function OutdatedItem({ pair, index, busy, onMark, onDismiss }: {
+  pair: OutdatedPair; index: number; busy: boolean; onMark: () => void; onDismiss: () => void;
+}) {
+  const [old, newer] = pair.documents;
+  return (
+    <li className="rv-card" style={{ ["--i" as string]: index }}>
+      <div className="rv-card-head">
+        <div>
+          <p className="rv-kicker">Newer version exists</p>
+          <h3 className="rv-question">{old.title}</h3>
+        </div>
+      </div>
+      <p className="rv-sub">
+        Marked outdated, answers use {newer.title} instead; remove the old file in its tool when you&rsquo;re ready.
+      </p>
+      <div className="rv-choices">
+        <Side doc={old} label="Older" lines={[]} />
+        <Side doc={newer} label="Newer" lines={[]} />
+      </div>
+      <div className="rv-foot">
+        <button type="button" className="rv-link" disabled={busy} onClick={onDismiss}>
+          Still current
+        </button>
+        <button type="button" className="button button-sm" disabled={busy} onClick={onMark}>
+          {busy ? "Saving…" : "Mark outdated"}
+        </button>
+      </div>
     </li>
   );
 }

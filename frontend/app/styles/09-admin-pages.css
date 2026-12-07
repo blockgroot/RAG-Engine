@@ -360,9 +360,6 @@
 .rv-files details[open] summary small { color: var(--accent-strong); }
 .rv-file-preview { margin: 0; padding: 0 0.8rem 0.7rem 2rem; font-size: 0.82rem; line-height: 1.55; color: var(--ink-muted); white-space: pre-wrap; }
 
-.rv-note { margin: 0.9rem 0 0; padding: 0.6rem 0.8rem; border-radius: 10px; font-size: 0.82rem; line-height: 1.5; background: var(--mk-tint); color: var(--ink); }
-.rv-note b { font-weight: 650; }
-.rv-note.is-warn { background: #fdf6f3; color: #7a2e0e; }
 .rv-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap;
   margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid #edf2f0;
@@ -433,10 +430,6 @@
 .rv-copies li { display: flex; align-items: center; gap: 0.6rem; padding: 0.3rem 0; }
 .rv-copies .rv-row-main b { font-size: 0.84rem; font-weight: 500; }
 .rv-copies .rv-open { margin: 0; }
-.rv-failed { list-style: none; display: grid; gap: 0.25rem; margin-top: 0.6rem; }
-.rv-archive-note { margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; flex-wrap: wrap; }
-.rv-archive-note > span { flex: 1 1 22rem; }
-.rv-archive-note .button { border-radius: 999px; font-size: 0.8rem; }
 
 .rv-empty { padding: 2rem 1.25rem; border-radius: 18px; border: 1px dashed var(--mk-line); text-align: center; background: rgba(255, 255, 255, 0.6); }
 .rv-empty b { font-size: 0.95rem; color: var(--ink); }
@@ -445,9 +438,13 @@
 
 @media (max-width: 640px) {
   .rv-card { padding: 1rem 1rem 0.85rem; }
-  .rv-tabs { width: 100%; }
-  .rv-tabs button { flex: 1; justify-content: center; padding-inline: 0.5rem; }
+  /* Two per row, so four tabs never push the page sideways. */
+  .rv-tabs { width: 100%; display: grid; grid-template-columns: repeat(2, 1fr); border-radius: 16px; }
+  .rv-tabs button { justify-content: center; padding-inline: 0.5rem; border-radius: 12px; }
   .rv-row-body { padding-left: 1rem; }
   .rv-flag { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .rv-card { animation: none; } }
+/* Cleanup: a document shown beside another to compare, not to pick. */
+.rv-side { cursor: default; }
+.rv-side:hover { border-color: var(--mk-line); }

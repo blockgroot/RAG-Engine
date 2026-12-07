@@ -1,5 +1,5 @@
-import { API_BASE_URL, request } from "./client";
-import type { ConnectionConfigResponse, ConnectionRecord, ConnectorApp, DriveFolder, ArchiveResult, GapTopic, GitHubScopeResponse, OrganisePage, JobRecord, LinearTeam, MemberRecord, ModelPreset, OrgLimits, OrgModel, SlackChannel, SyncChanges, UpdateInfo, UpdateProgress } from "./types";
+import { request } from "./client";
+import type { ConnectionConfigResponse, ConnectionRecord, ConnectorApp, DriveFolder, GapTopic, GitHubScopeResponse, OrganisePage, JobRecord, LinearTeam, MemberRecord, ModelPreset, OrgLimits, OrgModel, SlackChannel, SyncChanges, UpdateInfo, UpdateProgress } from "./types";
 
 export const adminApi = {
   listMembers: () => request<MemberRecord[]>("/admin/members"),
@@ -151,19 +151,6 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify({ documents, keep }),
     }),
-  archiveCopies: (documents: string[], workspaceId?: string | null) =>
-    request<{ results: ArchiveResult[] }>(`${organiseBase(workspaceId)}/archive`, {
-      method: "POST",
-      body: JSON.stringify({ documents }),
-    }),
-  restoreCopy: (document: string, workspaceId?: string | null) =>
-    request<{ restored: boolean }>(`${organiseBase(workspaceId)}/restore`, {
-      method: "POST",
-      body: JSON.stringify({ document }),
-    }),
-  /** A full-page navigation: Google's sign-in, then back to the Duplicates page. */
-  organiseGoogleConnectUrl: (workspaceId?: string | null) =>
-    `${API_BASE_URL}/organise/google/connect${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`,
 };
 
 function organiseBase(workspaceId?: string | null) {

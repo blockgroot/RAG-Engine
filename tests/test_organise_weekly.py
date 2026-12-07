@@ -76,3 +76,22 @@ def test_weekly_run(store, org_cleanup):
         )
     weekly.run_org(org)
     assert _pairs(org) == {key: ("duplicate", "dismissed")}
+
+
+@requires_db
+def test_conflicts_and_old_versions_are_found(store, org_cleanup):
+    org = store.create_organization("organise-weekly-findings")
+    org_cleanup.append(org)
+    policy = _doc(store, org, "Leave Policy", POLICY, 0)
+    handbook = _doc(store, org, "Employee Handbook", [
+        "Welcome aboard. Employees get 18 days of paid leave per year.",
+        "The office opens at nine in the morning. Laptops are issued on the first day.",
+    ], 0)
+    old = _doc(store, org, "Holiday List 2024", OTHER, 3)
+    new = _doc(store, org, "Holiday List 2026", ["Diwali and Holi are company holidays this year."], 4)
+
+    weekly.run_org(org)
+    assert _pairs(org) == {
+        tuple(sorted((policy, handbook))): ("conflict", "open"),
+        tuple(sorted((old, new))): ("outdated", "open"),
+    }

@@ -45,12 +45,12 @@ def _doc(store, org, title, chunks, *, viewers=None):
     return doc
 
 
-def _pair(org, a, b):
+def _pair(org, a, b, verdict="duplicate"):
     a, b = sorted((a, b))
     with get_connection() as conn:
         conn.execute(
-            "INSERT INTO duplicate_pairs (org_id, doc_a, doc_b, verdict) VALUES (%s, %s, %s, 'duplicate')",
-            (org, a, b),
+            "INSERT INTO duplicate_pairs (org_id, doc_a, doc_b, verdict) VALUES (%s, %s, %s, %s)",
+            (org, a, b, verdict),
         )
 
 
@@ -82,7 +82,7 @@ def test_review(store, org_cleanup, client):
     assert group["pairs"][0]["changed"]  # 21 vs 18 days is shown
 
     bell = client.get("/notifications", cookies=admin).json()
-    assert any(i["kind"] == "duplicates" and i["title"].startswith("2 groups") for i in bell["items"])
+    assert any(i["kind"] == "duplicates" and i["title"] == "2 documents to clean up" for i in bell["items"])
 
     # Deciding on documents you cannot open is refused, like a missing group.
     assert client.post("/admin/organise/dismiss", json={"documents": [q1, q2]},
@@ -99,3 +99,52 @@ def test_review(store, org_cleanup, client):
         rows = conn.execute("SELECT status, kept_doc::text FROM duplicate_pairs WHERE org_id = %s",
                             (org,)).fetchall()
     assert rows == [("resolved", p1)]
+
+
+@requires_db
+def test_conflicts_and_old_versions(store, org_cleanup, client):
+    org = store.create_organization(f"organise-findings-{uuid.uuid4().hex[:8]}")
+    org_cleanup.append(org)
+    admin = {"session": create_session_token(create_admin(f"admin-{uuid.uuid4().hex[:8]}@example.com", org))}
+    policy = _doc(store, org, "Leave Policy", POLICY)
+    handbook = _doc(store, org, "Employee Handbook",
+                    ["Welcome aboard. Employees get 18 days of paid leave per year. The office opens at nine."])
+    old = _doc(store, org, "Holiday List 2024", ["Diwali is a holiday."])
+    new = _doc(store, org, "Holiday List 2026", ["Diwali and Holi are holidays."])
+    copy = _doc(store, org, "Copy of Leave Policy", POLICY)
+    _pair(org, policy, handbook, "conflict")
+    _pair(org, copy, handbook, "conflict")
+    _pair(org, policy, copy)
+    _pair(org, old, new, "outdated")
+    client.put("/admin/organise", json={"enabled": True}, cookies=admin)
+
+    # Keeping one copy leaves one conflict, not one per copy.
+    assert len(client.get("/admin/organise", cookies=admin).json()["conflicts"]) == 2
+    assert client.post("/admin/organise/keep", json={"documents": [policy, copy], "keep": policy},
+                       cookies=admin).json() == {"decided": 1}
+    page = client.get("/admin/organise", cookies=admin).json()
+    assert page["groups"] == []
+    [conflict] = page["conflicts"]
+    assert {d["id"] for d in conflict["documents"]} == {policy, handbook}
+    assert sorted(conflict["conflicts"][0]) == sorted([
+        "Employees get 21 days of paid leave per year.", "Employees get 18 days of paid leave per year."])
+    [version] = page["outdated"]
+    assert [d["id"] for d in version["documents"]] == [old, new]  # older first
+
+    # Nothing is "kept" between two different documents.
+    assert client.post("/admin/organise/keep", json={"documents": [policy, handbook], "keep": policy},
+                       cookies=admin).status_code == 404
+
+    # Fixed in the tool and synced: no longer shown, though the row waits for the weekly run.
+    with get_connection(org_id=org) as conn:
+        conn.execute("UPDATE chunks SET content = replace(content, '18 days', '21 days') "
+                     "WHERE org_id = %s AND document_id = %s", (org, handbook))
+    assert client.get("/admin/organise", cookies=admin).json()["conflicts"] == []
+    assert client.post("/admin/organise/dismiss", json={"documents": [policy, handbook]},
+                       cookies=admin).json() == {"decided": 1}
+
+    # Marked outdated: the newer one is kept, listed under Kept like a copy.
+    assert client.post("/admin/organise/keep", json={"documents": [old, new], "keep": new},
+                       cookies=admin).json() == {"decided": 1}
+    done = {d["kept"]: d for d in client.get("/admin/organise", cookies=admin).json()["decided"]}
+    assert done[new]["outdated"] and not done[policy]["outdated"]

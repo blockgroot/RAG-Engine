@@ -1,4 +1,5 @@
-"""Organise duplicates: the switch and the review, for whoever can fix a scope.
+"""Organise (users: Cleanup): the switch and the review of copies, conflicting
+figures and old versions, for whoever can fix a scope.
 
 Company-wide: an admin. A space: its OWNER (a non-member gets 403). The
 reviewer's own ``Viewer`` decides which groups they see and may decide on.
@@ -9,12 +10,10 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from ..auth.session import SessionClaims
-from ..core.exceptions import ConfigurationError, OAuthReauthRequiredError, ProviderError
-from ..organise import archive, review
+from ..organise import review
 from .deps import get_session, require_admin, require_workspace_owner, viewer_for
 
 router = APIRouter(tags=["organise"])
@@ -32,65 +31,14 @@ class KeepRequest(DecisionRequest):
     keep: uuid.UUID
 
 
-class RestoreRequest(BaseModel):
-    document: uuid.UUID
-
-
 def _page(session: SessionClaims, workspace_id: str | None) -> dict:
     state = review.switch(session.org_id, workspace_id)
-    state["google_connected"] = archive.connected(session.org_id, session.user_id)
     viewer = viewer_for(session)
     if not state["enabled"]:
-        # Off: nothing new to review, but what was archived can still be restored.
-        return {**state, "groups": [], "hidden": 0, "more": False,
+        # Off: nothing new to review; what was decided stays listed.
+        return {**state, "groups": [], "conflicts": [], "outdated": [], "hidden": 0, "more": False,
                 "decided": review.decided(session.org_id, workspace_id, viewer)}
     return {**state, **review.groups(session.org_id, workspace_id, viewer)}
-
-
-def _archive(session: SessionClaims, workspace_id: str | None, body: DecisionRequest) -> dict:
-    viewer = viewer_for(session)
-    try:
-        results = archive.archive_group(session.org_id, workspace_id, [str(d) for d in body.documents],
-                                        viewer, session.user_id, viewer.email or "a reviewer")
-    except review.NotReviewable as exc:
-        raise HTTPException(status_code=404, detail="No such group to archive") from exc
-    except (ConfigurationError, OAuthReauthRequiredError) as exc:
-        raise HTTPException(status_code=409, detail="google_not_connected") from exc
-    return {"results": results}
-
-
-def _restore(session: SessionClaims, workspace_id: str | None, body: RestoreRequest) -> dict:
-    try:
-        archive.restore(session.org_id, workspace_id, str(body.document), viewer_for(session),
-                        session.user_id)
-    except review.NotReviewable as exc:
-        raise HTTPException(status_code=404, detail="Nothing archived here to restore") from exc
-    except (ConfigurationError, OAuthReauthRequiredError) as exc:
-        raise HTTPException(status_code=409, detail="google_not_connected") from exc
-    except archive.DriveRefused as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"restored": True}
-
-
-# --- the reviewer's own Google sign-in ------------------------------------------------
-
-
-@router.get("/organise/google/connect")
-def organise_google_connect(workspace_id: uuid.UUID | None = None,
-                            session: SessionClaims = Depends(get_session)):
-    """Sign in to Google as yourself, to archive copies (``workspace_id``: the
-    page to come back to)."""
-    try:
-        url = archive.connect_url(session.org_id, session.user_id,
-                                  str(workspace_id) if workspace_id else None)
-    except ProviderError as exc:  # no Google app, or its stored secret can't be read
-        raise HTTPException(status_code=409, detail="google_app_missing") from exc
-    return RedirectResponse(url=url)
-
-
-@router.delete("/organise/google")
-def organise_google_disconnect(session: SessionClaims = Depends(get_session)) -> dict:
-    return {"deleted": archive.disconnect(session.org_id, session.user_id)}
 
 
 def _decide(session: SessionClaims, workspace_id: str | None, body: DecisionRequest,
@@ -132,16 +80,6 @@ def admin_keep(body: KeepRequest, session: SessionClaims = Depends(require_admin
     return _decide(session, None, body, body.keep)
 
 
-@router.post("/admin/organise/archive")
-def admin_archive(body: DecisionRequest, session: SessionClaims = Depends(require_admin)):
-    return _archive(session, None, body)
-
-
-@router.post("/admin/organise/restore")
-def admin_restore(body: RestoreRequest, session: SessionClaims = Depends(require_admin)):
-    return _restore(session, None, body)
-
-
 # --- a space (its owner) -----------------------------------------------------------
 
 
@@ -173,17 +111,3 @@ def space_keep(workspace_id: str, body: KeepRequest,
                session: SessionClaims = Depends(get_session),
                _owner: str = Depends(require_workspace_owner)):
     return _decide(session, workspace_id, body, body.keep)
-
-
-@router.post("/workspaces/{workspace_id}/organise/archive")
-def space_archive(workspace_id: str, body: DecisionRequest,
-                  session: SessionClaims = Depends(get_session),
-                  _owner: str = Depends(require_workspace_owner)):
-    return _archive(session, workspace_id, body)
-
-
-@router.post("/workspaces/{workspace_id}/organise/restore")
-def space_restore(workspace_id: str, body: RestoreRequest,
-                  session: SessionClaims = Depends(get_session),
-                  _owner: str = Depends(require_workspace_owner)):
-    return _restore(session, workspace_id, body)

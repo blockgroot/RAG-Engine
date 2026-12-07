@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
     workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE,
     doc_a        UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
     doc_b        UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
-    verdict      TEXT NOT NULL CHECK (verdict IN ('duplicate', 'contained')),
+    verdict      TEXT NOT NULL CHECK (verdict IN ('duplicate', 'contained', 'outdated', 'conflict')),
     status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'dismissed', 'resolved')),
     kept_doc     UUID REFERENCES documents (id) ON DELETE SET NULL,
     decided_by   UUID REFERENCES users (id) ON DELETE SET NULL,
@@ -147,21 +147,11 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
 );
 CREATE INDEX IF NOT EXISTS idx_duplicate_pairs_scope
     ON duplicate_pairs (org_id, workspace_id, status);
-
--- A Drive copy a reviewer archived with their OWN Google sign-in
--- (app/organise/archive.py): marked "Replaced by", renamed, moved into an
--- `Archive` folder beside it. `undo` is what Restore reverses, step by step.
--- Nothing is ever deleted. One row per document; it goes with the document.
-CREATE TABLE IF NOT EXISTS archived_copies (
-    org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE,
-    document_id  UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
-    kept_doc     UUID REFERENCES documents (id) ON DELETE SET NULL,
-    archived_by  UUID REFERENCES users (id) ON DELETE SET NULL,
-    archived_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    undo         JSONB NOT NULL,
-    PRIMARY KEY (org_id, document_id)
-);
+-- Old versions (`outdated`: kept_doc is the newer one) and conflicting figures
+-- (`conflict`: never kept, only dismissed) share the table with copies.
+ALTER TABLE duplicate_pairs DROP CONSTRAINT IF EXISTS duplicate_pairs_verdict_check;
+ALTER TABLE duplicate_pairs ADD CONSTRAINT duplicate_pairs_verdict_check
+    CHECK (verdict IN ('duplicate', 'contained', 'outdated', 'conflict'));
 
 -- Chunks of a document with their embedding. org_id is denormalized for the
 -- tenant filter. One partition per organization (end of this file), so a
