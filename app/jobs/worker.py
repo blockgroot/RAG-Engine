@@ -386,8 +386,14 @@ def run_upkeep() -> dict[str, int]:
     except Exception:  # noqa: BLE001
         logger.exception("Upkeep: retention purge failed")
 
+    # Organise duplicates: weekly per company, claimed so it runs once (never raises).
+    from ..organise.weekly import run_due as organise_due
+
+    organised = organise_due()
+
     return {
         "rows_expired": rows_expired,
+        "orgs_organised": organised,
         "syncs_queued": synced,
         "facts_recorded": facts,
         "drive_watches_opened": drive_watches,

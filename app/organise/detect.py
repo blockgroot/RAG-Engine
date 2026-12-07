@@ -39,6 +39,7 @@ MIN_WORDS = 3
 #: Bound on the sentence-by-sentence diff (it is quadratic).
 MAX_DIFF_SENTENCES = 300
 
+_BLOCK = 500
 _QUESTIONS_MARKER = "Possible questions this answers:"
 _KEYWORDS_PREFIX = "Keywords: "
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -167,17 +168,21 @@ def candidate_pairs(ids: list[str], vectors, *, neighbours: int = NEIGHBOURS,
         return []
     m = np.asarray(vectors, dtype=np.float32)
     m = m / np.clip(np.linalg.norm(m, axis=1, keepdims=True), 1e-12, None)
-    # ponytail: n x n in memory, fine to MAX_DOCS (5000 -> 100 MB); the HNSW index if scopes grow past it.
-    sims = m @ m.T
-    np.fill_diagonal(sims, -1.0)
     k = min(neighbours, len(ids) - 1)
     out: dict[tuple[str, str], float] = {}
-    for i, row in enumerate(sims):
-        for j in np.argpartition(-row, k - 1)[:k]:
-            score = float(row[j])
-            if score >= min_cosine:
-                key = (ids[i], ids[j]) if ids[i] < ids[j] else (ids[j], ids[i])
-                out[key] = score
+    # Blocks of rows: 500 x 5000 floats is 10 MB, where the whole matrix is 100 MB
+    # (this runs inside the API's worker too).
+    # ponytail: exact O(n^2) scan, fine to MAX_DOCS; the HNSW index if scopes grow past it.
+    for start in range(0, len(ids), _BLOCK):
+        sims = m[start:start + _BLOCK] @ m.T
+        for r, row in enumerate(sims):
+            i = start + r
+            row[i] = -1.0
+            for j in np.argpartition(-row, k - 1)[:k]:
+                score = float(row[j])
+                if score >= min_cosine:
+                    key = (ids[i], ids[j]) if ids[i] < ids[j] else (ids[j], ids[i])
+                    out[key] = score
     return [(a, b, s) for (a, b), s in sorted(out.items(), key=lambda kv: -kv[1])]
 
 

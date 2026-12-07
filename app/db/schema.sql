@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS organizations (
     email_domain   TEXT,
     memory_enabled BOOLEAN NOT NULL DEFAULT TRUE
 );
+-- When "Organise duplicates" last started for the company (app/organise/):
+-- the weekly claim, one conditional UPDATE. NULL = never.
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS organise_ran_at TIMESTAMPTZ;
 
 -- Application users. A NULL org_id user is never issued a session. `role`
 -- gates admin-only endpoints. `display_name` is what the person asked to be
@@ -122,6 +125,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_org_provider_external_orgwide
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_org_provider_external_workspace
     ON documents (org_id, source_provider, source_external_id, workspace_id)
     WHERE workspace_id IS NOT NULL AND source_external_id IS NOT NULL;
+
+-- Organise duplicates (app/organise/): two documents of ONE scope that are
+-- copies by their words (`duplicate`) or one inside the other (`contained`).
+-- A group of copies is several rows. The weekly run refreshes `open` rows and
+-- never reopens a `dismissed` one ("not duplicates"); `resolved` keeps who
+-- chose which copy. Rows go with either document.
+CREATE TABLE IF NOT EXISTS duplicate_pairs (
+    org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    doc_a        UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+    doc_b        UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+    verdict      TEXT NOT NULL CHECK (verdict IN ('duplicate', 'contained')),
+    status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'dismissed', 'resolved')),
+    kept_doc     UUID REFERENCES documents (id) ON DELETE SET NULL,
+    decided_by   UUID REFERENCES users (id) ON DELETE SET NULL,
+    decided_at   TIMESTAMPTZ,
+    found_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org_id, doc_a, doc_b),
+    CHECK (doc_a < doc_b)
+);
+CREATE INDEX IF NOT EXISTS idx_duplicate_pairs_scope
+    ON duplicate_pairs (org_id, workspace_id, status);
 
 -- Chunks of a document with their embedding. org_id is denormalized for the
 -- tenant filter. One partition per organization (end of this file), so a
@@ -879,6 +904,7 @@ CREATE TABLE IF NOT EXISTS user_connections (
 
 -- Which actions are switched on. workspace_id NULL is the org's setting; a
 -- space's row can only switch an action OFF there (policy.is_enabled).
+-- The `organise` row is "Organise duplicates" (app/organise/store.py), same rule.
 CREATE TABLE IF NOT EXISTS action_policies (
     org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE,
