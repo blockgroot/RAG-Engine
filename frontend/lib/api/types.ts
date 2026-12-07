@@ -785,7 +785,7 @@ export type DuplicateGroup = {
   pairs: { a: string; b: string; verdict: "duplicate" | "contained"; changed: [string, string][] }[];
 };
 
-/** A group a copy was kept in (last 30 days): the others, to remove in their tool. */
+/** A group a copy was kept in (last 30 days): the others, each still in its tool until moved to Trash. */
 export type DecidedGroup = {
   id: string;
   kept: string;
@@ -812,6 +812,8 @@ export type OutdatedPair = {
 export type OrganisePage = {
   enabled: boolean;
   company_enabled: boolean;
+  /** Per tool: the reviewer signed in as themselves (needed to move files to Trash). */
+  connected: Record<string, boolean>;
   decided: DecidedGroup[];
   groups: DuplicateGroup[];
   conflicts: ConflictPair[];

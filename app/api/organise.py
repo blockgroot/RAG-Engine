@@ -8,12 +8,15 @@ reviewer's own ``Viewer`` decides which groups they see and may decide on.
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from ..auth.session import SessionClaims
-from ..organise import review
+from ..core.exceptions import ProviderError
+from ..organise import remove, review
 from .deps import get_session, require_admin, require_workspace_owner, viewer_for
 
 router = APIRouter(tags=["organise"])
@@ -31,8 +34,13 @@ class KeepRequest(DecisionRequest):
     keep: uuid.UUID
 
 
+class RemoveRequest(BaseModel):
+    document: uuid.UUID
+
+
 def _page(session: SessionClaims, workspace_id: str | None) -> dict:
     state = review.switch(session.org_id, workspace_id)
+    state["connected"] = remove.connected(session.org_id, session.user_id)
     viewer = viewer_for(session)
     if not state["enabled"]:
         # Off: nothing new to review; what was decided stays listed.
@@ -54,6 +62,41 @@ def _decide(session: SessionClaims, workspace_id: str | None, body: DecisionRequ
         # One answer for "not yours" and "not there": nothing about other scopes leaks.
         raise HTTPException(status_code=404, detail="No such group to review") from exc
     return {"decided": n}
+
+
+def _remove(session: SessionClaims, workspace_id: str | None, body: RemoveRequest) -> dict:
+    """Move ONE document the reviewer said Yes to into its tool's Trash."""
+    try:
+        return remove.remove(session.org_id, workspace_id, str(body.document), viewer_for(session),
+                             session.user_id)
+    except review.NotReviewable as exc:
+        raise HTTPException(status_code=404, detail="Nothing here to remove") from exc
+    except remove.NotConnected as exc:
+        raise HTTPException(status_code=409, detail=f"{exc.args[0]}_not_connected") from exc
+    except remove.Refused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+# --- the reviewer's own sign-in, per tool ---------------------------------------------
+
+
+@router.get("/organise/{tool}/connect")
+def organise_connect(tool: Literal["google", "notion"], workspace_id: uuid.UUID | None = None,
+                     session: SessionClaims = Depends(get_session)):
+    """Sign in to Google or Notion as yourself, so Handbook can move files you
+    approve to Trash (``workspace_id``: the page to come back to)."""
+    try:
+        url = remove.connect_url(session.org_id, session.user_id,
+                                 str(workspace_id) if workspace_id else None, tool)
+    except ProviderError as exc:  # no app, or its stored secret can't be read
+        raise HTTPException(status_code=409, detail=f"{tool}_app_missing") from exc
+    return RedirectResponse(url=url)
+
+
+@router.delete("/organise/{tool}")
+def organise_disconnect(tool: Literal["google", "notion"],
+                        session: SessionClaims = Depends(get_session)) -> dict:
+    return {"deleted": remove.disconnect(session.org_id, session.user_id, tool)}
 
 
 # --- company (admin) ------------------------------------------------------------
@@ -78,6 +121,11 @@ def admin_dismiss(body: DecisionRequest, session: SessionClaims = Depends(requir
 @router.post("/admin/organise/keep")
 def admin_keep(body: KeepRequest, session: SessionClaims = Depends(require_admin)):
     return _decide(session, None, body, body.keep)
+
+
+@router.post("/admin/organise/remove")
+def admin_remove(body: RemoveRequest, session: SessionClaims = Depends(require_admin)):
+    return _remove(session, None, body)
 
 
 # --- a space (its owner) -----------------------------------------------------------
@@ -111,3 +159,10 @@ def space_keep(workspace_id: str, body: KeepRequest,
                session: SessionClaims = Depends(get_session),
                _owner: str = Depends(require_workspace_owner)):
     return _decide(session, workspace_id, body, body.keep)
+
+
+@router.post("/workspaces/{workspace_id}/organise/remove")
+def space_remove(workspace_id: str, body: RemoveRequest,
+                 session: SessionClaims = Depends(get_session),
+                 _owner: str = Depends(require_workspace_owner)):
+    return _remove(session, workspace_id, body)
