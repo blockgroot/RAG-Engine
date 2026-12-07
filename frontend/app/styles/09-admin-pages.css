@@ -431,6 +431,20 @@
 .rv-copies .rv-row-main b { font-size: 0.84rem; font-weight: 500; }
 .rv-copies .rv-open { margin: 0; }
 
+/* Cleanup: "Move to Trash?" asked after a decision; only Yes removes. */
+.rv-ask {
+  margin: 0 0 1rem; padding: 1.1rem 1.35rem 0.9rem; border-radius: 18px; background: #fff;
+  border: 1px solid #f3c9a8; box-shadow: 0 14px 30px -28px rgba(12, 17, 29, 0.4);
+  animation: rise-in 0.25s var(--ease) both;
+}
+.rv-ask > .rv-sub:first-child { margin: 0 0 0.45rem; }
+.rv-ask > b { display: block; font-size: 0.98rem; font-weight: 650; color: var(--ink); }
+.rv-ask-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.3rem; font-size: 0.86rem; }
+.rv-ask-list li { display: flex; align-items: center; gap: 0.5rem; }
+.rv-said { margin: 0 0 1rem; padding: 0.7rem 1rem; border-radius: 12px; font-size: 0.85rem; background: #ecfdf3; color: #05603a; }
+.rv-side-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: auto; }
+.rv-trash { color: #b42318; font-size: 0.8rem; }
+.rv-copies .rv-trash { margin-left: auto; }
 .rv-empty { padding: 2rem 1.25rem; border-radius: 18px; border: 1px dashed var(--mk-line); text-align: center; background: rgba(255, 255, 255, 0.6); }
 .rv-empty b { font-size: 0.95rem; color: var(--ink); }
 .rv-empty p { margin: 0.35rem auto 0; max-width: 34rem; font-size: 0.84rem; line-height: 1.55; color: var(--ink-muted); }

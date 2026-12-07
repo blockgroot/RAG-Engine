@@ -1,4 +1,4 @@
-import { request } from "./client";
+import { API_BASE_URL, request } from "./client";
 import type { ConnectionConfigResponse, ConnectionRecord, ConnectorApp, DriveFolder, GapTopic, GitHubScopeResponse, OrganisePage, JobRecord, LinearTeam, MemberRecord, ModelPreset, OrgLimits, OrgModel, SlackChannel, SyncChanges, UpdateInfo, UpdateProgress } from "./types";
 
 export const adminApi = {
@@ -146,6 +146,15 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify({ documents }),
     }),
+  /** Move ONE document the reviewer said Yes to into its tool's Trash. */
+  removeDocument: (document: string, workspaceId?: string | null) =>
+    request<{ removed: boolean; title: string }>(`${organiseBase(workspaceId)}/remove`, {
+      method: "POST",
+      body: JSON.stringify({ document }),
+    }),
+  /** A full-page navigation: the tool's sign-in as yourself, then back to Cleanup. */
+  organiseConnectUrl: (tool: string, workspaceId?: string | null) =>
+    `${API_BASE_URL}/organise/${tool}/connect${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`,
   keepDuplicate: (documents: string[], keep: string, workspaceId?: string | null) =>
     request<{ decided: number }>(`${organiseBase(workspaceId)}/keep`, {
       method: "POST",

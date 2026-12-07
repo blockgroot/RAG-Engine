@@ -51,7 +51,8 @@ def switch(org_id: str, workspace_id: str | None) -> dict:
 
 def set_switch(org_id: str, workspace_id: str | None, enabled: bool, user_id: str) -> None:
     """Turn it on or off for the company, or off/on again for one space. Turning
-    it off drops the open suggestions it made there (decisions stay)."""
+    it off drops the open suggestions it made there (decisions stay); turning
+    it on makes the company due for a check at the next upkeep."""
     conflict = (
         "ON CONFLICT (org_id, action) WHERE workspace_id IS NULL"
         if workspace_id is None
@@ -74,6 +75,10 @@ def set_switch(org_id: str, workspace_id: str | None, enabled: bool, user_id: st
                 + ("" if workspace_id is None else " AND workspace_id = %s"),
                 (org_id,) if workspace_id is None else (org_id, workspace_id),
             )
+        else:
+            # On (again): check at the next upkeep, not up to a week after the
+            # last run, or the page says "nothing found" while it waits.
+            conn.execute("UPDATE organizations SET organise_ran_at = NULL WHERE id = %s", (org_id,))
 
 
 # --- groups -------------------------------------------------------------------
@@ -315,8 +320,9 @@ def dismiss(org_id: str, workspace_id: str | None, doc_ids: list[str], viewer: V
 
 def keep(org_id: str, workspace_id: str | None, doc_ids: list[str], kept: str, viewer: Viewer,
          user_id: str) -> int:
-    """"Keep this one": recorded with who chose it. Removing the other copies is
-    the owner's, in the tool, until Handbook can move them to Trash itself."""
+    """"Keep this one": recorded with who chose it. The other copies stay in
+    their tool unless the reviewer then says Yes to moving each to Trash
+    (``remove.py``)."""
     if kept not in doc_ids:
         raise NotReviewable("the kept document must be one of the group")
     return _decide(org_id, workspace_id, doc_ids, viewer, user_id, "resolved", kept)

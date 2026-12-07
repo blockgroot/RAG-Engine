@@ -8,21 +8,23 @@
  *
  * Only groups the reviewer can open in full are listed; others are a count.
  * After "Keep", answers read the kept copy wherever both match
- * (`retrieval._prefer_kept`), and the group moves to "Kept": a list of the other
- * copies, each linked, for the reviewer to remove in its tool. Handbook only
- * suggests; it changes nothing in Drive or Notion.
+ * (`retrieval._prefer_kept`), and the group moves to "Kept". Then the reviewer
+ * is ASKED whether to move the other copies to Trash in their tool: only on
+ * their "Yes", one file at a time, as themselves (their own Google / Notion sign-in);
+ * "No" keeps them, and Kept still offers it later. Nothing is removed unasked.
  *
  * Conflicts: two different documents stating different figures. Nothing is
  * kept; the reviewer fixes the wrong one in its tool (the card goes once that
- * syncs) or says it is not a conflict. Old versions: titles equal but for a
- * year or version; "Mark outdated" keeps the newer one, like a copy.
+ * syncs), moves the wrong one to Trash (asked first), or says it is not a
+ * conflict. Old versions: titles equal but for a year or version; "Mark
+ * outdated" keeps the newer one, like a copy, then asks about the older.
  *
  * Laid out like Suggestions: tabs (copies, conflicts, old versions, kept). A group's copies
  * sit side by side as choices, each with its own wording where they differ, so
  * comparing and picking are one step.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   ApiError, api, type ConflictPair, type DecidedGroup, type DuplicateDocument,
@@ -68,10 +70,25 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
   const [tab, setTab] = useState<Tab | null>(null);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
 
   useEffect(() => {
     api.organise(workspaceId).then(setPage).catch(() => setError("Could not load this page."));
   }, [workspaceId]);
+
+  // Back from Google's sign-in (a full-page trip): say how it went, once.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const tool = TOOL[q.get("linked") ?? q.get("link_error") ?? ""];
+    if (tool && q.has("linked")) setSaid(`${tool} connected. Choose Move to Trash again to finish.`);
+    if (tool && q.has("link_error")) {
+      setError(q.get("link_error") === "google"
+        ? "Google sign-in didn't finish. Use your own work Google account."
+        : "Notion sign-in didn't finish. Pick the Notion workspace your company connected.");
+    }
+    if (q.has("linked") || q.has("link_error")) window.history.replaceState(null, "", window.location.pathname);
+  }, []);
 
   async function run(key: string, work: () => Promise<unknown>, failed: string) {
     setBusy(key);
@@ -84,6 +101,31 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
     } finally {
       setBusy(null);
     }
+  }
+
+  /** A decision, then (once saved) the question about removing what it replaced. */
+  function decideThenAsk(key: string, work: () => Promise<unknown>, next: Ask) {
+    run(key, async () => { await work(); setSaid(null); setAsk(next); }, "Could not save that.");
+  }
+
+  async function trash(docs: DuplicateDocument[]) {
+    setBusy("trash");
+    setError(null);
+    const moved: string[] = [];
+    const failed: string[] = [];
+    for (const d of docs) {
+      try {
+        await api.removeDocument(d.id, workspaceId);
+        moved.push(d.title);
+      } catch (err) {
+        failed.push(`${d.title}: ${err instanceof ApiError ? err.message : "not moved"}`);
+      }
+    }
+    setAsk(null);
+    setSaid(moved.length ? `Moved to Trash: ${moved.join(", ")}. Restore from the tool's Trash within 30 days if needed.` : null);
+    setError(failed.length ? `Not moved — ${failed.join("; ")}` : null);
+    try { setPage(await api.organise(workspaceId)); } catch { /* the next load shows it */ }
+    setBusy(null);
   }
 
   if (!page) {
@@ -128,6 +170,17 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
       </div>
 
       {error && <p className="act-card-error" role="alert">{error}</p>}
+      {said && <p className="rv-said" role="status">{said}</p>}
+      {ask && (
+        <TrashAsk
+          ask={ask}
+          connected={page.connected}
+          connectUrl={(tool) => api.organiseConnectUrl(tool, workspaceId)}
+          busy={busy === "trash"}
+          onYes={(docs) => trash(docs)}
+          onNo={() => setAsk(null)}
+        />
+      )}
 
       {finding && !page.enabled ? (
         <div className="rv-empty">
@@ -150,6 +203,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
               index={i}
               busy={busy === c.id}
               onDismiss={() => run(c.id, () => api.dismissDuplicates(c.documents.map((d) => d.id), workspaceId), "Could not save that.")}
+              onRemove={(d) => { setSaid(null); setAsk({ lead: `Remove ${d.title}? ${c.documents.find((x) => x.id !== d.id)?.title} stays.`, docs: [d] }); }}
             />
           ))}
         </ol>
@@ -163,7 +217,8 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
               pair={o}
               index={i}
               busy={busy === o.id}
-              onMark={() => run(o.id, () => api.keepDuplicate(o.documents.map((d) => d.id), o.documents[1].id, workspaceId), "Could not save that.")}
+              onMark={() => decideThenAsk(o.id, () => api.keepDuplicate(o.documents.map((d) => d.id), o.documents[1].id, workspaceId),
+                { lead: `Marked outdated: answers now use ${o.documents[1].title}.`, docs: [o.documents[0]] })}
               onDismiss={() => run(o.id, () => api.dismissDuplicates(o.documents.map((d) => d.id), workspaceId), "Could not save that.")}
             />
           ))}
@@ -180,7 +235,8 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
               selected={choice[g.id] ?? g.documents[0].id}
               onSelect={(id) => setChoice((c) => ({ ...c, [g.id]: id }))}
               busy={busy === g.id}
-              onKeep={(id) => run(g.id, () => api.keepDuplicate(g.documents.map((d) => d.id), id, workspaceId), "Could not save that.")}
+              onKeep={(id) => decideThenAsk(g.id, () => api.keepDuplicate(g.documents.map((d) => d.id), id, workspaceId),
+                { lead: `Kept ${g.documents.find((d) => d.id === id)?.title}: answers now use it.`, docs: g.documents.filter((d) => d.id !== id) })}
               onDismiss={() => run(g.id, () => api.dismissDuplicates(g.documents.map((d) => d.id), workspaceId), "Could not save that.")}
             />
           ))}
@@ -201,7 +257,10 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
         </div>
       ) : (
           <ul className="rv-rows">
-            {page.decided.map((g) => <DecidedItem key={g.id} group={g} />)}
+            {page.decided.map((g) => (
+              <DecidedItem key={g.id} group={g}
+                onRemove={(d) => { setSaid(null); setAsk({ lead: `${d.title} was replaced by ${g.documents[0].title}.`, docs: [d] }); }} />
+            ))}
           </ul>
       ))}
     </section>
@@ -289,7 +348,7 @@ function GroupItem({
   );
 }
 
-function DecidedItem({ group }: { group: DecidedGroup }) {
+function DecidedItem({ group, onRemove }: { group: DecidedGroup; onRemove: (d: DuplicateDocument) => void }) {
   const [kept, ...others] = group.documents;
   return (
     <li className="rv-kept">
@@ -311,8 +370,11 @@ function DecidedItem({ group }: { group: DecidedGroup }) {
             <ToolLogo provider={d.provider} />
             <span className="rv-row-main">
               <b>{d.title}</b>
-              <small>Remove it in {TOOL[d.provider] ?? d.provider} when you&rsquo;re ready</small>
+              <small>Still in {TOOL[d.provider] ?? d.provider}</small>
             </span>
+            {TRASHABLE.has(d.provider) && (
+              <button type="button" className="rv-link rv-trash" onClick={() => onRemove(d)}>Move to Trash</button>
+            )}
             <OpenLink uri={d.uri} title={d.title} />
           </li>
         ))}
@@ -323,7 +385,9 @@ function DecidedItem({ group }: { group: DecidedGroup }) {
 
 /** One document beside another: its tool, title, last edit and, where given,
  * its own side of each sentence that differs. Not a choice: just to compare. */
-function Side({ doc, label, lines }: { doc: DuplicateDocument; label: string; lines: { text: string; other: string }[] }) {
+function Side({ doc, label, lines, onRemove }: {
+  doc: DuplicateDocument; label: string; lines: { text: string; other: string }[]; onRemove?: () => void;
+}) {
   const edited = when(doc.last_modified);
   return (
     <div className="rv-choice rv-side">
@@ -340,13 +404,20 @@ function Side({ doc, label, lines }: { doc: DuplicateDocument; label: string; li
       {lines.map((w, i) => (
         <span key={i} className="rv-choice-quote"><Marked text={w.text} other={w.other} /></span>
       ))}
-      <OpenLink uri={doc.uri} title={doc.title} />
+      <span className="rv-side-foot">
+        <OpenLink uri={doc.uri} title={doc.title} />
+        {onRemove && (
+          <button type="button" className="rv-link rv-trash" onClick={onRemove} aria-label={`Remove ${doc.title}`}>
+            Remove this one
+          </button>
+        )}
+      </span>
     </div>
   );
 }
 
-function ConflictItem({ pair, index, busy, onDismiss }: {
-  pair: ConflictPair; index: number; busy: boolean; onDismiss: () => void;
+function ConflictItem({ pair, index, busy, onDismiss, onRemove }: {
+  pair: ConflictPair; index: number; busy: boolean; onDismiss: () => void; onRemove: (d: DuplicateDocument) => void;
 }) {
   const [a, b] = pair.documents;
   return (
@@ -358,11 +429,13 @@ function ConflictItem({ pair, index, busy, onDismiss }: {
         </div>
       </div>
       <p className="rv-sub">
-        People may be told either. Correct the wrong one in its tool; this goes once the change syncs.
+        People may be told either. Correct the wrong one in its tool (this goes once the change syncs), or remove it.
       </p>
       <div className="rv-choices">
-        <Side doc={a} label="Says" lines={pair.conflicts.map(([x, y]) => ({ text: x, other: y }))} />
-        <Side doc={b} label="Says" lines={pair.conflicts.map(([x, y]) => ({ text: y, other: x }))} />
+        <Side doc={a} label="Says" lines={pair.conflicts.map(([x, y]) => ({ text: x, other: y }))}
+          onRemove={TRASHABLE.has(a.provider) ? () => onRemove(a) : undefined} />
+        <Side doc={b} label="Says" lines={pair.conflicts.map(([x, y]) => ({ text: y, other: x }))}
+          onRemove={TRASHABLE.has(b.provider) ? () => onRemove(b) : undefined} />
       </div>
       <div className="rv-foot">
         <button type="button" className="rv-link" disabled={busy} onClick={onDismiss}>
@@ -386,7 +459,7 @@ function OutdatedItem({ pair, index, busy, onMark, onDismiss }: {
         </div>
       </div>
       <p className="rv-sub">
-        Marked outdated, answers use {newer.title} instead; remove the old file in its tool when you&rsquo;re ready.
+        Marked outdated, answers use {newer.title} instead. You&rsquo;ll be asked whether to move the old file to Trash.
       </p>
       <div className="rv-choices">
         <Side doc={old} label="Older" lines={[]} />
@@ -401,5 +474,73 @@ function OutdatedItem({ pair, index, busy, onMark, onDismiss }: {
         </button>
       </div>
     </li>
+  );
+}
+
+/** Tools Handbook can move a file to Trash in (as the reviewer). */
+const TRASHABLE = new Set(["google", "notion"]);
+
+type Ask = { lead: string; docs: DuplicateDocument[] };
+
+/** The question after a decision: move these to Trash? Only "Yes" removes, one
+ * file at a time, as the reviewer; a file in a tool Handbook can't trash is
+ * named for them to remove there. */
+function TrashAsk({ ask, connected: signedIn, connectUrl, busy, onYes, onNo }: {
+  ask: Ask; connected: Record<string, boolean>; connectUrl: (tool: string) => string; busy: boolean;
+  onYes: (docs: DuplicateDocument[]) => void; onNo: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  // Asked about the card just decided, which may be far down: bring the question into view.
+  useEffect(() => { box.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [ask]);
+  const can = ask.docs.filter((d) => TRASHABLE.has(d.provider));
+  const elsewhere = ask.docs.filter((d) => !TRASHABLE.has(d.provider));
+  const one = can.length === 1;
+  // One tool per question: copies share their tool, and a conflict side or old file is one file.
+  const tool = can[0]?.provider ?? "";
+  const connected = !!signedIn[tool];
+  return (
+    <div className="rv-ask" role="alertdialog" aria-labelledby="rv-ask-q" ref={box}>
+      <p className="rv-sub">{ask.lead}</p>
+      {can.length > 0 ? (
+        <>
+          <b id="rv-ask-q">
+            Move {one ? (tool === "notion" ? "this page" : "this file") : `these ${can.length} ${tool === "notion" ? "pages" : "files"}`} to Trash in {TOOL[tool]}?
+          </b>
+          <ul className="rv-ask-list">
+            {can.map((d) => <li key={d.id}><ToolLogo provider={d.provider} /> {d.title}</li>)}
+          </ul>
+          <p className="rv-sub">
+            Handbook moves {one ? "it" : "them"} as you, and stops using {one ? "it" : "them"}. You can restore from
+            {tool === "notion" ? " Notion" : " Drive"}&rsquo;s Trash for 30 days.
+          </p>
+        </>
+      ) : (
+        <b id="rv-ask-q">Nothing here Handbook can move to Trash.</b>
+      )}
+      {elsewhere.length > 0 && (
+        <p className="rv-sub">
+          Remove {elsewhere.map((d) => d.title).join(", ")} in {TOOL[elsewhere[0].provider] ?? elsewhere[0].provider} yourself.
+        </p>
+      )}
+      <div className="rv-foot">
+        <button type="button" className="rv-link" disabled={busy} onClick={onNo}>
+          {can.length ? `No, keep ${one ? "it" : "them"}` : "Close"}
+        </button>
+        {can.length > 0 && (connected ? (
+          <button type="button" className="button button-sm button-danger" disabled={busy} onClick={() => onYes(can)}>
+            {busy ? "Moving…" : "Yes, move to Trash"}
+          </button>
+        ) : (
+          <a className="button button-sm" href={connectUrl(tool)}>Connect {TOOL[tool]} to continue</a>
+        ))}
+      </div>
+      {!connected && can.length > 0 && (
+        <p className="rv-aside">
+          {tool === "notion"
+            ? "Once, with your own Notion account: share the pages Handbook may move, in your company's workspace."
+            : "Once, with your own Google account: Drive then decides what you may move."}
+        </p>
+      )}
+    </div>
   );
 }

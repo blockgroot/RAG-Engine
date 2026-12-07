@@ -100,6 +100,14 @@ def test_review(store, org_cleanup, client):
                             (org,)).fetchall()
     assert rows == [("resolved", p1)]
 
+    # On again: due at the next upkeep, not a week after the last run.
+    with get_connection() as conn:
+        conn.execute("UPDATE organizations SET organise_ran_at = now() WHERE id = %s", (org,))
+    client.put("/admin/organise", json={"enabled": True}, cookies=admin)
+    with get_connection() as conn:
+        assert conn.execute("SELECT organise_ran_at FROM organizations WHERE id = %s",
+                            (org,)).fetchone()[0] is None
+
 
 @requires_db
 def test_conflicts_and_old_versions(store, org_cleanup, client):

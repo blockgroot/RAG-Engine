@@ -44,6 +44,7 @@ from ..security.client_ip import resolve_client_ip
 from ..security.rate_limit import limit_email
 from ..vectorstore import build_vector_store
 from ..askfriend import slack_link
+from ..organise import remove as organise_remove
 from ..auth.oauth_state import LINK_GITHUB, peek_state_provider
 from ..workspaces import assert_member
 from .deps import SESSION_COOKIE_FLAGS, SESSION_COOKIE_NAME, get_session, public_api_url
@@ -498,6 +499,20 @@ def callback(
             logger.info("ask-friend: Slack sign-in failed: %s", exc)
             return _frontend_redirect(settings, "/account?link_error=slack")
         return _frontend_redirect(settings, "/account?linked=slack")
+
+    cleanup = {organise_remove.GOOGLE: ("google", organise_remove.finish),
+               organise_remove.NOTION: ("notion", organise_remove.finish_notion)}.get(peek_state_provider(state))
+    if cleanup and provider.lower() == cleanup[0]:
+        # Cleanup's own sign-in (move to Trash as the reviewer), routed the same way.
+        tool, finish = cleanup
+        workspace_id = peek_state_workspace(state, provider=organise_remove.SIGN_IN[tool])
+        page = f"/workspaces/{workspace_id}/organise" if workspace_id else "/admin/organise"
+        try:
+            finish(code, state)
+        except (OAuthError, ConfigurationError) as exc:
+            logger.info("organise: %s sign-in failed: %s", tool, exc)
+            return _frontend_redirect(settings, f"{page}?link_error={tool}")
+        return _frontend_redirect(settings, f"{page}?linked={tool}")
 
     try:
         org_id, workspace_id = consume_state(state, provider=provider)

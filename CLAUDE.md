@@ -163,8 +163,15 @@ GitHub; employees get answers from *their* data.
   nothing is merged. Precedence per pair: copy, then outdated, then conflict; a `contained`
   pair with a differing figure is a conflict (keeping the larger never replaces the smaller).
   A conflict or old version with a side already replaced (a copy not kept) is not shown.
-  Handbook only SUGGESTS: it writes nothing to Drive or Notion; Kept links the other
-  copies for the reviewer to remove in their tool.
+  A file leaves its tool only on the reviewer's own "Yes" for THAT file (asked after Keep,
+  Mark outdated, on a conflict side they pick, or from Kept; `organise/remove.py`): moved
+  to TRASH, never deleted, as the reviewer (their own sign-in: Google `google_cleanup`, or
+  Notion `notion_cleanup`, kept only for a Notion workspace the company connected; never
+  the read-only sync connection), and only the replaced copy, older version or a
+  conflict side they can open, never the kept one. Only after the tool confirms the Trash
+  are its rows and chunks deleted (`delete_source_documents`, as sync does); a refusal or
+  timeout changes nothing in Handbook. "No" keeps it.
+  Turning the switch on makes the company due at the next upkeep.
 
 ## 4. Grounding and citations
 
