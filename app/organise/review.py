@@ -224,3 +224,29 @@ def keep(org_id: str, workspace_id: str | None, doc_ids: list[str], kept: str, v
     if kept not in doc_ids:
         raise NotReviewable("the kept document must be one of the group")
     return _decide(org_id, workspace_id, doc_ids, viewer, user_id, "resolved", kept)
+
+
+# --- answers --------------------------------------------------------------------
+
+
+def replaced_by(org_id: str, doc_ids: set[str]) -> dict[str, str]:
+    """``{replaced copy: kept copy}`` among ``doc_ids``'s decided groups.
+
+    Only `duplicate` pairs: in a `contained` pair the copy not kept may be the
+    larger document (the handbook holding the policy), whose other pages must
+    stay findable.
+    """
+    if not doc_ids:
+        return {}
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT CASE WHEN doc_a = kept_doc THEN doc_b ELSE doc_a END::text, kept_doc::text
+              FROM duplicate_pairs
+             WHERE org_id = %s AND status = 'resolved' AND verdict = 'duplicate'
+               AND kept_doc IS NOT NULL
+               AND (doc_a = ANY(%s::uuid[]) OR doc_b = ANY(%s::uuid[]))
+            """,
+            (org_id, list(doc_ids), list(doc_ids)),
+        ).fetchall()
+    return {old: kept for old, kept in rows}

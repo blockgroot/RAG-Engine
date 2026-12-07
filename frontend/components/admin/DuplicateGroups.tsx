@@ -7,8 +7,9 @@
  * says they are not duplicates, which is never suggested again.
  *
  * Only groups the reviewer can open in full are listed; others are a count.
- * Nothing is removed from a tool yet: after "Keep", the other copies are
- * linked so their owner can remove them there.
+ * After "Keep", answers read the kept copy wherever both match
+ * (`retrieval._prefer_kept`). Nothing is removed from a tool yet: the other
+ * copies are linked so their owner can remove them there.
  */
 
 import { useEffect, useState } from "react";
@@ -113,7 +114,7 @@ export function DuplicateGroups({ workspaceId }: { workspaceId?: string | null }
 
       {kept.map(({ kept: k, others }) => (
         <div key={k.id} className="dup-kept" role="status">
-          <b>Keeping &ldquo;{k.title}&rdquo;.</b> Remove the other {others.length === 1 ? "copy" : "copies"} in{" "}
+          <b>Keeping &ldquo;{k.title}&rdquo;.</b> Handbook now answers from it. Remove the other {others.length === 1 ? "copy" : "copies"} in{" "}
           {TOOL[k.provider] ?? k.provider}:{" "}
           {others.map((d, i) => (
             <span key={d.id}>

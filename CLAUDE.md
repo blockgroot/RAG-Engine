@@ -148,6 +148,13 @@ GitHub; employees get answers from *their* data.
   answers lose their text at once; removal deletes the document.
 - Notion has no per-page permission API. Say so on the Sources card. A half-enforced
   guarantee that reads as whole is worse than none.
+- **Organise duplicates** (`app/organise/`): copies are decided by their WORDS (ingest's
+  context, question and keyword lines removed), never by embedding cosine (0.94 paired two
+  different Atlas docs). Only within one scope, only documents the same people can open;
+  a personal document is never considered. A reviewer sees a group only when they can open
+  every document in it (others are a count), re-checked on each decision. Answers drop a
+  replaced copy only when its KEPT copy is also a candidate (`retrieval._prefer_kept`),
+  `duplicate` pairs only (a `contained` pair's other copy may be the larger document).
 
 ## 4. Grounding and citations
 
