@@ -364,8 +364,8 @@ export function AppShell({
                     <IconAnswers />
                   </span>
                   <span className="rail-link-copy">
-                    <span className="rail-link-title">Colleague answers</span>
-                    <span className="rail-link-hint">Saved from Ask a friend</span>
+                    <span className="rail-link-title">Shared answers</span>
+                    <span className="rail-link-hint">From Ask a friend</span>
                   </span>
                 </Link>
                 {/* Always shown to admins: this is where they turn it on. */}

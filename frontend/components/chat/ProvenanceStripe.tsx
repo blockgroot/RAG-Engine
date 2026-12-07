@@ -14,7 +14,7 @@ export const LABELS: Record<string, string> = {
   // The asker's own upload, not a connected source.
   attachment: "Attached file",
   // A colleague's answer saved through Ask a friend, approved and indexed.
-  handbook: "Colleague answer",
+  handbook: "Shared answer",
   // Small talk ("hi", "what can you do?"): Handbook itself, no tool.
   chat: "Handbook",
   none: "No answer found",

@@ -19,7 +19,7 @@ export default function AnswersPage() {
       <main className="page-wide studio-page stack">
         <PageHeader
           eyebrow="Company"
-          title="Colleague answers"
+          title="Shared answers"
           description="Answers colleagues shared when Handbook couldn't answer a question, with any files they attached. Add one and Handbook answers the next person who asks directly. Remove it any time."
         />
         <SuggestedAnswers />

@@ -37,7 +37,7 @@ Above the box, choose how Handbook should work:
 
 Open the source when it matters. A document can be out of date.
 
-An answer saved from a colleague is labelled **Colleague answer** (see [Ask a friend](#ask-a-friend)).
+An answer saved from a colleague is labelled **Shared answer** (see [Ask a friend](#ask-a-friend)).
 
 ### When there's no answer
 
