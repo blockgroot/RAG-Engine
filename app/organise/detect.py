@@ -67,17 +67,19 @@ def raw_chunk_text(stored: str) -> str:
     return text.strip()
 
 
-def sentences(text: str) -> list[str]:
-    """Normalised sentences, in order, without duplicates (chunks overlap)."""
-    seen: dict[str, None] = {}
+def sentences(text: str) -> dict[str, str]:
+    """``{normalised: as written}``, in order, without duplicates (chunks overlap).
+    Compared by the keys; a reviewer is shown the document's own wording."""
+    seen: dict[str, str] = {}
     for part in _SENTENCE_SPLIT.split(text):
-        norm = _EDGE_PUNCT.sub("", " ".join(part.lower().split()))
+        written = " ".join(part.split())
+        norm = _EDGE_PUNCT.sub("", written.lower())
         if len(norm.split()) >= MIN_WORDS:
-            seen.setdefault(norm, None)
-    return list(seen)
+            seen.setdefault(norm, written)
+    return seen
 
 
-def containment(a: list[str], b: list[str]) -> float:
+def containment(a: dict[str, str], b: dict[str, str]) -> float:
     """Share of ``a``'s sentences that ``b`` also has (0 when ``a`` is empty)."""
     if not a:
         return 0.0
@@ -85,16 +87,16 @@ def containment(a: list[str], b: list[str]) -> float:
     return sum(1 for s in a if s in other) / len(a)
 
 
-def changed_sentences(a: list[str], b: list[str], limit: int = 3) -> list[tuple[str, str]]:
+def changed_sentences(a: dict[str, str], b: dict[str, str], limit: int = 3) -> list[tuple[str, str]]:
     """Sentences that differ only slightly: the "18 days" vs "21 days" a
-    reviewer must decide. Exact matches and unrelated sentences are left out."""
+    reviewer must decide, as written. Exact matches and unrelated sentences are left out."""
     in_a, in_b = set(a), set(b)
     only_b = [s for s in b if s not in in_a][:MAX_DIFF_SENTENCES]
     pairs: list[tuple[str, str]] = []
     for s in [s for s in a if s not in in_b][:MAX_DIFF_SENTENCES]:
         best = difflib.get_close_matches(s, only_b, n=1, cutoff=CHANGED_SENTENCE)
         if best:
-            pairs.append((s, best[0]))
+            pairs.append((a[s], b[best[0]]))
             if len(pairs) >= limit:
                 break
     return pairs
@@ -229,7 +231,7 @@ def load_docs(conn, org_id: str, workspace_id: str | None) -> tuple[list[Doc], l
     return docs, vectors, truncated
 
 
-def load_sentences(conn, org_id: str, doc_ids: list[str]) -> dict[str, list[str]]:
+def load_sentences(conn, org_id: str, doc_ids: list[str]) -> dict[str, dict[str, str]]:
     """Each document's own sentences, from its chunks in order."""
     rows = conn.execute(
         """
@@ -256,7 +258,7 @@ def find_pairs(conn, org_id: str, workspace_id: str | None) -> tuple[list[Pair],
     texts = load_sentences(conn, org_id, sorted({x for a, b, _ in raw for x in (a, b)}))
     pairs = []
     for a, b, score in raw:
-        sa, sb = texts.get(a, []), texts.get(b, [])
+        sa, sb = texts.get(a, {}), texts.get(b, {})
         pairs.append(Pair(by_id[a], by_id[b], score, containment(sa, sb), containment(sb, sa),
                           changed_sentences(sa, sb)))
     return pairs, len(docs), truncated

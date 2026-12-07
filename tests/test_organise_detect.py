@@ -36,8 +36,8 @@ def test_one_changed_number_is_shown_not_hidden():
     b = detect.sentences(POLICY.replace("21 days", "18 days"))
     assert detect.containment(a, b) == 0.75  # the changed sentence is not "the same"
     changed = detect.changed_sentences(a, b)
-    assert changed == [("employees get 21 days of paid leave per year",
-                        "employees get 18 days of paid leave per year")]
+    assert changed == [("Employees get 21 days of paid leave per year.",
+                        "Employees get 18 days of paid leave per year.")]  # as written
 
 
 def test_policy_inside_handbook_is_contained_not_duplicate():

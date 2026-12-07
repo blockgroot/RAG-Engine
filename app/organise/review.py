@@ -169,7 +169,7 @@ def groups(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
             "documents": [{k: v for k, v in d.items() if k != "visible"} for d in ordered],
             "pairs": [
                 {"a": a, "b": b, "verdict": verdict,
-                 "changed": [list(c) for c in detect.changed_sentences(texts.get(a, []), texts.get(b, []))]}
+                 "changed": [list(c) for c in detect.changed_sentences(texts.get(a, {}), texts.get(b, {}))]}
                 for a, b, verdict in pairs if a in members and b in members
             ],
         })
