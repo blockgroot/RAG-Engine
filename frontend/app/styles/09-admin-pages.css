@@ -292,21 +292,32 @@
 .room-sources .source-live-copy p { font-size: 0.82rem; color: var(--ink-muted); }
 .room-sources .room-add-grid .source-row-actions .button { line-height: 1.25; }
 
-/* Organise duplicates (components/admin/DuplicateGroups.tsx): reuses the gap list. */
-.dup-changes { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
-.dup-changes li { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
-.dup-changes span { padding: 0.45rem 0.6rem; border-radius: 8px; background: #fff; color: var(--ink); overflow-wrap: anywhere; }
-.dup-changes small { display: block; font-size: 0.68rem; font-weight: 650; color: var(--ink-muted); margin-bottom: 0.15rem; }
-.dup-docs { border: 0; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
-.dup-doc { display: flex; align-items: center; gap: 0.7rem; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
-.dup-doc:has(input:checked) { border-color: var(--accent); }
-.dup-doc > span { flex: 1; min-width: 0; display: grid; gap: 0.1rem; }
-.dup-doc b { font-size: 0.88rem; overflow-wrap: anywhere; }
-.dup-doc small { font-size: 0.74rem; }
-.dup-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-@media (max-width: 640px) { .dup-changes li { grid-template-columns: 1fr; } }
-.dup-decided-body { padding: 0.9rem 1rem; }
-.dup-decided-body > p { margin: 0; font-size: 0.9rem; }
-.dup-decided .dup-docs { list-style: none; }
-.dup-failed { list-style: none; margin: 0; display: grid; gap: 0.25rem; }
-.dup-actions small { flex-basis: 100%; font-size: 0.76rem; }
+/* Cleanup (components/admin/Cleanup.tsx): the gap list, plus a summary bar and copy rows. */
+.cleanup-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.cleanup-bar .hero-facts { margin: 0; }
+.cleanup-switch { display: inline-flex; align-items: center; gap: 0.6rem; font-size: 0.82rem; font-weight: 600; color: var(--ink-muted); cursor: pointer; }
+.cleanup-note { margin: 0; font-size: 0.8rem; }
+.cleanup-archive-note { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; flex-wrap: wrap; }
+.cleanup-archive-note > span { flex: 1 1 22rem; }
+.cleanup-archive-note .button { border-radius: 999px; font-size: 0.8rem; }
+.cleanup-changes { list-style: none; margin: 0.45rem 0 0; padding: 0; display: grid; gap: 0.4rem; }
+.cleanup-changes li { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
+.cleanup-changes span { padding: 0.45rem 0.6rem; border-radius: 8px; background: #fff; color: var(--ink); overflow-wrap: anywhere; }
+.cleanup-changes mark { padding: 0 0.15rem; border-radius: 4px; background: #fedf89; color: #7a2e0e; font-weight: 650; }
+.cleanup-changes small { display: block; font-size: 0.68rem; font-weight: 650; color: var(--ink-muted); margin-bottom: 0.1rem; }
+.cleanup-docs { list-style: none; border: 0; margin: 0; padding: 0; display: grid; }
+.cleanup-docs legend { padding: 0; margin-bottom: 0.3rem; }
+.cleanup-doc { display: flex; align-items: center; gap: 0.7rem; min-height: 44px; padding: 0.4rem 0.2rem; border-top: 1px solid #eef3f1; }
+.cleanup-docs legend + .cleanup-doc, .cleanup-docs > .cleanup-doc:first-child { border-top: 0; }
+label.cleanup-doc { cursor: pointer; }
+.cleanup-doc input { accent-color: var(--accent); width: 1rem; height: 1rem; flex: none; }
+.cleanup-doc > span { flex: 1; min-width: 0; display: grid; gap: 0.05rem; }
+.cleanup-doc b { font-size: 0.88rem; font-weight: 600; overflow-wrap: anywhere; }
+.cleanup-doc:has(input:checked) b { color: var(--accent-strong); }
+.cleanup-doc small { font-size: 0.74rem; }
+.cleanup-open { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.35rem 0.5rem; border-radius: 8px; font-size: 0.78rem; font-weight: 600; color: var(--accent-strong); text-decoration: none; transition: background 0.15s; }
+.cleanup-open:hover { background: var(--accent-soft); }
+.cleanup-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cleanup-kept-body { padding-left: 1rem; }
+.cleanup-failed { list-style: none; display: grid; gap: 0.25rem; }
+@media (max-width: 640px) { .cleanup-changes li { grid-template-columns: 1fr; } }

@@ -225,8 +225,8 @@ def _duplicate_items(org_id: str, workspace_id: str | None, scope: str, href: st
         "severity": "medium",
         "provider": "",
         "scope": scope,
-        "title": f"{n} group{'' if n == 1 else 's'} of copies of the same document",
-        "detail": "Choose which copy to keep, or mark them as not duplicates.",
+        "title": f"{n} repeated document{'' if n == 1 else 's'} to clean up",
+        "detail": "Keep one copy of each so people find the right one.",
         "action": "Review",
         "href": href,
     }]
