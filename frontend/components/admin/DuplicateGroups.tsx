@@ -8,13 +8,18 @@
  *
  * Only groups the reviewer can open in full are listed; others are a count.
  * After "Keep", answers read the kept copy wherever both match
- * (`retrieval._prefer_kept`). Nothing is removed from a tool yet: the other
- * copies are linked so their owner can remove them there.
+ * (`retrieval._prefer_kept`), and the group moves to "Decided". There,
+ * "Archive the other copies" marks, renames and moves the Drive copies into an
+ * Archive folder beside them, as the reviewer (their own Google sign-in);
+ * Restore undoes it. Nothing is deleted. Notion copies are linked, for the
+ * reviewer to archive in Notion.
  */
 
 import { useEffect, useState } from "react";
 
-import { ApiError, api, type DuplicateDocument, type DuplicateGroup, type OrganisePage } from "@/lib/api/index";
+import {
+  ApiError, api, type ArchiveResult, type DecidedGroup, type DuplicateGroup, type OrganisePage,
+} from "@/lib/api/index";
 
 const TOOL: Record<string, string> = { google: "Google Drive", notion: "Notion" };
 
@@ -22,21 +27,57 @@ function when(iso: string | null) {
   return iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "unknown";
 }
 
-type Kept = { kept: DuplicateDocument; others: DuplicateDocument[] };
-
 export function DuplicateGroups({ workspaceId }: { workspaceId?: string | null }) {
   const [page, setPage] = useState<OrganisePage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
-  const [kept, setKept] = useState<Kept[]>([]);
+  const [results, setResults] = useState<Record<string, ArchiveResult[]>>({});
 
   useEffect(() => {
     api
       .organise(workspaceId)
       .then(setPage)
       .catch(() => setError("Could not load this page."));
+    // Back from Google's sign-in.
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("link_error") === "google") {
+      setError("Google sign-in didn't work. Use your own work Google account and allow Drive access.");
+    }
   }, [workspaceId]);
+
+  const reload = async () => setPage(await api.organise(workspaceId));
+
+  async function archiveGroup(group: DecidedGroup) {
+    setBusy(group.id);
+    setError(null);
+    try {
+      const { results: done } = await api.archiveCopies(group.documents.map((d) => d.id), workspaceId);
+      setResults((r) => ({ ...r, [group.id]: done }));
+      await reload();
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.message === "google_not_connected"
+          ? "Connect your Google account first."
+          : err instanceof ApiError ? err.message : "Could not archive them.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function restore(group: DecidedGroup, documentId: string) {
+    setBusy(group.id);
+    setError(null);
+    try {
+      await api.restoreCopy(documentId, workspaceId);
+      await reload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not restore it.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function toggle(enabled: boolean) {
     setBusy("switch");
@@ -58,12 +99,10 @@ export function DuplicateGroups({ workspaceId }: { workspaceId?: string | null }
     try {
       if (keepId) {
         await api.keepDuplicate(ids, keepId, workspaceId);
-        const doc = group.documents.find((d) => d.id === keepId)!;
-        setKept((prev) => [{ kept: doc, others: group.documents.filter((d) => d.id !== keepId) }, ...prev]);
       } else {
         await api.dismissDuplicates(ids, workspaceId);
       }
-      setPage((prev) => prev && { ...prev, groups: prev.groups.filter((g) => g.id !== group.id) });
+      await reload();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save that.");
     } finally {
@@ -112,19 +151,6 @@ export function DuplicateGroups({ workspaceId }: { workspaceId?: string | null }
 
       {error && <p className="act-card-error" role="alert">{error}</p>}
 
-      {kept.map(({ kept: k, others }) => (
-        <div key={k.id} className="dup-kept" role="status">
-          <b>Keeping &ldquo;{k.title}&rdquo;.</b> Handbook now answers from it. Remove the other {others.length === 1 ? "copy" : "copies"} in{" "}
-          {TOOL[k.provider] ?? k.provider}:{" "}
-          {others.map((d, i) => (
-            <span key={d.id}>
-              {i > 0 && ", "}
-              {d.uri ? <a href={d.uri} target="_blank" rel="noreferrer">{d.title}</a> : d.title}
-            </span>
-          ))}
-        </div>
-      ))}
-
       {page.enabled && (
         <section className="room-section gap-section" aria-label="Copies to review">
           {page.groups.length === 0 ? (
@@ -154,6 +180,26 @@ export function DuplicateGroups({ workspaceId }: { workspaceId?: string | null }
             </p>
           )}
           {page.more && <p className="muted">More groups will show once you&rsquo;ve gone through these.</p>}
+        </section>
+      )}
+
+      {page.decided.length > 0 && (
+        <section className="room-section gap-section" aria-labelledby="organise-decided">
+          <h2 id="organise-decided" className="gap-label">Decided in the last 30 days</h2>
+          <ul className="gap-list">
+            {page.decided.map((g) => (
+              <DecidedItem
+                key={g.id}
+                group={g}
+                busy={busy === g.id}
+                googleConnected={page.google_connected}
+                connectUrl={api.organiseGoogleConnectUrl(workspaceId)}
+                results={results[g.id]}
+                onArchive={() => archiveGroup(g)}
+                onRestore={(id) => restore(g, id)}
+              />
+            ))}
+          </ul>
         </section>
       )}
     </>
@@ -241,6 +287,89 @@ function GroupItem({
           </div>
         </div>
       </details>
+    </li>
+  );
+}
+
+function DecidedItem({
+  group, busy, googleConnected, connectUrl, results, onArchive, onRestore,
+}: {
+  group: DecidedGroup;
+  busy: boolean;
+  googleConnected: boolean;
+  connectUrl: string;
+  results?: ArchiveResult[];
+  onArchive: () => void;
+  onRestore: (id: string) => void;
+}) {
+  const [kept, ...others] = group.documents;
+  const toArchive = others.filter((d) => d.provider === "google" && !d.archived_at);
+  const notion = others.filter((d) => d.provider !== "google");
+  const failed = (results ?? []).filter((r) => r.status !== "archived" && r.reason);
+
+  return (
+    <li className="gap-item dup-decided">
+      <div className="gap-body dup-decided-body">
+        <p>
+          <b>Kept &ldquo;{kept.title}&rdquo;.</b> Handbook answers from it.
+        </p>
+        <ul className="dup-docs">
+          {others.map((d) => (
+            <li key={d.id} className="dup-doc">
+              <span>
+                <b>{d.title}</b>
+                <small className="muted">
+                  {TOOL[d.provider] ?? d.provider}
+                  {d.archived_at
+                    ? ` · archived ${when(d.archived_at)}`
+                    : d.provider === "google" ? " · not archived" : " · archive it in Notion"}
+                </small>
+              </span>
+              {d.uri && (
+                <a href={d.uri} target="_blank" rel="noreferrer" className="button button-secondary button-sm">
+                  Open
+                </a>
+              )}
+              {d.archived_at && (
+                <button type="button" className="button button-secondary button-sm" disabled={busy} onClick={() => onRestore(d.id)}>
+                  Restore
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {failed.length > 0 && (
+          <ul className="gap-hint is-missing dup-failed">
+            {failed.map((r) => (
+              <li key={r.id}>
+                <b>{r.title}</b>: {r.reason}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {toArchive.length > 0 && (
+          <div className="dup-actions">
+            {googleConnected ? (
+              <button type="button" className="button button-sm" disabled={busy} onClick={onArchive}>
+                Archive the other {toArchive.length === 1 ? "copy" : `${toArchive.length} copies`}
+              </button>
+            ) : (
+              <a href={connectUrl} className="button button-sm">
+                Connect Google to archive
+              </a>
+            )}
+            <small className="muted">
+              Each copy is marked &ldquo;Replaced by&rdquo;, renamed &ldquo;Old –&rdquo; and moved into an Archive folder
+              beside it, as you. Links keep working, nothing is deleted, and Restore undoes it.
+            </small>
+          </div>
+        )}
+        {notion.length > 0 && (
+          <small className="muted">Handbook doesn&rsquo;t change Notion pages: archive {notion.length === 1 ? "that page" : "those pages"} in Notion.</small>
+        )}
+      </div>
     </li>
   );
 }

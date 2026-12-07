@@ -304,5 +304,9 @@
 .dup-doc b { font-size: 0.88rem; overflow-wrap: anywhere; }
 .dup-doc small { font-size: 0.74rem; }
 .dup-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.dup-kept { padding: 0.7rem 0.9rem; border-radius: 10px; background: #ecfdf3; color: #054f31; font-size: 0.86rem; line-height: 1.5; }
 @media (max-width: 640px) { .dup-changes li { grid-template-columns: 1fr; } }
+.dup-decided-body { padding: 0.9rem 1rem; }
+.dup-decided-body > p { margin: 0; font-size: 0.9rem; }
+.dup-decided .dup-docs { list-style: none; }
+.dup-failed { list-style: none; margin: 0; display: grid; gap: 0.25rem; }
+.dup-actions small { flex-basis: 100%; font-size: 0.76rem; }

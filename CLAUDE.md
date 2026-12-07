@@ -155,6 +155,11 @@ GitHub; employees get answers from *their* data.
   every document in it (others are a count), re-checked on each decision. Answers drop a
   replaced copy only when its KEPT copy is also a candidate (`retrieval._prefer_kept`),
   `duplicate` pairs only (a `contained` pair's other copy may be the larger document).
+  Archiving (`organise/archive.py`) is the reviewer's OWN Google sign-in (`google_archive`,
+  drive scope, their work address), never the read-only sync connection; it marks, renames
+  and moves a copy into an `Archive` folder in the SAME parent (sharing is inherited from
+  the folder), never deletes or trashes, and records each step so Restore reverses it.
+  Notion pages are not written.
 
 ## 4. Grounding and citations
 

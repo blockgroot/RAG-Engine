@@ -24,7 +24,7 @@ MAX_DECISION_DOCS = 50
 
 
 #: A scope's rows: NULL is company-wide, and never matches a space.
-_SCOPE = "workspace_id IS NOT DISTINCT FROM %s"
+SCOPE = "workspace_id IS NOT DISTINCT FROM %s"
 
 
 # --- the switch ---------------------------------------------------------------
@@ -98,7 +98,7 @@ def _open_pairs(conn, org_id: str, workspace_id: str | None) -> tuple[list[tuple
     rows = conn.execute(
         f"""
         SELECT doc_a::text, doc_b::text, verdict FROM duplicate_pairs
-         WHERE org_id = %s AND {_SCOPE} AND status = 'open'
+         WHERE org_id = %s AND {SCOPE} AND status = 'open'
          ORDER BY found_at DESC, doc_a, doc_b
          LIMIT %s
         """,
@@ -114,7 +114,7 @@ def open_group_count(org_id: str, workspace_id: str | None) -> int:
     return len(_union([(a, b) for a, b, _ in pairs]))
 
 
-def _documents(conn, org_id: str, ids: list[str], viewer: Viewer) -> dict[str, dict]:
+def documents(conn, org_id: str, ids: list[str], viewer: Viewer) -> dict[str, dict]:
     """The named documents of the org, each with whether ``viewer`` may open it."""
     visible = "TRUE" if viewer.is_unrestricted else visibility_predicate("d")
     params: list = [] if viewer.is_unrestricted else [viewer.acl()]
@@ -148,7 +148,7 @@ def groups(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
     with get_connection(org_id=org_id) as conn:
         pairs, more = _open_pairs(conn, org_id, workspace_id)
         all_groups = _union([(a, b) for a, b, _ in pairs])
-        docs = _documents(conn, org_id, sorted({x for g in all_groups for x in g}), viewer)
+        docs = documents(conn, org_id, sorted({x for g in all_groups for x in g}), viewer)
         shown, hidden = [], 0
         for members in all_groups:
             if not all(docs.get(d, {}).get("visible") for d in members):
@@ -173,7 +173,51 @@ def groups(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
                 for a, b, verdict in pairs if a in members and b in members
             ],
         })
-    return {"groups": out, "hidden": hidden, "more": more}
+    return {"groups": out, "hidden": hidden, "more": more,
+            "decided": decided(org_id, workspace_id, viewer)}
+
+
+#: How long a kept group stays on the page, to archive its copies or restore them.
+DECIDED_DAYS = 30
+
+
+def decided(org_id: str, workspace_id: str | None, viewer: Viewer) -> list[dict]:
+    """Groups a copy was kept in, recently: the kept copy, the others, and which
+    of them are archived. Only groups the viewer can open in full."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT doc_a::text, doc_b::text, kept_doc::text FROM duplicate_pairs
+             WHERE org_id = %s AND {SCOPE} AND status = 'resolved' AND kept_doc IS NOT NULL
+               AND decided_at > now() - make_interval(days => %s)
+             ORDER BY decided_at DESC
+             LIMIT %s
+            """,
+            (org_id, workspace_id, DECIDED_DAYS, MAX_PAIRS),
+        ).fetchall()
+        kept_of = {}
+        for a, b, kept in rows:
+            kept_of[a] = kept_of[b] = kept
+        all_groups = _union([(a, b) for a, b, _ in rows])
+        ids = sorted({x for g in all_groups for x in g})
+        docs = documents(conn, org_id, ids, viewer)
+        archived = {r[0]: r[1].isoformat() for r in conn.execute(
+            "SELECT document_id::text, archived_at FROM archived_copies "
+            "WHERE org_id = %s AND document_id = ANY(%s::uuid[])", (org_id, ids)).fetchall()}
+    out = []
+    for members in all_groups:
+        if not all(docs.get(d, {}).get("visible") for d in members) or len(out) >= MAX_GROUPS:
+            continue
+        kept = kept_of[next(iter(members))]
+        out.append({
+            "id": ",".join(sorted(members)),
+            "kept": kept,
+            "documents": [
+                {**{k: v for k, v in docs[d].items() if k != "visible"}, "archived_at": archived.get(d)}
+                for d in sorted(members, key=lambda d: d != kept)
+            ],
+        })
+    return out
 
 
 # --- decisions ----------------------------------------------------------------
@@ -183,10 +227,10 @@ class NotReviewable(Exception):
     """The documents are not one open group the viewer may decide on."""
 
 
-def _check(conn, org_id: str, workspace_id: str | None, doc_ids: list[str], viewer: Viewer) -> None:
+def check_group(conn, org_id: str, workspace_id: str | None, doc_ids: list[str], viewer: Viewer) -> None:
     if not 2 <= len(set(doc_ids)) <= MAX_DECISION_DOCS:
         raise NotReviewable("name between 2 and 50 documents")
-    docs = _documents(conn, org_id, doc_ids, viewer)
+    docs = documents(conn, org_id, doc_ids, viewer)
     if len(docs) != len(set(doc_ids)) or not all(
         d["visible"] and d["workspace_id"] == workspace_id for d in docs.values()
     ):
@@ -196,12 +240,12 @@ def _check(conn, org_id: str, workspace_id: str | None, doc_ids: list[str], view
 def _decide(org_id: str, workspace_id: str | None, doc_ids: list[str], viewer: Viewer,
             user_id: str, status: str, kept: str | None) -> int:
     with get_connection() as conn:
-        _check(conn, org_id, workspace_id, doc_ids, viewer)
+        check_group(conn, org_id, workspace_id, doc_ids, viewer)
         n = conn.execute(
             f"""
             UPDATE duplicate_pairs
                SET status = %s, kept_doc = %s, decided_by = %s, decided_at = now()
-             WHERE org_id = %s AND {_SCOPE} AND status = 'open'
+             WHERE org_id = %s AND {SCOPE} AND status = 'open'
                AND doc_a = ANY(%s::uuid[]) AND doc_b = ANY(%s::uuid[])
             """,
             (status, kept, user_id, org_id, workspace_id, doc_ids, doc_ids),

@@ -785,9 +785,27 @@ export type DuplicateGroup = {
   pairs: { a: string; b: string; verdict: "duplicate" | "contained"; changed: [string, string][] }[];
 };
 
+/** A group a copy was kept in (last 30 days): archive the others, or restore. */
+export type DecidedGroup = {
+  id: string;
+  kept: string;
+  /** The kept copy first. `archived_at`: when Handbook archived it, or null. */
+  documents: (DuplicateDocument & { archived_at: string | null })[];
+};
+
+export type ArchiveResult = {
+  id: string;
+  title: string;
+  status: "archived" | "partly" | "skipped";
+  reason: string | null;
+};
+
 export type OrganisePage = {
   enabled: boolean;
   company_enabled: boolean;
+  /** The reviewer signed in to Google as themselves (needed to archive). */
+  google_connected: boolean;
+  decided: DecidedGroup[];
   groups: DuplicateGroup[];
   /** Groups holding a document this reviewer cannot open: counted, never named. */
   hidden: number;
