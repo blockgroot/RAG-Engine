@@ -253,7 +253,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
       {shown === "kept" && (page.decided.length === 0 ? (
         <div className="rv-empty">
           <b>Nothing kept in the last 30 days</b>
-          <p>When you keep one copy or mark an old version, it appears here with links to the others, to remove in their tool.</p>
+          <p>When you keep one copy or mark an old version, it appears here. Any copy still in Google Drive or Notion can be moved to Trash from here.</p>
         </div>
       ) : (
           <ul className="rv-rows">
