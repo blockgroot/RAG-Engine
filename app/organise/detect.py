@@ -261,13 +261,14 @@ class Pair:
 
 
 def outdated_pairs(docs: list[Doc]) -> list[tuple[Doc, Doc]]:
-    """``(older, newest)`` for titles equal but for a year or version. Only the
-    newest of a series replaces; "Status 12 Nov" has no year and is a record."""
-    series: dict[str, list[tuple[tuple[int, ...], Doc]]] = {}
+    """``(older, newest)`` for titles equal but for a year or version, within ONE
+    tool (a Drive file never replaces a Notion page). Only the newest of a series
+    replaces; "Status 12 Nov" has no year and is a record."""
+    series: dict[tuple[str, str], list[tuple[tuple[int, ...], Doc]]] = {}
     for d in docs:
         tv = title_version(d.title)
         if tv:
-            series.setdefault(tv[0], []).append((tv[1], d))
+            series.setdefault((d.provider, tv[0]), []).append((tv[1], d))
     out = []
     for members in series.values():
         newest_v, newest = max(members, key=lambda m: m[0])

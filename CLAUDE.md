@@ -161,9 +161,9 @@ GitHub; employees get answers from *their* data.
   (titles equal but for a year or version; or, with no year, `detect.edited_version`:
   similar titles, ≥`SAME_MOSTLY` of EACH one's sentences in the other (a summary is never
   an old version), edited on different days, the older edit shown as old; "Mark outdated"
-  keeps the newer one like a copy). A copy needs the same tool AND sharing; a conflict or a
-  year-titled old version needs neither, since nothing is merged; one found by its text
-  needs both. Precedence per pair: copy, then outdated, then conflict; a `contained`
+  keeps the newer one like a copy). A copy needs the same tool AND sharing; a conflict needs
+  neither, since nothing is merged; a year-titled old version needs the same tool (a
+  series is per tool), one found by its text needs both. Precedence per pair: copy, then outdated, then conflict; a `contained`
   pair with a differing figure is a conflict (keeping the larger never replaces the smaller).
   A conflict or old version with a side already replaced (a copy not kept) is not shown.
   A file leaves its tool only on the reviewer's own "Yes" for THAT file (asked after Keep,

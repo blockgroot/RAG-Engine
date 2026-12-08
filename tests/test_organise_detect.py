@@ -120,7 +120,8 @@ def test_outdated_versions_by_title():
             Doc("6", "Status 12 Nov", "google", True, ()),
             Doc("7", "Status 19 Nov", "google", True, ())]
     found = {(o.id, n.id) for o, n in detect.outdated_pairs(docs)}
-    assert found == {("1", "2"), ("3", "2"), ("4", "5")}
+    # Within one tool: the Notion 2026 list does not replace Drive's; Drive's 2025 does.
+    assert found == {("1", "3"), ("4", "5")}
 
 
 def test_summary_with_a_wrong_figure_is_a_conflict_not_a_copy():
