@@ -124,6 +124,13 @@ def test_conflicts_and_old_versions(store, org_cleanup, client):
     _pair(org, copy, handbook, "conflict")
     _pair(org, policy, copy)
     _pair(org, old, new, "outdated")
+    # An old version with no year in its title: ordered by the last edit, with what changed.
+    guide_new = _doc(store, org, "Travel Guide", ["Claims are filed within 21 days of the trip."])
+    guide_old = _doc(store, org, "Travel Guide (old)", ["Claims are filed within 25 days of the trip."])
+    with get_connection() as conn:
+        for doc, when in ((guide_new, "2026-11-02"), (guide_old, "2026-01-10")):
+            conn.execute("UPDATE documents SET source_last_modified = %s WHERE id = %s", (when, doc))
+    _pair(org, guide_old, guide_new, "outdated")
     client.put("/admin/organise", json={"enabled": True}, cookies=admin)
 
     # Keeping one copy leaves one conflict, not one per copy.
@@ -136,8 +143,14 @@ def test_conflicts_and_old_versions(store, org_cleanup, client):
     assert {d["id"] for d in conflict["documents"]} == {policy, handbook}
     assert sorted(conflict["conflicts"][0]) == sorted([
         "Employees get 21 days of paid leave per year.", "Employees get 18 days of paid leave per year."])
-    [version] = page["outdated"]
-    assert [d["id"] for d in version["documents"]] == [old, new]  # older first
+    versions = {frozenset(d["id"] for d in v["documents"]): v for v in page["outdated"]}
+    assert len(versions) == 2
+    version = versions[frozenset((old, new))]
+    assert [d["id"] for d in version["documents"]] == [old, new]  # older first, by the titles' years
+    guide = versions[frozenset((guide_old, guide_new))]
+    assert [d["id"] for d in guide["documents"]] == [guide_old, guide_new]  # older first, by the last edit
+    assert guide["changes"] == [["Claims are filed within 25 days of the trip.",
+                                 "Claims are filed within 21 days of the trip."]]
 
     # Nothing is "kept" between two different documents.
     assert client.post("/admin/organise/keep", json={"documents": [policy, handbook], "keep": policy},

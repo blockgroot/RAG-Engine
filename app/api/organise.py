@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from ..auth.session import SessionClaims
 from ..core.exceptions import ProviderError
-from ..organise import remove, review
+from ..organise import remove, review, stale
 from .deps import get_session, require_admin, require_workspace_owner, viewer_for
 
 router = APIRouter(tags=["organise"])
@@ -44,9 +44,11 @@ def _page(session: SessionClaims, workspace_id: str | None) -> dict:
     viewer = viewer_for(session)
     if not state["enabled"]:
         # Off: nothing new to review; what was decided stays listed.
-        return {**state, "groups": [], "conflicts": [], "outdated": [], "hidden": 0, "more": False,
-                "decided": review.decided(session.org_id, workspace_id, viewer)}
-    return {**state, **review.groups(session.org_id, workspace_id, viewer)}
+        return {**state, "groups": [], "conflicts": [], "outdated": [], "stale": [], "hidden": 0,
+                "more": False, "decided": review.decided(session.org_id, workspace_id, viewer)}
+    page = review.groups(session.org_id, workspace_id, viewer)
+    page["stale"], more = stale.listed(session.org_id, workspace_id, viewer)
+    return {**state, **page, "more": page["more"] or more}
 
 
 def _decide(session: SessionClaims, workspace_id: str | None, body: DecisionRequest,
@@ -75,6 +77,18 @@ def _remove(session: SessionClaims, workspace_id: str | None, body: RemoveReques
         raise HTTPException(status_code=409, detail=f"{exc.args[0]}_not_connected") from exc
     except remove.Refused as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _still_current(session: SessionClaims, workspace_id: str | None, body: RemoveRequest) -> dict:
+    """A possibly outdated file is still right: not listed again for a year."""
+    if not review.switch(session.org_id, workspace_id)["enabled"]:
+        raise HTTPException(status_code=404, detail="Nothing here to keep")
+    try:
+        stale.still_current(session.org_id, workspace_id, str(body.document), viewer_for(session),
+                            session.user_id)
+    except stale.NotStale as exc:
+        raise HTTPException(status_code=404, detail="Nothing here to keep") from exc
+    return {"decided": 1}
 
 
 # --- the reviewer's own sign-in, per tool ---------------------------------------------
@@ -123,6 +137,11 @@ def admin_keep(body: KeepRequest, session: SessionClaims = Depends(require_admin
     return _decide(session, None, body, body.keep)
 
 
+@router.post("/admin/organise/still-current")
+def admin_still_current(body: RemoveRequest, session: SessionClaims = Depends(require_admin)):
+    return _still_current(session, None, body)
+
+
 @router.post("/admin/organise/remove")
 def admin_remove(body: RemoveRequest, session: SessionClaims = Depends(require_admin)):
     return _remove(session, None, body)
@@ -166,3 +185,10 @@ def space_remove(workspace_id: str, body: RemoveRequest,
                  session: SessionClaims = Depends(get_session),
                  _owner: str = Depends(require_workspace_owner)):
     return _remove(session, workspace_id, body)
+
+
+@router.post("/workspaces/{workspace_id}/organise/still-current")
+def space_still_current(workspace_id: str, body: RemoveRequest,
+                        session: SessionClaims = Depends(get_session),
+                        _owner: str = Depends(require_workspace_owner)):
+    return _still_current(session, workspace_id, body)

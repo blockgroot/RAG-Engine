@@ -33,7 +33,7 @@ from ..auth.user_connections import (
 from ..core.exceptions import ConfigurationError, OAuthError, OAuthReauthRequiredError
 from ..db.connection import get_connection
 from ..vectorstore.base import Viewer
-from . import review
+from . import review, stale
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +193,8 @@ def trash_page(token: str, page_id: str) -> None:
 
 def _check(conn, org_id: str, workspace_id: str | None, doc_id: str, viewer: Viewer) -> dict:
     """The document, if the reviewer may remove it here: a copy or old version a
-    decision REPLACED (never the kept one), or one side of an open conflict. Every
+    decision REPLACED (never the kept one), one side of an open conflict, or a
+    possibly outdated file listed for them (``stale.py``). Every
     document of that pair must be one they can open in this scope, as on the page.
     ``NotReviewable`` otherwise (one answer for "not yours" and "not there")."""
     rows = conn.execute(
@@ -211,7 +212,9 @@ def _check(conn, org_id: str, workspace_id: str | None, doc_id: str, viewer: Vie
         except review.NotReviewable:
             continue
         return review.documents(conn, org_id, [doc_id], viewer)[doc_id]
-    raise review.NotReviewable("not a replaced copy or a conflict you can open here")
+    if review.switch(org_id, workspace_id)["enabled"] and stale.is_stale(conn, org_id, workspace_id, doc_id, viewer):
+        return review.documents(conn, org_id, [doc_id], viewer)[doc_id]
+    raise review.NotReviewable("not a replaced copy, a conflict or a possibly outdated file you can open here")
 
 
 def remove(org_id: str, workspace_id: str | None, doc_id: str, viewer: Viewer, user_id: str) -> dict:

@@ -19,7 +19,11 @@
  * conflict. Old versions: titles equal but for a year or version; "Mark
  * outdated" keeps the newer one, like a copy, then asks about the older.
  *
- * Laid out like Suggestions: tabs (copies, conflicts, old versions, kept). A group's copies
+ * Possibly outdated: ONE file with no twin, unedited for a year and unused in
+ * answers for 90 days (`organise/stale.py`): "Still current" hides it for a
+ * year; Move to Trash asks first, like the rest.
+ *
+ * Laid out like Suggestions: tabs (copies, conflicts, old versions, possibly outdated, kept). A group's copies
  * sit side by side as choices, each with its own wording where they differ, so
  * comparing and picking are one step.
  */
@@ -31,7 +35,7 @@ import {
   type DuplicateGroup, type OrganisePage, type OutdatedPair,
 } from "@/lib/api/index";
 
-type Tab = "review" | "conflicts" | "outdated" | "kept";
+type Tab = "review" | "conflicts" | "outdated" | "stale" | "kept";
 
 const TOOL: Record<string, string> = { google: "Google Drive", notion: "Notion" };
 const LOGO: Record<string, string> = { google: "/brands/drive.png", notion: "/brands/notion.png" };
@@ -135,11 +139,12 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
   const blockedByCompany = !!workspaceId && !page.company_enabled;
 
   const counts: Record<Tab, number> = {
-    review: page.groups.length, conflicts: page.conflicts.length, outdated: page.outdated.length, kept: page.decided.length,
+    review: page.groups.length, conflicts: page.conflicts.length, outdated: page.outdated.length, stale: page.stale.length,
+    kept: page.decided.length,
   };
-  const shown: Tab = tab ?? (["review", "conflicts", "outdated", "kept"] as Tab[]).find((t) => counts[t]) ?? "review";
-  const TABS: [Tab, string][] = [["review", "Copies"], ["conflicts", "Conflicts"], ["outdated", "Old versions"], ["kept", "Kept"]];
-  const finding = shown === "review" || shown === "conflicts" || shown === "outdated";
+  const shown: Tab = tab ?? (["review", "conflicts", "outdated", "stale", "kept"] as Tab[]).find((t) => counts[t]) ?? "review";
+  const TABS: [Tab, string][] = [["review", "Copies"], ["conflicts", "Conflicts"], ["outdated", "Old versions"], ["stale", "Possibly outdated"], ["kept", "Kept"]];
+  const finding = shown !== "kept";
 
   return (
     <section className="rv" aria-label="Cleanup">
@@ -189,7 +194,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
         </div>
       ) : finding && counts[shown] === 0 ? (
         <div className="rv-empty">
-          <b>{{ review: "No copies", conflicts: "No conflicting figures", outdated: "No old versions", kept: "" }[shown]}</b>
+          <b>{{ review: "No copies", conflicts: "No conflicting figures", outdated: "No old versions", stale: "Nothing possibly outdated", kept: "" }[shown]}</b>
           <p>Handbook checks again within a week.</p>
         </div>
       ) : null}
@@ -223,6 +228,26 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
             />
           ))}
         </ol>
+      )}
+
+      {shown === "stale" && page.enabled && counts.stale > 0 && (
+        <>
+          <p className="rv-sub">
+            No similar document exists, but these haven&rsquo;t been edited in a year and no answer has used them
+            in 90 days. Check whether they&rsquo;re still right.
+          </p>
+          <ul className="rv-rows">
+            {page.stale.map((d) => (
+              <StaleItem
+                key={d.id}
+                doc={d}
+                busy={busy === d.id}
+                onKeep={() => run(d.id, () => api.stillCurrent(d.id, workspaceId), "Could not save that.")}
+                onRemove={() => { setSaid(null); setAsk({ lead: `${d.title} looks outdated.`, docs: [d] }); }}
+              />
+            ))}
+          </ul>
+        </>
       )}
 
       {shown === "review" && page.enabled && counts.review > 0 && (
@@ -459,11 +484,12 @@ function OutdatedItem({ pair, index, busy, onMark, onDismiss }: {
         </div>
       </div>
       <p className="rv-sub">
+        {pair.changes.length > 0 && "The highlighted words changed. "}
         Marked outdated, answers use {newer.title} instead. You&rsquo;ll be asked whether to move the old file to Trash.
       </p>
       <div className="rv-choices">
-        <Side doc={old} label="Older" lines={[]} />
-        <Side doc={newer} label="Newer" lines={[]} />
+        <Side doc={old} label="Older" lines={pair.changes.map(([o, n]) => ({ text: o, other: n }))} />
+        <Side doc={newer} label="Newer" lines={pair.changes.map(([o, n]) => ({ text: n, other: o }))} />
       </div>
       <div className="rv-foot">
         <button type="button" className="rv-link" disabled={busy} onClick={onDismiss}>
@@ -472,6 +498,36 @@ function OutdatedItem({ pair, index, busy, onMark, onDismiss }: {
         <button type="button" className="button button-sm" disabled={busy} onClick={onMark}>
           {busy ? "Saving…" : "Mark outdated"}
         </button>
+      </div>
+    </li>
+  );
+}
+
+/** A lone file nobody edits or uses: still right (hidden for a year), or Trash (asked first). */
+function StaleItem({ doc, busy, onKeep, onRemove }: {
+  doc: DuplicateDocument; busy: boolean; onKeep: () => void; onRemove: () => void;
+}) {
+  const edited = doc.last_modified
+    ? new Date(doc.last_modified).toLocaleDateString(undefined, { month: "short", year: "numeric" })
+    : null;
+  return (
+    <li className="rv-kept">
+      <div className="rv-kept-head">
+        <ToolLogo provider={doc.provider} />
+        <span className="rv-row-main">
+          <b>{doc.title}</b>
+          <small>
+            {TOOL[doc.provider] ?? doc.provider} · last edited {edited ?? "over a year ago"}
+            {doc.last_editor ? ` by ${doc.last_editor}` : ""} · not used in answers for 90 days
+          </small>
+        </span>
+        <OpenLink uri={doc.uri} title={doc.title} />
+        <button type="button" className="rv-link" disabled={busy} onClick={onKeep}>
+          {busy ? "Saving…" : "Still current"}
+        </button>
+        {TRASHABLE.has(doc.provider) && (
+          <button type="button" className="rv-link rv-trash" disabled={busy} onClick={onRemove}>Move to Trash</button>
+        )}
       </div>
     </li>
   );

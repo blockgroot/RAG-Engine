@@ -158,9 +158,12 @@ GitHub; employees get answers from *their* data.
   document). The same run also keeps `conflict` (two different documents, any tool or
   sharing, whose sentences match with only their NUMBERS changed; never kept, only
   dismissed, and re-read on the current text so a synced fix hides it) and `outdated`
-  (titles equal but for a year or version; "Mark outdated" keeps the newer one like a copy).
-  A copy needs the same tool AND sharing; a conflict or old version needs neither, since
-  nothing is merged. Precedence per pair: copy, then outdated, then conflict; a `contained`
+  (titles equal but for a year or version; or, with no year, `detect.edited_version`:
+  similar titles, ≥`SAME_MOSTLY` of EACH one's sentences in the other (a summary is never
+  an old version), edited on different days, the older edit shown as old; "Mark outdated"
+  keeps the newer one like a copy). A copy needs the same tool AND sharing; a conflict or a
+  year-titled old version needs neither, since nothing is merged; one found by its text
+  needs both. Precedence per pair: copy, then outdated, then conflict; a `contained`
   pair with a differing figure is a conflict (keeping the larger never replaces the smaller).
   A conflict or old version with a side already replaced (a copy not kept) is not shown.
   A file leaves its tool only on the reviewer's own "Yes" for THAT file (asked after Keep,
@@ -171,6 +174,10 @@ GitHub; employees get answers from *their* data.
   conflict side they can open, never the kept one. Only after the tool confirms the Trash
   are its rows and chunks deleted (`delete_source_documents`, as sync does); a refusal or
   timeout changes nothing in Handbook. "No" keeps it.
+  Possibly outdated (`organise/stale.py`) is ONE file in no pair: unedited `STALE_MONTHS`,
+  cited by no answer and held by Handbook for `UNUSED_DAYS`, never age alone. Computed on
+  read, never stored; "Still current" hides it `SNOOZE_DAYS` (`organise_still_current`);
+  Trash only on the same per-file Yes.
   Turning the switch on makes the company due at the next upkeep.
 
 ## 4. Grounding and citations

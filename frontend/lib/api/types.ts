@@ -806,7 +806,10 @@ export type ConflictPair = {
 /** An old version: `documents` is [older, newer], by the titles' years or versions. */
 export type OutdatedPair = {
   id: string;
+  /** [older, newer]. */
   documents: DuplicateDocument[];
+  /** Sentences that changed, [as in the older, as in the newer]; may be empty. */
+  changes: [string, string][];
 };
 
 export type OrganisePage = {
@@ -818,6 +821,8 @@ export type OrganisePage = {
   groups: DuplicateGroup[];
   conflicts: ConflictPair[];
   outdated: OutdatedPair[];
+  /** Possibly outdated: lone files not edited in a year and unused in answers for 90 days, oldest edit first. */
+  stale: DuplicateDocument[];
   /** Groups holding a document this reviewer cannot open: counted, never named. */
   hidden: number;
   more: boolean;

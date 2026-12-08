@@ -152,6 +152,12 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify({ document }),
     }),
+  /** A possibly outdated file is still right: not listed again for a year. */
+  stillCurrent: (document: string, workspaceId?: string | null) =>
+    request<{ decided: number }>(`${organiseBase(workspaceId)}/still-current`, {
+      method: "POST",
+      body: JSON.stringify({ document }),
+    }),
   /** A full-page navigation: the tool's sign-in as yourself, then back to Cleanup. */
   organiseConnectUrl: (tool: string, workspaceId?: string | null) =>
     `${API_BASE_URL}/organise/${tool}/connect${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`,

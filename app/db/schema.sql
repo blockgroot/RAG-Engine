@@ -152,6 +152,16 @@ CREATE INDEX IF NOT EXISTS idx_duplicate_pairs_scope
 ALTER TABLE duplicate_pairs DROP CONSTRAINT IF EXISTS duplicate_pairs_verdict_check;
 ALTER TABLE duplicate_pairs ADD CONSTRAINT duplicate_pairs_verdict_check
     CHECK (verdict IN ('duplicate', 'contained', 'outdated', 'conflict'));
+-- Possibly outdated (app/organise/stale.py): a lone document the reviewer said is
+-- "Still current". It is not listed again until `decided_at` is a year old.
+-- Rows go with the document.
+CREATE TABLE IF NOT EXISTS organise_still_current (
+    org_id      UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    document_id UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+    decided_by  UUID REFERENCES users (id) ON DELETE SET NULL,
+    decided_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org_id, document_id)
+);
 
 -- Chunks of a document with their embedding. org_id is denormalized for the
 -- tenant filter. One partition per organization (end of this file), so a
