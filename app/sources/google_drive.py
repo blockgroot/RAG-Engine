@@ -11,10 +11,16 @@ import httpx
 
 from ..config.settings import GoogleSettings
 from ..core.exceptions import ConfigurationError, SourceError
+from .backoff import retry
 from .base import DocAccess, SourceAdapter, SourceDocument, SourceRef
 from .meta import build_meta, container, person
 
 logger = logging.getLogger(__name__)
+
+
+def _get(*args, **kwargs) -> httpx.Response:
+    """``httpx.get`` with sync backoff (``backoff.retry``)."""
+    return retry(lambda: httpx.get(*args, **kwargs))
 
 _API_BASE = "https://www.googleapis.com/drive/v3"
 _FOLDER_MIME = "application/vnd.google-apps.folder"
@@ -291,7 +297,7 @@ class GoogleDriveAdapter(SourceAdapter):
             return self._account  # type: ignore[return-value]
         self._account = None
         try:
-            response = httpx.get(
+            response = _get(
                 f"{_API_BASE}/about",
                 params={"fields": "user(emailAddress)"},
                 headers=self._headers(),
@@ -324,7 +330,7 @@ class GoogleDriveAdapter(SourceAdapter):
         if page_token:
             params["pageToken"] = page_token
         try:
-            response = httpx.get(
+            response = _get(
                 f"{_API_BASE}/files",
                 params=params,
                 headers=self._headers(),
@@ -411,7 +417,7 @@ class GoogleDriveAdapter(SourceAdapter):
 
     def _export_response(self, file_id: str, mime: str) -> httpx.Response:
         try:
-            response = httpx.get(
+            response = _get(
                 f"{_API_BASE}/files/{file_id}/export",
                 params={"mimeType": mime},
                 headers=self._headers(),
@@ -427,7 +433,7 @@ class GoogleDriveAdapter(SourceAdapter):
     def _download_media(self, file_id: str) -> bytes:
         """Download raw bytes for a PDF or DOCX file."""
         try:
-            response = httpx.get(
+            response = _get(
                 f"{_API_BASE}/files/{file_id}",
                 params={"alt": "media", "supportsAllDrives": "true"},
                 headers=self._headers(),
@@ -442,7 +448,7 @@ class GoogleDriveAdapter(SourceAdapter):
 
     def _get_file_metadata(self, file_id: str, *, fields: str) -> dict:
         try:
-            response = httpx.get(
+            response = _get(
                 f"{_API_BASE}/files/{file_id}",
                 params={
                     "fields": fields,

@@ -718,7 +718,7 @@ class _NotionClient:
 def _notion(monkeypatch, client):
     import notion_client
 
-    monkeypatch.setattr(notion_client, "Client", lambda auth, timeout_ms: client)
+    monkeypatch.setattr(notion_client, "Client", lambda auth, timeout_ms, retry: client)
 
 
 def _para(text, children=False, bid="b"):

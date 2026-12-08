@@ -13,10 +13,16 @@ import httpx
 
 from ..config.settings import LinearSettings
 from ..core.exceptions import ConfigurationError, SourceError
+from .backoff import retry
 from .base import DocAccess, SourceAdapter, SourceDocument, SourceRef
 from .meta import build_meta, container, person, resolve_link
 
 logger = logging.getLogger(__name__)
+
+
+def _post(*args, **kwargs) -> httpx.Response:
+    """``httpx.post`` with sync backoff (``backoff.retry``)."""
+    return retry(lambda: httpx.post(*args, **kwargs))
 
 _API_URL = "https://api.linear.app/graphql"
 _TIMEOUT = 30.0
@@ -262,7 +268,7 @@ class LinearAdapter(SourceAdapter):
     def _query(self, query: str, variables: dict | None = None) -> dict:
         auth = f"Bearer {self._token}" if self._oauth else self._token
         try:
-            response = httpx.post(
+            response = _post(
                 _API_URL,
                 json={"query": query, "variables": variables or {}},
                 headers={"Authorization": auth},
