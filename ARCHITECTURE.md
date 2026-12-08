@@ -231,7 +231,7 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 | Package | Contract (`base.py`) | Concrete impl(s) | Responsibility |
 |---|---|---|---|
 | `config/` | — | `settings.py` (re-exports `models`, `retrieval`, `sources`, `security`, `server`) | Typed frozen dataclasses w/ `from_env()`. **Only** place reading env for config. |
-| `core/` | — | `exceptions.py` | `ProviderError` hierarchy (`LLMProviderError`, `EmbeddingError`, `ConfigurationError`, `SourceError`, `WebSearchError`, `DatabaseError`). |
+| `core/` | — | `exceptions.py` | `ProviderError` hierarchy (`LLMProviderError`, `EmbeddingProviderError`, `ConfigurationError`, `SourceError`, `WebSearchError`, `DatabaseError`). |
 | `llm/` | `LLMProvider` | `OpenAICompatProvider`, `routed.py`, `masking.py` | `generate(prompt)` and optional `generate_with_tools(messages, tools, tool_choice)`. `adapters.py` is the fixed provider list, `catalog.py` the picker, `org_model.py` a company's own model. Both factories return a `MaskingLLMProvider`. |
 | `privacy/` | `base.py` | `patterns.py`, `vault.py` | Aadhaar, Virtual ID, PAN, card, mobile, IFSC and UPI values replaced with placeholders before text leaves, restored in the reply. |
 | `embeddings/` | `EmbeddingProvider` | `local.py` (sentence-transformers), `remote.py` (HTTP) | `embed(list[str]) -> list[list[float]]`. BGE-M3, 1024-dim, L2-normalized. |
@@ -244,7 +244,7 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 | `askfriend/` | — (orchestrator) | `service`, `summary`, `privacy`, `deliver`, `slack_link`, `replies`, `answers`, `answer_files` | Ask a friend (§6.6). |
 | `websearch/` | `WebSearchProvider` | `duckduckgo.py` | `search(query, max_results, timeout) -> list[SearchResult]`. |
 | `agent/` | `Agent` (+ `AgentResponse`, `Citation`) | per-source agents, `github_agent.py`, `insights_agent.py`, `policy_agent.py` (legacy) | One pinned agent per source; `routing.choose_agent` picks one; LangGraph runs it. |
-| `sources/` | `SourceAdapter` | `notion.py`, `google_drive.py`, `slack.py`, `linear.py`; `google_groups.py`, `google_forms.py`, `drive_watch.py` | Indexed adapters capture sharing on the listing. Groups expand on read. Forms are labels only. Drive push channels. |
+| `sources/` | `SourceAdapter` | `notion.py`, `google_drive.py`, `slack.py`, `linear.py`; `google_groups.py`, `drive_watch.py` | Indexed adapters capture sharing on the listing. Groups expand on read. Drive push channels. |
 | `githublive/` | `GitHubReader` | `rest.py`, `access.py` | GitHub read live; `access.restrict` narrows to repos the asker's linked login can open. |
 | `security/` | — | `visibility.py`, `untrusted.py`, `links.py`, `outbound.py`, `agents.md`, `rate_limit.py`, `ai_spend.py` | The one document-access predicate; untrusted-text policy, scrubbing, link provenance; which rate-limit buckets a request takes; AI limits. |
 | `ratelimit/` | `base.py` | `memory.py`, `redis_limiter.py` | Token buckets, in Redis when `REDIS_URL` is set. |

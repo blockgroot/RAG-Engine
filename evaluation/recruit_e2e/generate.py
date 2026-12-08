@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import random
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -252,7 +252,7 @@ def main() -> None:
     add("chart", "Leads per month by applied via", f"stacked bar Oct-Dec x channel, Oct {oct_via}",
         must=[str(oct_via[1])])
     add("chart", "Offers by BDE", f"bar per BDE, {top} highest ({n_top})", must=[top])
-    add("chart", f"Daniel Reed's leads by lead status", "bar per stage", must=[str(stage.most_common(1)[0][1])])
+    add("chart", "Daniel Reed's leads by lead status", "bar per stage", must=[str(stage.most_common(1)[0][1])])
     add("chart", "Leads by lead type in December", "bar 4 types",
         must=[str(Counter(r['Lead Type'] for r in tabs['Dec 2026']).most_common(1)[0][1])])
     # 1 Nov 2026 is a Sunday: its week holds only that day once October is

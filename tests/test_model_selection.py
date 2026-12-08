@@ -590,7 +590,7 @@ def test_selected_model_stays_a_string_for_its_two_outside_readers():
     """``org_id`` rides a SEPARATE ContextVar, not a tuple in ``_SELECTED``.
 
     ``selected_model()`` is read outside routed.py where it must stay a
-    plain string: api/chat.py puts it in the ``done`` SSE event (a tuple would
+    plain string: api/chat_stream.py puts it in the ``done`` SSE event (a tuple would
     ship the org_id to the browser).
     """
     from app.llm.routed import selected_model, selected_org, use_model

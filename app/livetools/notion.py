@@ -19,7 +19,9 @@ def read_page(token: str, external_id: str) -> ProviderRead:
 
     from ..sources.notion import NotionAdapter, _page_title, _parse_dt
 
-    client = Client(auth=token, timeout_ms=int(base.TIMEOUT_SECONDS * 1000))
+    # retry=False: the SDK would sleep on a 429 (up to 60 s) past our budget, holding a
+    # gateway thread; a refused live read falls back to the stored copy instead.
+    client = Client(auth=token, timeout_ms=int(base.TIMEOUT_SECONDS * 1000), retry=False)
     adapter = NotionAdapter.__new__(NotionAdapter)
     adapter._client = _CountingClient(client, MAX_BLOCK_CALLS)
     try:

@@ -481,7 +481,7 @@ def test_oauth_authorize_redirects_admin_to_provider(
     )
     assert response.status_code in (302, 307)
     assert response.headers["location"].startswith("https://api.notion.com/v1/oauth/authorize")
-    assert f"org_id" not in response.headers["location"]  # org never leaks into the URL
+    assert "org_id" not in response.headers["location"]  # org never leaks into the URL
 
 
 @requires_db

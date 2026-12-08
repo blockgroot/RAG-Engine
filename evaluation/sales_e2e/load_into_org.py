@@ -54,9 +54,6 @@ class LocalFiles:
         return SourceDocument(external_id=external_id, title=p.stem, content=content,
                               last_modified=STAMP, access=self._access, tables=tables)
 
-    def get_last_modified(self, external_id: str) -> datetime | None:
-        return STAMP
-
 
 if __name__ == "__main__":
     org, viewer = sys.argv[1], sys.argv[2]

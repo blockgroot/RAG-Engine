@@ -9,7 +9,6 @@ only when RAGAS scoring was run.
 
 from __future__ import annotations
 
-from .golden_set import GoldenCase
 from .harness import CaseResult
 from .ragas_scoring import METRIC_LABELS, RagasReport
 
