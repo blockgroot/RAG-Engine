@@ -2,7 +2,8 @@
 
 Three findings, one per pair (the strongest wins): ``duplicate``/``contained``
 (copies), ``outdated`` (titles equal but for a year or version, "Holiday List
-2024" / "Holiday List 2026") and ``conflict`` (two different documents whose
+2024" / "Holiday List 2026"; or, with no year, `edited_version`: similar titles,
+most of the text shared both ways, edited on different days) and ``conflict`` (two different documents whose
 nearly identical sentences state different numbers, "21 days" / "18 days").
 
 Embeddings only pick CANDIDATES: they place related text close together, not
@@ -40,6 +41,13 @@ CANDIDATE_COSINE = 0.75
 SAME_TEXT = 0.9
 #: Similarity for two differing sentences to be shown as one changed sentence.
 CHANGED_SENTENCE = 0.8
+#: Share of EACH document's sentences found in the other for two documents with
+#: similar titles to be versions of one ("Leave Policy" / "Leave Policy (new)").
+#: Both ways, so a summary (all of it in the policy, little of the policy in it)
+#: is never taken for an old version.
+SAME_MOSTLY = 0.75
+#: Title similarity (difflib ratio) when neither title's words hold the other's.
+SIMILAR_TITLE = 0.8
 #: Sentences shorter than this (in words) are headings and noise, not content.
 MIN_WORDS = 3
 #: Bound on the sentence-by-sentence diff (it is quadratic).
@@ -150,6 +158,31 @@ def title_version(title: str) -> tuple[str, tuple[int, ...]] | None:
     return _TITLE_VERSION.sub("#", title.lower()).strip(), nums
 
 
+def _title_words(title: str) -> list[str]:
+    return re.findall(r"\w+", title.lower())
+
+
+def similar_titles(a: str, b: str) -> bool:
+    """One title's words all in the other ("Leave Policy" / "Copy of Leave Policy",
+    "Leave Policy (new)"), or the two nearly the same ("Leave Policy" / "Leave Polcy")."""
+    wa, wb = _title_words(a), _title_words(b)
+    if not wa or not wb:
+        return False
+    if set(wa) <= set(wb) or set(wb) <= set(wa):
+        return True
+    return difflib.SequenceMatcher(None, " ".join(wa), " ".join(wb)).ratio() >= SIMILAR_TITLE
+
+
+def edited_version(a: "Doc", b: "Doc", a_in_b: float, b_in_a: float) -> bool:
+    """An old version with no year in its title: similar titles, most of the text
+    shared BOTH ways, and edited on different days (the older edit is the old
+    one, `review.findings`). A series ("Status 12 Nov") is records, not versions.
+    The reviewer decides ("Still current" when both are live)."""
+    return (min(a_in_b, b_in_a) >= SAME_MOSTLY and similar_titles(a.title, b.title)
+            and not looks_like_series(a, b)
+            and bool(a.last_modified and b.last_modified) and a.last_modified[:10] != b.last_modified[:10])
+
+
 def verdict(a_in_b: float, b_in_a: float) -> str:
     """``duplicate`` (each holds the other), ``contained`` (one is part of the
     other, e.g. a policy that is also a section of the handbook) or ``related``."""
@@ -220,6 +253,8 @@ class Pair:
             return copies
         if self.found_as:
             return self.found_as
+        if same and edited_version(self.a, self.b, self.a_in_b, self.b_in_a):
+            return "outdated"
         if self.conflicts and not looks_like_series(self.a, self.b):
             return "conflict"
         return "related"

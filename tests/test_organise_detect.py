@@ -89,9 +89,10 @@ def test_conflicting_figures_across_different_documents():
                                    detect.sentences("Leave must be approved by the director.")) == []
 
 
-def _pair(a_title, b_title, a_text, b_text, *, a_provider="google", b_provider="google", b_public=True):
-    a = Doc("1", a_title, a_provider, True, ())
-    b = Doc("2", b_title, b_provider, b_public, () if b_public else ("x@a.com", "y@a.com"))
+def _pair(a_title, b_title, a_text, b_text, *, a_provider="google", b_provider="google", b_public=True,
+          a_edited=None, b_edited=None):
+    a = Doc("1", a_title, a_provider, True, (), a_edited)
+    b = Doc("2", b_title, b_provider, b_public, () if b_public else ("x@a.com", "y@a.com"), b_edited)
     sa, sb = detect.sentences(a_text), detect.sentences(b_text)
     return detect.Pair(a, b, 0.9, detect.containment(sa, sb), detect.containment(sb, sa),
                        detect.changed_sentences(sa, sb), detect.number_conflicts(sa, sb))
@@ -133,3 +134,28 @@ def test_summary_with_a_wrong_figure_is_a_conflict_not_a_copy():
     assert _pair("Leave Policy", "Leave summary", summary, policy).verdict == "conflict"
     fixed = summary.replace("18 days", "21 days")
     assert _pair("Leave Policy", "Leave summary", fixed, policy).verdict == "contained"
+
+
+def test_old_version_without_a_year_in_the_title():
+    """Similar titles, most of the text shared BOTH ways, edited on different days."""
+    lines = [f"Rule number {w} applies to every team in the company." for w in
+             ("one", "two", "three", "four", "five", "six", "seven", "eight")]
+    old = " ".join(lines + ["Employees get 18 days of paid leave per year.", "Leave is approved by HR."])
+    new = " ".join(lines + ["Employees get 21 days of paid leave per year.", "Leave is approved by the manager."])
+    dated = dict(a_edited="2026-01-10T09:00:00+00:00", b_edited="2026-11-02T09:00:00+00:00")
+    for title in ("Leave Policy (new)", "Copy of Leave Policy", "Leave Polcy", "Leave Policy"):
+        assert _pair("Leave Policy", title, old, new, **dated).verdict == "outdated", title
+    # Same text both ways is still a copy; a different tool or audience is never one.
+    assert _pair("Leave Policy", "Leave Policy (new)", new, new, **dated).verdict == "duplicate"
+    assert _pair("Leave Policy", "Leave Policy (new)", old, new, b_provider="notion", **dated).verdict == "conflict"
+    assert _pair("Leave Policy", "Leave Policy (new)", old, new, b_public=False, **dated).verdict == "conflict"
+    # Unrelated titles, the same day, or an unknown date: not an old version.
+    assert _pair("Leave Policy", "Time-off rules", old, new, **dated).verdict == "conflict"
+    assert _pair("Leave Policy", "Leave Policy (new)", old, new, a_edited="2026-11-02T08:00:00+00:00",
+                 b_edited="2026-11-02T17:00:00+00:00").verdict == "conflict"
+    assert _pair("Leave Policy", "Leave Policy (new)", old, new).verdict == "conflict"
+    # A summary (all of it in the policy, little of the policy in it) stays a conflict.
+    summary = " ".join(lines[:4] + ["Employees get 18 days of paid leave per year."])
+    assert _pair("Leave Policy summary", "Leave Policy", summary, new, **dated).verdict == "conflict"
+    # A series of records is never versions.
+    assert _pair("Status 12 Nov", "Status 19 Nov", old, new, **dated).verdict == "related"

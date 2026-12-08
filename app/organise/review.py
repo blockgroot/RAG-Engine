@@ -127,11 +127,14 @@ def _not_replaced(org_id: str, pairs: list[tuple[str, str, str]]) -> list[tuple[
 
 def open_group_count(org_id: str, workspace_id: str | None) -> int:
     """Items waiting in a scope, for the bell (a count, never a title): groups
-    of copies, plus each conflict and old version."""
+    of copies, plus each conflict, old version and possibly outdated file."""
     with get_connection() as conn:
         pairs, _ = _open_pairs(conn, org_id, workspace_id)
         others, _ = _open_pairs(conn, org_id, workspace_id, ("conflict", "outdated"))
-    return len(_union([(a, b) for a, b, _ in pairs])) + len(_not_replaced(org_id, others))
+    from . import stale
+
+    return (len(_union([(a, b) for a, b, _ in pairs])) + len(_not_replaced(org_id, others))
+            + stale.count(org_id, workspace_id))
 
 
 def documents(conn, org_id: str, ids: list[str], viewer: Viewer) -> dict[str, dict]:
@@ -203,7 +206,9 @@ def findings(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
 
     A conflict is checked again on the documents' CURRENT text: once one side
     is fixed in its tool and synced, it is no longer shown (the weekly run then
-    removes it). An old version is ``[older, newer]`` by the titles' years.
+    removes it). An old version is ``[older, newer]`` by the titles' years, else
+    (found by its text, `detect.edited_version`) by the last edit, with the
+    sentences that changed (``changes``: ``[old, new]``).
     """
     with get_connection(org_id=org_id) as conn:
         pairs, more = _open_pairs(conn, org_id, workspace_id, ("conflict", "outdated"))
@@ -211,8 +216,7 @@ def findings(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
     with get_connection(org_id=org_id) as conn:
         docs = documents(conn, org_id, sorted({x for a, b, _ in pairs for x in (a, b)}), viewer)
         visible = [p for p in pairs if docs.get(p[0], {}).get("visible") and docs.get(p[1], {}).get("visible")]
-        texts = detect.load_sentences(
-            conn, org_id, sorted({x for a, b, v in visible if v == "conflict" for x in (a, b)}))
+        texts = detect.load_sentences(conn, org_id, sorted({x for a, b, _ in visible for x in (a, b)}))
     shown = lambda d: {k: v for k, v in docs[d].items() if k != "visible"}  # noqa: E731
     conflicts, outdated = [], []
     for a, b, verdict in visible:
@@ -222,12 +226,26 @@ def findings(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
                 conflicts.append({"id": f"{a},{b}", "documents": [shown(a), shown(b)],
                                   "conflicts": [list(line) for line in lines]})
             continue
-        va, vb = (detect.title_version(docs[d]["title"] or "") for d in (a, b))
-        if va and vb and va[1] != vb[1] and len(outdated) < MAX_GROUPS:
-            old, new = (a, b) if va[1] < vb[1] else (b, a)
-            outdated.append({"id": f"{a},{b}", "documents": [shown(old), shown(new)]})
+        old_new = _older_first(a, b, docs)
+        if old_new and len(outdated) < MAX_GROUPS:
+            old, new = old_new
+            changes = detect.changed_sentences(texts.get(old, {}), texts.get(new, {}))
+            outdated.append({"id": f"{a},{b}", "documents": [shown(old), shown(new)],
+                             "changes": [list(c) for c in changes]})
     return {"conflicts": conflicts, "outdated": outdated,
             "hidden": len(pairs) - len(visible), "more": more}
+
+
+def _older_first(a: str, b: str, docs: dict) -> tuple[str, str] | None:
+    """``(older, newer)``: by the titles' years or versions when both have one,
+    else by the last edit. None when neither tells (not shown)."""
+    va, vb = (detect.title_version(docs[d]["title"] or "") for d in (a, b))
+    if va and vb and va[1] != vb[1]:
+        return (a, b) if va[1] < vb[1] else (b, a)
+    ma, mb = docs[a]["last_modified"], docs[b]["last_modified"]
+    if ma and mb and ma != mb:
+        return (a, b) if ma < mb else (b, a)
+    return None
 
 
 #: How long a kept group stays on the page, a list of what to remove in the tools.
