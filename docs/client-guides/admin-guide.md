@@ -81,6 +81,7 @@ The bell shows things that need your attention:
 - a tool that needs reconnecting: press **Reconnect** on it in **Sources**
 - topics people couldn't get answers about: add the missing document, or connect the tool where it lives
 - shared answers waiting for your approval (see [Ask a friend](#ask-a-friend))
+- documents to tidy up (see [Cleanup](#cleanup))
 
 ## Ask a friend
 
@@ -98,6 +99,35 @@ The bell tells you when an answer is waiting. Open **Suggestions** to read it.
 
 Answers shared inside a space go to that space's owner instead of you.
 
+## Cleanup
+
+Cleanup finds messy documents in Google Drive and Notion, so people get the right answer. It's off until you turn it on: go to **Cleanup** and switch on **Checked weekly**.
+
+Each week Handbook checks your documents and lists what it finds:
+
+| Tab | What it shows | What you can do |
+| --- | --- | --- |
+| **Copies** | The same document saved more than once | **Keep selected copy**. Answers then use only that one. Or **Not the same document**. |
+| **Conflicts** | Two documents giving different figures, like "21 days" and "25 days" | Fix the wrong one in its tool, remove it, or press **Not a conflict** |
+| **Old versions** | An older and a newer edition of a document, with the changed words highlighted | **Mark outdated**: answers use the newer one. Or **Still current**. |
+| **Possibly outdated** | A single document nobody has edited for a year or used in an answer for 90 days | **Still current** hides it for a year. Or **Move to Trash**. |
+| **Kept** | What you decided in the last 30 days | Move any replaced copy to Trash |
+
+Good to know:
+
+- Copies and old versions are only matched within one tool: Drive with Drive, Notion with Notion. Conflicts can be found across both.
+- You only see documents you can open yourself. Personal files are never checked.
+- A space's owner reviews their own space. They can turn Cleanup off for their space.
+
+### Moving files to Trash
+
+Handbook never deletes anything on its own. After you decide, it asks **Move to Trash?** for each file:
+
+- **Yes:** the file goes to Google Drive or Notion Trash, as you. You can restore it from there for 30 days.
+- **No:** the file stays in its tool. You can still move it later from **Kept**.
+
+The first time, press **Connect Google Drive** or **Connect Notion** and sign in with your own account. Drive and Notion decide what you're allowed to move. In Notion, share the pages Handbook may move when you sign in.
+
 ## If something isn't working
 
 | Problem | What to do |
@@ -107,5 +137,6 @@ Answers shared inside a space go to that space's owner instead of you.
 | The Slack bot doesn't answer in a channel | Type `/invite @Handbook` in the channel, and check the channel is chosen under **Sources** |
 | Someone gets "You don't have a Handbook account yet" in Slack | Invite the email they use in Slack |
 | A new document isn't found | Wait a few minutes or press **Update**, and check it's inside what you chose |
+| Cleanup can't move a file to Trash | You may not have permission to move it. Remove it in Drive or Notion yourself, or ask the file's owner. |
 
 For anything else, contact Handbook support.

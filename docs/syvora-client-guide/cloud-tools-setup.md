@@ -56,7 +56,7 @@ Almost every address uses the **web app** address followed by `/api/...`.
 2. Type: **Public (OAuth)**, not Internal (API token).
 3. Fill in the name, company name and website.
 4. **Redirect URIs:** `https://handbook-yourcompany.vercel.app/api/auth/notion/callback`
-5. **Capabilities:** turn on **Read content** and **Read user information including email addresses**. Leave Insert and Update off (Agent mode writes through Notion's own sign-in, not this integration).
+5. **Capabilities:** turn on **Read content**, **Read user information including email addresses** and **Update content**. Update is used only by Cleanup's **Move to Trash**, when a reviewer signs in with their own Notion account. Leave Insert off (Agent mode writes through Notion's own sign-in, not this integration).
 6. Save.
 
 ### 2.2 Copy the keys to Render
@@ -193,6 +193,10 @@ Nothing to register with Google: Handbook sets up the Drive notifications itself
 once a company connects Drive.
 
 Slack needs nothing from you: its events address is built into each company's app.
+
+Cleanup's **Move to Trash** asks each reviewer for full Drive access (`drive`) through the
+company's own Google app. Nothing to add: the app is **Internal**, so Google needs no review,
+and it uses the same redirect URI as connecting Drive.
 
 ---
 

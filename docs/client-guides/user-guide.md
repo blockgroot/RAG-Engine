@@ -174,5 +174,6 @@ Under each answer, press thumbs up or down. If you press down, you can say why. 
 
 - Don't paste or upload passwords, keys or sensitive personal data.
 - An answer is only as current as the document it came from.
+- When there are copies of a document, your admin may choose one. Handbook then answers from that one.
 - Handbook doesn't use your company's data to train AI models.
 - You can't see a space unless you're a member. Ask its owner to add you.

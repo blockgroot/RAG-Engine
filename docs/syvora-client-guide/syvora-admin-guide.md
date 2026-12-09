@@ -121,6 +121,7 @@ Who sees what: Drive and Slack follow their sharing; Linear follows team members
 - **Leaver:** hand over admin or space ownership (**Make owner**) first, then **Remove**. Access ends at once.
 - **Spaces:** a team lead creates one under **Spaces**, invites members, connects Confidential content there.
 - **Settings:** **Actions** (Agent mode) off; **Model**: no company key. To enable Agent mode later, turn on read tools first, then chosen write tools.
+- **Cleanup:** turn on **Checked weekly** under **Cleanup** once the first sync is done. It lists copies, conflicting figures, old versions, and files nobody edits or uses (Drive and Notion only; copies and old versions only within one tool). You decide each one. A file goes to Drive or Notion Trash only on your **Yes**, signed in as yourself, and can be restored for 30 days. Space owners review their own spaces.
 
 ---
 
@@ -137,7 +138,7 @@ Who sees what: Drive and Slack follow their sharing; Linear follows team members
 
 | When | Task |
 | --- | --- |
-| Weekly | Feedback and unanswered topics; approve or reject **Suggestions** |
+| Weekly | Feedback and unanswered topics; approve or reject **Suggestions**; review **Cleanup** |
 | Monthly | Review admins and space owners |
 | Quarterly | Re-check every tool's scope against Part 5 |
 | Each release | Read "What's new"; tell employees what changed |

@@ -147,6 +147,7 @@ After turning it on, connect Google again once so it can ask for the extra permi
 **Scopes Handbook asks for:**
 - **Connecting Drive:** `drive.readonly`, `documents.readonly`.
 - **Agent mode:** `openid`, `email`, `drive.file` (only files Handbook creates or is given), `documents`, `spreadsheets`.
+- **Cleanup, Move to Trash:** `drive`, asked from each reviewer with their own account the first time they move a file. Drive still decides what they may move. It uses the same redirect URI as connecting Drive. `drive` is a restricted scope: an **Internal** app needs no review; an External app in Testing works only for its test users.
 
 ---
 
@@ -159,7 +160,8 @@ Notion has no app template.
    - Capabilities:
      - **Read content**;
      - **Read user information including email addresses** (so Handbook knows who wrote what).
-   - Handbook does not need insert or update capabilities.
+   - **Update content**, only if admins will use Cleanup's **Move to Trash** for Notion pages. Each reviewer signs in with their own Notion account and picks the pages Handbook may move. Without it, Notion refuses and the page stays.
+   - Handbook does not need insert capabilities.
 2. **Copy the keys:**
 
 | Notion shows | Put in `.env` as |
