@@ -108,5 +108,5 @@ Off until the admin turns it on. It files issues, posts in Slack, writes pages a
 
 - Chats are private; admins can't read them. They are deleted 30 days after the last message.
 - Syvora's data is not used to train AI models.
-- An answer is only as current as its document.
+- An answer is only as current as its document. When there are copies, the Admin may choose one, and Handbook answers from it.
 - Anything else, or content you shouldn't see: email `hbook1809@gmail.com`.

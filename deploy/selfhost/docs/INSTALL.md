@@ -253,4 +253,5 @@ A company's own key under **Model** has its own limits: see [Choosing the AI mod
 
 - **Chat file uploads** need Cloudinary: fill in the `CLOUDINARY_`* settings. Without them, uploads are off and people are told to ask their admin.
 - **Only GitHub.com** is supported, not GitHub Enterprise Server.
+- **Cleanup** checks Google Drive and Notion only. Moving a Notion page to Trash needs **Update content** on your Notion integration ([Connecting your tools](CONNECTORS.md#notion)).
 - **Slack, Notion and Linear send live updates over the internet,** so Handbook must be reachable at its public address. Without that, your tools are still synced on a schedule, but the Slack bot cannot answer questions, Agent mode's Slack buttons do nothing, and Ask a friend cannot tell people that a colleague replied.
