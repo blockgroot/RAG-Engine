@@ -248,6 +248,35 @@ def test_not_accessible_withholds_the_document(monkeypatch, offline_gateway):
     assert out.withheld == {"d1": "linear"} and out.blocks == []
 
 
+def test_a_rate_limited_connection_is_paused_then_read_again(monkeypatch, offline_gateway):
+    monkeypatch.setattr(gateway, "_targets", lambda *a: [("d1", "linear", "uuid-1")])
+    monkeypatch.setattr(gateway, "_PAUSED", {})
+    clock = [1000.0]
+    monkeypatch.setattr(gateway.time, "monotonic", lambda: clock[0])
+    calls = []
+
+    def reader(t, e):
+        calls.append(e)
+        return ProviderRead(base.RATE_LIMITED, reason="http_429")
+
+    monkeypatch.setitem(gateway.READERS, "linear", reader)
+    ask = lambda: gateway.refresh([_hit("d1", 0.9)], REQUEST, settings=ON,  # noqa: E731
+                                  guard_settings=GuardSettings(mode="off"))
+
+    first = ask()
+    assert calls == ["uuid-1"] and first.blocks == [] and first.withheld == {}
+    second = ask()  # paused: the provider is not asked, the stored copy answers
+    assert calls == ["uuid-1"] and second.reads[0].outcome == base.RATE_LIMITED
+    import dataclasses
+
+    other_space = dataclasses.replace(REQUEST, workspace_id="ws-other")
+    gateway.refresh([_hit("d1", 0.9)], other_space, settings=ON, guard_settings=GuardSettings(mode="off"))
+    assert calls == ["uuid-1", "uuid-1"]  # another connection is not paused
+    clock[0] += base.RATE_LIMIT_PAUSE_SECONDS + 1
+    ask()
+    assert len(calls) == 3  # the pause is over
+
+
 def test_a_missing_connection_reads_nothing(monkeypatch, offline_gateway):
     monkeypatch.setattr(gateway, "_targets", lambda *a: [("d1", "linear", "uuid-1")])
     monkeypatch.setattr(gateway, "_token", lambda req, p: (None, base.NOT_CONNECTED))
@@ -718,7 +747,7 @@ class _NotionClient:
 def _notion(monkeypatch, client):
     import notion_client
 
-    monkeypatch.setattr(notion_client, "Client", lambda auth, timeout_ms: client)
+    monkeypatch.setattr(notion_client, "Client", lambda auth, timeout_ms, retry: client)
 
 
 def _para(text, children=False, bid="b"):

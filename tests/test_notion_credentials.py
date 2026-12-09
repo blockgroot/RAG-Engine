@@ -22,7 +22,7 @@ def _fake_notion_client(monkeypatch):
     import notion_client
 
     class FakeClient:
-        def __init__(self, auth):
+        def __init__(self, auth, retry=None):
             self.auth = auth
 
     monkeypatch.setattr(notion_client, "Client", FakeClient)
