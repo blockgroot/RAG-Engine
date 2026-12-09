@@ -1,5 +1,5 @@
-import { request } from "./client";
-import type { ConnectionConfigResponse, ConnectionRecord, ConnectorApp, DriveFolder, GapTopic, GitHubScopeResponse, JobRecord, LinearTeam, MemberRecord, ModelPreset, OrgLimits, OrgModel, SlackChannel, SyncChanges, UpdateInfo, UpdateProgress } from "./types";
+import { API_BASE_URL, request } from "./client";
+import type { ConnectionConfigResponse, ConnectionRecord, ConnectorApp, DriveFolder, GapTopic, GitHubScopeResponse, OrganisePage, JobRecord, LinearTeam, MemberRecord, ModelPreset, OrgLimits, OrgModel, SlackChannel, SyncChanges, UpdateInfo, UpdateProgress } from "./types";
 
 export const adminApi = {
   listMembers: () => request<MemberRecord[]>("/admin/members"),
@@ -134,4 +134,40 @@ export const adminApi = {
       { method: "POST" },
     ),
 
+  /** Organise duplicates: company-wide for an admin, a space's for its owner. */
+  organise: (workspaceId?: string | null) => request<OrganisePage>(organiseBase(workspaceId)),
+  setOrganise: (enabled: boolean, workspaceId?: string | null) =>
+    request<{ enabled: boolean; company_enabled: boolean }>(organiseBase(workspaceId), {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    }),
+  dismissDuplicates: (documents: string[], workspaceId?: string | null) =>
+    request<{ decided: number }>(`${organiseBase(workspaceId)}/dismiss`, {
+      method: "POST",
+      body: JSON.stringify({ documents }),
+    }),
+  /** Move ONE document the reviewer said Yes to into its tool's Trash. */
+  removeDocument: (document: string, workspaceId?: string | null) =>
+    request<{ removed: boolean; title: string }>(`${organiseBase(workspaceId)}/remove`, {
+      method: "POST",
+      body: JSON.stringify({ document }),
+    }),
+  /** A possibly outdated file is still right: not listed again for a year. */
+  stillCurrent: (document: string, workspaceId?: string | null) =>
+    request<{ decided: number }>(`${organiseBase(workspaceId)}/still-current`, {
+      method: "POST",
+      body: JSON.stringify({ document }),
+    }),
+  /** A full-page navigation: the tool's sign-in as yourself, then back to Cleanup. */
+  organiseConnectUrl: (tool: string, workspaceId?: string | null) =>
+    `${API_BASE_URL}/organise/${tool}/connect${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`,
+  keepDuplicate: (documents: string[], keep: string, workspaceId?: string | null) =>
+    request<{ decided: number }>(`${organiseBase(workspaceId)}/keep`, {
+      method: "POST",
+      body: JSON.stringify({ documents, keep }),
+    }),
 };
+
+function organiseBase(workspaceId?: string | null) {
+  return workspaceId ? `/workspaces/${encodeURIComponent(workspaceId)}/organise` : "/admin/organise";
+}

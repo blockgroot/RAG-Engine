@@ -87,7 +87,9 @@ def _items_in(org_id: str, workspace_id: str | None, scope: str, href: str,
     answers_href = feedback_href.replace("/feedback", "/answers")
     return items + _flagged_items(org_id, workspace_id, scope, href) + _review_items(
         org_id, workspace_id, scope, answers_href
-    ) + _gap_items(org_id, workspace_id, scope, feedback_href)
+    ) + _gap_items(org_id, workspace_id, scope, feedback_href) + _duplicate_items(
+        org_id, workspace_id, scope, feedback_href.replace("/feedback", "/organise")
+    )
 
 
 def _update_items() -> list[dict]:
@@ -204,6 +206,29 @@ def _review_items(org_id: str, workspace_id: str | None, scope: str, href: str) 
         "title": f"{waiting} suggested answer{'s' if waiting > 1 else ''} to review",
         "detail": "A colleague's answer to a question Handbook couldn't answer. Approve it and Handbook answers it next time.",
         "action": "Review", "href": href,
+    }]
+
+
+def _duplicate_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
+    """Copies, conflicts and old versions waiting for a decision: a count, never a title (some
+    may hold documents this reviewer cannot open). Never fails the bell."""
+    try:
+        from ..organise.review import open_group_count
+
+        n = open_group_count(org_id, workspace_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    if not n:
+        return []
+    return [{
+        "kind": "duplicates",
+        "severity": "medium",
+        "provider": "",
+        "scope": scope,
+        "title": f"{n} document{'' if n == 1 else 's'} to clean up",
+        "detail": "Copies, conflicting figures or old versions, so people find the right one.",
+        "action": "Review",
+        "href": href,
     }]
 
 

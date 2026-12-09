@@ -36,6 +36,7 @@ from . import auth as auth_router
 from . import attachments as attachments_router
 from . import chat as chat_router
 from . import feedback as feedback_router
+from . import organise as organise_router
 from . import slack_events as slack_events_router
 from . import webhooks as webhooks_router
 from . import orgs as orgs_router
@@ -246,6 +247,7 @@ def create_app() -> FastAPI:
         chat_router,
         attachments_router,
         feedback_router,
+        organise_router,
         workspaces_router,
         schedulers_router,
         notifications_router,

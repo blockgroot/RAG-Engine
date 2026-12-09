@@ -1,0 +1,194 @@
+"""Organise (users: Cleanup): the switch and the review of copies, conflicting
+figures and old versions, for whoever can fix a scope.
+
+Company-wide: an admin. A space: its OWNER (a non-member gets 403). The
+reviewer's own ``Viewer`` decides which groups they see and may decide on.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+
+from ..auth.session import SessionClaims
+from ..core.exceptions import ProviderError
+from ..organise import remove, review, stale
+from .deps import get_session, require_admin, require_workspace_owner, viewer_for
+
+router = APIRouter(tags=["organise"])
+
+
+class SwitchRequest(BaseModel):
+    enabled: bool
+
+
+class DecisionRequest(BaseModel):
+    documents: list[uuid.UUID] = Field(min_length=2, max_length=review.MAX_DECISION_DOCS)
+
+
+class KeepRequest(DecisionRequest):
+    keep: uuid.UUID
+
+
+class RemoveRequest(BaseModel):
+    document: uuid.UUID
+
+
+def _page(session: SessionClaims, workspace_id: str | None) -> dict:
+    state = review.switch(session.org_id, workspace_id)
+    state["connected"] = remove.connected(session.org_id, session.user_id)
+    viewer = viewer_for(session)
+    if not state["enabled"]:
+        # Off: nothing new to review; what was decided stays listed.
+        return {**state, "groups": [], "conflicts": [], "outdated": [], "stale": [], "hidden": 0,
+                "more": False, "decided": review.decided(session.org_id, workspace_id, viewer)}
+    page = review.groups(session.org_id, workspace_id, viewer)
+    page["stale"], more = stale.listed(session.org_id, workspace_id, viewer)
+    return {**state, **page, "more": page["more"] or more}
+
+
+def _decide(session: SessionClaims, workspace_id: str | None, body: DecisionRequest,
+            kept: uuid.UUID | None = None) -> dict:
+    ids = [str(d) for d in body.documents]
+    viewer = viewer_for(session)
+    try:
+        if kept is None:
+            n = review.dismiss(session.org_id, workspace_id, ids, viewer, session.user_id)
+        else:
+            n = review.keep(session.org_id, workspace_id, ids, str(kept), viewer, session.user_id)
+    except review.NotReviewable as exc:
+        # One answer for "not yours" and "not there": nothing about other scopes leaks.
+        raise HTTPException(status_code=404, detail="No such group to review") from exc
+    return {"decided": n}
+
+
+def _remove(session: SessionClaims, workspace_id: str | None, body: RemoveRequest) -> dict:
+    """Move ONE document the reviewer said Yes to into its tool's Trash."""
+    try:
+        return remove.remove(session.org_id, workspace_id, str(body.document), viewer_for(session),
+                             session.user_id)
+    except review.NotReviewable as exc:
+        raise HTTPException(status_code=404, detail="Nothing here to remove") from exc
+    except remove.NotConnected as exc:
+        raise HTTPException(status_code=409, detail=f"{exc.args[0]}_not_connected") from exc
+    except remove.Refused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _still_current(session: SessionClaims, workspace_id: str | None, body: RemoveRequest) -> dict:
+    """A possibly outdated file is still right: not listed again for a year."""
+    if not review.switch(session.org_id, workspace_id)["enabled"]:
+        raise HTTPException(status_code=404, detail="Nothing here to keep")
+    try:
+        stale.still_current(session.org_id, workspace_id, str(body.document), viewer_for(session),
+                            session.user_id)
+    except stale.NotStale as exc:
+        raise HTTPException(status_code=404, detail="Nothing here to keep") from exc
+    return {"decided": 1}
+
+
+# --- the reviewer's own sign-in, per tool ---------------------------------------------
+
+
+@router.get("/organise/{tool}/connect")
+def organise_connect(tool: Literal["google", "notion"], workspace_id: uuid.UUID | None = None,
+                     session: SessionClaims = Depends(get_session)):
+    """Sign in to Google or Notion as yourself, so Handbook can move files you
+    approve to Trash (``workspace_id``: the page to come back to)."""
+    try:
+        url = remove.connect_url(session.org_id, session.user_id,
+                                 str(workspace_id) if workspace_id else None, tool)
+    except ProviderError as exc:  # no app, or its stored secret can't be read
+        raise HTTPException(status_code=409, detail=f"{tool}_app_missing") from exc
+    return RedirectResponse(url=url)
+
+
+@router.delete("/organise/{tool}")
+def organise_disconnect(tool: Literal["google", "notion"],
+                        session: SessionClaims = Depends(get_session)) -> dict:
+    return {"deleted": remove.disconnect(session.org_id, session.user_id, tool)}
+
+
+# --- company (admin) ------------------------------------------------------------
+
+
+@router.get("/admin/organise")
+def admin_organise(session: SessionClaims = Depends(require_admin)):
+    return _page(session, None)
+
+
+@router.put("/admin/organise")
+def admin_set_organise(body: SwitchRequest, session: SessionClaims = Depends(require_admin)):
+    review.set_switch(session.org_id, None, body.enabled, session.user_id)
+    return review.switch(session.org_id, None)
+
+
+@router.post("/admin/organise/dismiss")
+def admin_dismiss(body: DecisionRequest, session: SessionClaims = Depends(require_admin)):
+    return _decide(session, None, body)
+
+
+@router.post("/admin/organise/keep")
+def admin_keep(body: KeepRequest, session: SessionClaims = Depends(require_admin)):
+    return _decide(session, None, body, body.keep)
+
+
+@router.post("/admin/organise/still-current")
+def admin_still_current(body: RemoveRequest, session: SessionClaims = Depends(require_admin)):
+    return _still_current(session, None, body)
+
+
+@router.post("/admin/organise/remove")
+def admin_remove(body: RemoveRequest, session: SessionClaims = Depends(require_admin)):
+    return _remove(session, None, body)
+
+
+# --- a space (its owner) -----------------------------------------------------------
+
+
+@router.get("/workspaces/{workspace_id}/organise")
+def space_organise(workspace_id: str, session: SessionClaims = Depends(get_session),
+                   _owner: str = Depends(require_workspace_owner)):
+    return _page(session, workspace_id)
+
+
+@router.put("/workspaces/{workspace_id}/organise")
+def space_set_organise(workspace_id: str, body: SwitchRequest,
+                       session: SessionClaims = Depends(get_session),
+                       _owner: str = Depends(require_workspace_owner)):
+    """The owner can only narrow: "on" here means "not switched off", and does
+    nothing while the company has it off."""
+    review.set_switch(session.org_id, workspace_id, body.enabled, session.user_id)
+    return review.switch(session.org_id, workspace_id)
+
+
+@router.post("/workspaces/{workspace_id}/organise/dismiss")
+def space_dismiss(workspace_id: str, body: DecisionRequest,
+                  session: SessionClaims = Depends(get_session),
+                  _owner: str = Depends(require_workspace_owner)):
+    return _decide(session, workspace_id, body)
+
+
+@router.post("/workspaces/{workspace_id}/organise/keep")
+def space_keep(workspace_id: str, body: KeepRequest,
+               session: SessionClaims = Depends(get_session),
+               _owner: str = Depends(require_workspace_owner)):
+    return _decide(session, workspace_id, body, body.keep)
+
+
+@router.post("/workspaces/{workspace_id}/organise/remove")
+def space_remove(workspace_id: str, body: RemoveRequest,
+                 session: SessionClaims = Depends(get_session),
+                 _owner: str = Depends(require_workspace_owner)):
+    return _remove(session, workspace_id, body)
+
+
+@router.post("/workspaces/{workspace_id}/organise/still-current")
+def space_still_current(workspace_id: str, body: RemoveRequest,
+                        session: SessionClaims = Depends(get_session),
+                        _owner: str = Depends(require_workspace_owner)):
+    return _still_current(session, workspace_id, body)

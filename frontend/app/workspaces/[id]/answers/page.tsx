@@ -26,7 +26,7 @@ export default function SpaceAnswersPage() {
       <main className="page-wide studio-page stack">
         <PageHeader
           eyebrow={name ? `Space · ${name}` : "Space"}
-          title="Colleague answers"
+          title="Suggestions"
           description="Answers this space's members got from colleagues when Handbook couldn't answer, shared with their agreement. Add one and Handbook answers it for everyone in this space. Remove it any time."
         />
         <SuggestedAnswers workspaceId={workspaceId} />
