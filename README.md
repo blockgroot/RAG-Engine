@@ -4,9 +4,6 @@ A multi-tenant AI assistant that answers employees' questions from their company
 tools — **Notion, Google Drive, Slack, Linear and GitHub** — grounded strictly in that
 company's content, never another tenant's and never the model's outside knowledge.
 
-**Current status, every feature, blockers and testing: [PRODUCT_STATUS.md](docs/handbook/PRODUCT_STATUS.md).**
-A plain walk through each feature: [current-features.md](docs/handbook/current-features.md).
-
 ## Features
 
 - **Grounded Ask** — hybrid vector + keyword retrieval, re-ranking, a confidence gate and a
@@ -36,11 +33,17 @@ A plain walk through each feature: [current-features.md](docs/handbook/current-f
   Doc) and runs each only after the person approves its card. Every write goes through an MCP
   server an admin added, with the person's own sign-in.
 - **File uploads in chat** — used together with company documents; stored privately in
-  Cloudinary, or in Postgres when no Cloudinary keys are set.
+  Cloudinary; without Cloudinary keys, uploads are off.
+- **Ask a friend** — when Handbook can't answer in the web chat, it drafts a note the asker edits
+  and sends to one colleague, as a Slack DM from their own account or by email. A Slack reply is
+  noticed and shown in the bell; with the colleague's yes and an admin's (or space owner's)
+  approval, the answer is saved so Handbook answers the next person directly.
 - **Ask in Slack**, **scheduled reports** by email, **spaces**, **feedback and
   documentation-gap tracking**, a **notification bell**, and **chat history** (rename, pin).
-- **Usage limits** — request rate limits, a cap on answers written at once, and AI limits in
-  tokens a minute per model and dollars a day, for each person and each company.
+- **Usage limits** — request rate limits, a cap on answers written at once, a ceiling of model
+  requests per question, and AI limits in tokens a minute per model and dollars a day, for each
+  person and each company, shown as a usage ring beside the model menu. A company on its own model
+  key is limited only by the token limits its admin sets.
 - **Security** — magic-link sign-in, encrypted tokens, signed webhooks, layered
   prompt-injection defense (policy file, scrubbing, link provenance, canary, safety model), and
   personal identifiers masked before any text reaches an outside AI service.
@@ -65,7 +68,8 @@ app/
   ingestion/    preprocessing, chunking, contextualization
   vectorstore/  pgvector storage, hybrid search, the Viewer (access) model
   rag/          query path: rewrite -> retrieve -> gate -> generate -> cite -> audit
-  memory/       conversation history, summaries, personal memory
+  memory/       conversation history, running summaries, personal memory
+  askfriend/    Ask a friend: drafted note, Slack/email delivery, replies, saved answers
   websearch/    external web search fallback (DuckDuckGo)
   sources/      Notion / Drive / Slack / Linear adapters, Google Groups, Drive push channels
   githublive/   GitHub live reads + per-asker repository access
@@ -106,9 +110,10 @@ See [CLAUDE.md](CLAUDE.md) for the constraints behind each decision.
 - **Rate limits:** Redis-compatible store (Valkey) when `REDIS_URL` is set, else per process
 - **Embeddings:** BGE-M3 locally, or a remote OpenAI-compatible embedding API
 - **LLM:** any provider on the fixed `LLM_ADAPTER` list (Claude, OpenAI, Gemini, …). The picker
-  offers Claude Sonnet 5.5 and Claude Haiku 5.5; background work runs on a separate aux model
-  (`LLM_AUX_*`). A company can also add its own model.
-- **Storage & email:** Cloudinary for uploads (optional); email through SMTP, Resend or SendGrid
+  offers Claude Haiku 5.5 only (the default); background work runs on a separate aux model
+  (`LLM_AUX_*`, Gemini in production), never pickable or charged. A company can add its own key
+  and choose up to 20 of its models for the menu (Admin › Model).
+- **Storage & email:** Cloudinary for uploads (required for uploads); email through SMTP, Resend or SendGrid
 - **Frontend:** Next.js (App Router), plain CSS
 
 ## Getting started
@@ -184,8 +189,7 @@ for the full list with inline documentation. The essentials:
 | `FRONTEND_URL` / `API_CORS_ORIGINS` | Frontend origin (magic links, CORS) |
 | `NEXT_PUBLIC_API_BASE_URL` / `API_PROXY_TARGET` | Frontend `/api` rewrite → FastAPI (see `frontend/.env.example`) |
 | `EMAIL_SENDER` | `smtp`, `resend` or `sendgrid` (`console` prints links locally, for development only) |
-| `INTERNAL_TICK_SECRET` | Authenticates the external tick that drives automatic sync |
-| `SLACK_SIGNING_SECRET`, `LINEAR_WEBHOOK_SECRET`, `NOTION_WEBHOOK_VERIFICATION_TOKEN`, `DRIVE_PUSH_BASE_URL` | Instant updates; each receiver is closed until set |
+| `SLACK_SIGNING_SECRET`, `LINEAR_WEBHOOK_SECRET`, `NOTION_WEBHOOK_VERIFICATION_TOKEN`, `DRIVE_PUSH_BASE_URL` | Instant updates; each receiver is closed until set. Notion's token needs no env var: it is stored when Notion sends it; read it with `python scripts/notion_webhook_token.py` for Notion's Verify form |
 | `GUARD_MODE` / `GUARD_API_KEY` / `GUARD_BASE_URL` | Prompt-injection guard, on its own account if set |
 | `MASK_IDENTIFIERS` | On by default; `false` is the kill switch for identifier masking |
 | `HANDBOOK_DEPLOYMENT` / `HANDBOOK_VERSION` | `cloud` or `selfhosted`, and the version running (Admin › Updates) |

@@ -1,6 +1,6 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 /**
  * Admin-only: which Handbook version this copy runs, and what is newer.
  *
@@ -9,10 +9,9 @@ import { PageLoader } from "@/components/PageLoader";
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { useMe } from "@/lib/useMe";
 import { ApiError, api, type Release, type UpdateInfo, type UpdateProgress } from "@/lib/api";
 
@@ -53,11 +52,7 @@ function ReleaseNotes({ release }: { release: Release }) {
 
 export default function AdminUpdatesPage() {
   const { me, loading } = useMe({ requireAdmin: true });
-  const router = useRouter();
-  // Cloud is kept current for its companies: there is nothing here for them.
-  useEffect(() => {
-    if (me && !me.selfhosted) router.replace("/chat");
-  }, [me, router]);
+  // Cloud has no sidebar link here; its "What's new" chip opens the notes (no update controls).
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [restarting, setRestarting] = useState(false);

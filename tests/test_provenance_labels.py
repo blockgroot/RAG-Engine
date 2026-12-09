@@ -31,6 +31,7 @@ _STRIPE = (
     pathlib.Path(__file__).resolve().parents[1]
     / "frontend"
     / "components"
+    / "chat"
     / "ProvenanceStripe.tsx"
 )
 

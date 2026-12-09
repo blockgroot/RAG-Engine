@@ -28,7 +28,7 @@ from app.livetools import base, gateway, linear
 from app.livetools.base import LiveRead, LiveRefresh, ProviderRead
 from app.livetools.context import LiveRequest, reset_live_request, use_live_request
 from app.rag import pipeline as rp
-from app.rag.pipeline import RagPipeline, RagResult, _without_withheld
+from app.rag.pipeline import RagPipeline, _without_withheld
 from app.rag.retrieval import HybridRetriever, gate_document
 from app.config.settings import RetrievalSettings
 from app.vectorstore.base import RetrievedChunk
@@ -246,6 +246,35 @@ def test_not_accessible_withholds_the_document(monkeypatch, offline_gateway):
     out = gateway.refresh([_hit("d1", 0.9)], REQUEST, settings=ON,
                           guard_settings=GuardSettings(mode="off"))
     assert out.withheld == {"d1": "linear"} and out.blocks == []
+
+
+def test_a_rate_limited_connection_is_paused_then_read_again(monkeypatch, offline_gateway):
+    monkeypatch.setattr(gateway, "_targets", lambda *a: [("d1", "linear", "uuid-1")])
+    monkeypatch.setattr(gateway, "_PAUSED", {})
+    clock = [1000.0]
+    monkeypatch.setattr(gateway.time, "monotonic", lambda: clock[0])
+    calls = []
+
+    def reader(t, e):
+        calls.append(e)
+        return ProviderRead(base.RATE_LIMITED, reason="http_429")
+
+    monkeypatch.setitem(gateway.READERS, "linear", reader)
+    ask = lambda: gateway.refresh([_hit("d1", 0.9)], REQUEST, settings=ON,  # noqa: E731
+                                  guard_settings=GuardSettings(mode="off"))
+
+    first = ask()
+    assert calls == ["uuid-1"] and first.blocks == [] and first.withheld == {}
+    second = ask()  # paused: the provider is not asked, the stored copy answers
+    assert calls == ["uuid-1"] and second.reads[0].outcome == base.RATE_LIMITED
+    import dataclasses
+
+    other_space = dataclasses.replace(REQUEST, workspace_id="ws-other")
+    gateway.refresh([_hit("d1", 0.9)], other_space, settings=ON, guard_settings=GuardSettings(mode="off"))
+    assert calls == ["uuid-1", "uuid-1"]  # another connection is not paused
+    clock[0] += base.RATE_LIMIT_PAUSE_SECONDS + 1
+    ask()
+    assert len(calls) == 3  # the pause is over
 
 
 def test_a_missing_connection_reads_nothing(monkeypatch, offline_gateway):
@@ -471,7 +500,7 @@ def test_withholding_one_of_several_answers_from_the_rest(monkeypatch, live_requ
 def test_the_chat_edge_identifies_the_asker_for_every_question(monkeypatch):
     """No toggle: the web chat always says who is asking; LIVE_TOOLS_ENABLED
     (checked in the gateway) decides whether anything is read live."""
-    from app.api import chat
+    from app.api import chat_stream
     from app.livetools.context import current_live_request
 
     seen = []
@@ -480,9 +509,9 @@ def test_the_chat_edge_identifies_the_asker_for_every_question(monkeypatch):
         seen.append(current_live_request())
         yield "event: done\ndata: {}\n\n"
 
-    monkeypatch.setattr(chat, "_stream_answer_body", body)
+    monkeypatch.setattr(chat_stream, "_stream_answer_body", body)
     session = SimpleNamespace(user_id="user-1", role="member")
-    list(chat._stream_answer("q", "org-1", "conv-1", session=session))
+    list(chat_stream._stream_answer("q", "org-1", "conv-1", session=session))
 
     assert seen == [LiveRequest("org-1", None, "user-1", "conv-1")]
     assert current_live_request() is None  # reset after the stream
@@ -492,7 +521,7 @@ def test_a_live_withheld_refusal_is_not_a_documentation_gap(monkeypatch):
     import json
 
     from app.agent import routing
-    from app.api import chat
+    from app.api import chat_stream
 
     gaps = []
     response = SimpleNamespace(
@@ -505,18 +534,18 @@ def test_a_live_withheld_refusal_is_not_a_documentation_gap(monkeypatch):
         def invoke(self, state):
             return {"response": response}
 
-    monkeypatch.setattr(chat, "use_model", lambda *a, **k: None)
-    monkeypatch.setattr(chat, "_conversation_attachments", lambda *a, **k: [])
-    monkeypatch.setattr(chat, "_previous_question", lambda *a, **k: None)
-    monkeypatch.setattr(chat, "_agent_graph", lambda: _Graph())
-    monkeypatch.setattr(chat, "_start_graph_plan", lambda *a, **k: None)
-    monkeypatch.setattr(chat, "viewer_for", lambda s: None)
-    monkeypatch.setattr(chat, "record_gap", lambda **k: gaps.append(k))
-    monkeypatch.setattr(chat, "_stream_word_delay_seconds", lambda: 0)
-    monkeypatch.setattr(chat, "choose_agent",
+    monkeypatch.setattr(chat_stream, "use_model", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "_conversation_attachments", lambda *a, **k: [])
+    monkeypatch.setattr(chat_stream, "_last_turn", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "_agent_graph", lambda: _Graph())
+    monkeypatch.setattr(chat_stream, "_start_graph_plan", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "viewer_for", lambda s: None)
+    monkeypatch.setattr(chat_stream, "record_gap", lambda **k: gaps.append(k))
+    monkeypatch.setattr(chat_stream, "_stream_word_delay_seconds", lambda: 0)
+    monkeypatch.setattr(chat_stream, "choose_agent",
                         lambda *a, **k: routing.RoutingDecision("linear", "graph-named"))
     session = SimpleNamespace(user_id="user-1", role="member")
-    out = list(chat._stream_answer("status of SYV-5?", "org-1", "conv-1", session=session))
+    out = list(chat_stream._stream_answer("status of SYV-5?", "org-1", "conv-1", session=session))
     done = json.loads(out[-1].split("data: ", 1)[1])
     assert gaps == []
     assert done["live_sources"] == [] and "deep_research" not in done
@@ -718,7 +747,7 @@ class _NotionClient:
 def _notion(monkeypatch, client):
     import notion_client
 
-    monkeypatch.setattr(notion_client, "Client", lambda auth, timeout_ms: client)
+    monkeypatch.setattr(notion_client, "Client", lambda auth, timeout_ms, retry: client)
 
 
 def _para(text, children=False, bid="b"):

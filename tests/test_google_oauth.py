@@ -22,11 +22,10 @@ def _google_oauth_settings(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-123.apps.googleusercontent.com")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret-456")
     monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://portal.example.com/auth/google/callback")
-    # Pinned OFF rather than inherited: both flags APPEND to the requested scope
-    # string, so a developer with either set in their own .env would fail
+    # Pinned OFF rather than inherited: the flag APPENDS to the requested scope
+    # string, so a developer with it set in their own .env would fail
     # `_verify_granted_scopes` against this file's fixed REQUESTED_SCOPES. The
-    # flags' own effect is asserted separately, below.
-    monkeypatch.delenv("GOOGLE_FORMS_ENABLED", raising=False)
+    # flag's own effect is asserted separately, below.
     monkeypatch.delenv("GOOGLE_GROUPS_ENABLED", raising=False)
     return GoogleSettings.from_env()
 
@@ -217,7 +216,6 @@ def test_an_ungranted_optional_scope_FAILS_the_whole_connect(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret-456")
     monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://portal.example.com/cb")
     monkeypatch.setenv("GOOGLE_GROUPS_ENABLED", "true")
-    monkeypatch.delenv("GOOGLE_FORMS_ENABLED", raising=False)
     settings = GoogleSettings.from_env()
     assert "admin.directory.group.readonly" in settings.scopes
 

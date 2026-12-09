@@ -1,8 +1,7 @@
 # Golden-set evaluation (Phase 7)
 
-> This file describes the regression harness, not the product. What Handbook does today is
-> [PRODUCT_STATUS.md](../docs/handbook/PRODUCT_STATUS.md). The cases below still use the original policy
-> corpus so a retrieval or grounding change fails loudly.
+> This file describes the regression harness, not the product. The cases below still use the
+> original policy corpus so a retrieval or grounding change fails loudly.
 
 A small, deliberate regression suite for the **Policy Agent** — a tripwire that
 fails loudly when a change quietly breaks retrieval, grounding, the fallback, the
@@ -71,15 +70,14 @@ Prerequisites are the same as the test suite: `DATABASE_URL` (Postgres+pgvector)
 and a configured LLM (`LLM_ADAPTER` / `LLM_MODEL` / `LLM_API_KEY`, see `.env.example`).
 In CI the LLM values (`LLM_MODEL` / `LLM_API_KEY` / `LLM_BASE_URL`) come from repository
 **secrets**; without them only the no-LLM checks run — see `.github/workflows/eval.yml`.
-The nightly job also runs the prompt-injection probe (`scripts/probe_injection.py --fail-on-leak`).
+The nightly job also runs the prompt-injection probe (`scripts/dev/probe_injection.py --fail-on-leak`).
 
 ## The report
 
 `report.py` renders `evaluation/reports/latest.md`: the path-firing table, a
 **confidence-gate behaviour** section (per-case `top_score` vs the 0.35 threshold,
 and whether the gate or the strict prompt did the refusing), the RAGAS table when
-run, and per-case detail. That gate section is the evidence base for the Phase 7
-**Part 3** gate analysis (`evaluation/reports/GATE_FINDINGS.md`).
+run, and per-case detail.
 
 > Note: the harness ingests the corpus plainly (preprocess → chunk → embed), without
 > the Phase 6 contextual-prefix LLM step, so runs are deterministic and fast. The
@@ -101,4 +99,4 @@ Run by hand unless noted. Each module's docstring says how.
 - `sales_e2e/`, `recruit_e2e/` — spreadsheet questions (Ask and Chart mode) asked through
   the real `/chat/stream` and checked against figures worked out from the rows.
 
-Results of past runs are under `evaluation/reports/`.
+Runs write to `evaluation/reports/`, which is not committed.

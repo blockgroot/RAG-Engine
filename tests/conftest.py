@@ -231,6 +231,25 @@ def redis_url():
 
 
 @pytest.fixture(autouse=True)
+def _no_leftover_call_cap():
+    """A test that runs a question in this thread (Slack's handler) sets the
+    per-question model-call cap and never clears it; later tests then shared one
+    question's 40 calls. Production sets it per request context or thread."""
+    from app.llm.openai_provider import _CALLS
+
+    token = _CALLS.set(None)
+    yield
+    _CALLS.reset(token)
+
+
+@pytest.fixture(autouse=True)
+def _no_small_talk_model(monkeypatch):
+    """A refused test question keeps its refusal: the small-talk check would
+    otherwise call a real model (`rag.small_talk`; its own tests use the real one)."""
+    monkeypatch.setattr("app.rag.small_talk.conversation_reply", lambda message, tools, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_rate_limits(monkeypatch):
     """Each test starts with full rate-limit buckets, in memory.
 
@@ -269,3 +288,43 @@ def _reset_llm_pacing():
     pacing.reset_for_tests()
     yield
     pacing.reset_for_tests()
+
+
+@pytest.fixture
+def quiet_shared_queues():
+    """Skip when the database holds work that is not this test's.
+
+    ``claim_next``, ``run_once``, ``claim_due`` and the requeue/reap passes act on
+    the WHOLE queue. On the shared staging database they claimed real companies'
+    sync jobs and ran them through test fakes (job rows overwritten, needs_reauth
+    cleared). Use with ``pytestmark = pytest.mark.usefixtures("quiet_shared_queues")``.
+    """
+    if not os.getenv("DATABASE_URL"):
+        return
+    with get_connection(all_orgs=True) as conn:
+        jobs = conn.execute(
+            "SELECT count(*) FROM ingestion_jobs WHERE status IN ('queued', 'running')"
+        ).fetchone()[0]
+        runs = conn.execute(
+            "SELECT count(*) FROM schedulers WHERE status = 'running' "
+            "OR (status = 'active' AND next_run_at <= now())"
+        ).fetchone()[0]
+    if jobs or runs:
+        pytest.skip(f"shared queue busy ({jobs} job(s), {runs} due run(s) not ours); "
+                    "these tests would take them")
+
+
+@pytest.fixture
+def protected_metric(monkeypatch):
+    """A metric carrying every anonymity guard (floor, owners only, a fixed
+    second grouping), registered for one test. No production metric uses the
+    guards today; this keeps them tested for the next one that does."""
+    from app.insights import registry
+
+    metric = registry.Metric(
+        key="test_protected", provider="survey", label="Responses by topic",
+        chart="diverging_bar", kind="survey", dims=("subject",),
+        series_by="state", unit="responses", min_group_count=5, owners_only=True,
+    )
+    monkeypatch.setitem(registry.METRICS, metric.key, metric)
+    return metric

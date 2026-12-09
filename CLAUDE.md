@@ -1,8 +1,7 @@
 # CLAUDE.md — constraints
 
-Standing rules for every change. Feature status and the plain-language walkthrough
-live in `docs/handbook/`. History lives in git. Add a line here only when a new
-**constraint** appears; ship notes go in `docs/handbook/PRODUCT_STATUS.md`.
+Standing rules for every change. History lives in git. Add a line here only when
+a new **constraint** appears.
 
 ## 1. What this is
 
@@ -64,14 +63,89 @@ GitHub; employees get answers from *their* data.
   sharing cannot be read keeps the viewers it had. Revocation replaces the set on
   the next listing; it does not union.
 - Slack: a public channel is scope-public; a private channel's members are its ACL,
-  plus `channel:<id>`. A channel reply is public-only and carries exactly that
-  channel. A Slack DM (question or Agent) is open to the whole company only with a
+  plus `channel:<id>`. A channel reply is read by its ROOM, so it reads every
+  tool as the room (`security/room.py`): company-public, that channel, entries every
+  member shares, and `doc:<id>` for each private document EVERY member's ACL opens
+  (`visibility.room_documents`, matched by the one predicate). Members are read
+  whole (`slack_utils.channel_member_emails`): one unreadable member or more than
+  `MAX_ROOM_MEMBERS` leaves the room public-plus-channel, said under the reply. A
+  private repo is used only when every member's linked login can open it. The
+  thread (or the channel's latest talk) is read live and joins the answer like an
+  attached file (GitHub: a fenced CONVERSATION beside its live read, never a
+  repository fact). When the routed tool still refuses, the reply answers what
+  the thread covers (`pipeline.answer_from_conversation`, named as the
+  conversation, never a file) and then gives that tool's refusal word for word
+  under "About the rest of your question:" (`slack_events._thread_and_the_rest`).
+  Act in a channel drafts from every tool as the room. Access
+  is per DOCUMENT (a sheet is one check, never per row). An answer that left out
+  something relevant (past the gate) the asker, or in a channel not every member,
+  can open says so under it in plain text, naming the tool only
+  (`access_notice.partly_withheld_note`, `pipeline._note_withheld`: one embedding and
+  one query per answered question); a channel chart says it (`room_cut`). A Slack DM (question or Agent) is open to the whole company only with a
   company-wide Slack connection; with only spaces' connections, only those spaces'
   members (`slack_events._in_a_slack_space`). Linear: a team's membership is its issues' ACL. GitHub: a private repo
-  answers only an asker whose linked login can open it.
+  answers only an asker whose linked login can open it. A refusal while a private
+  repo was hidden says so (a count, never a name) and links the Account page
+  (`access.hidden_note`); a bare "not found" read as a missing repo. A broken GitHub
+  connection (`needs_reauth`, a revoked installation) says "GitHub needs to be
+  reconnected… ask an admin / the space's owner", never "not found": a question
+  naming one of its repos is still routed to GitHub (`repo-named-reconnect`). A GitHub
+  CHART counts only repos the viewer may read (`access.visible_repo_names`, on
+  `activity_facts.subject`): a private repo's activity is as private as its code.
 - A conversation is personal (`conversations.user_id`). There is no answer cache:
   every question is answered fresh. A cache keyed on the scope would serve one person's
   answer to the next asker, so any cache must be re-justified against that.
+- **Ask a friend** (`app/askfriend/`): from a refused web-chat turn (`meta.ask_friend`,
+  set exactly where a gap is recorded) the asker sends a note about their own
+  conversation to ONE member of the chat's scope they picked (never the model), once per
+  turn (`conversations.claim_ask_friend`, a conditional UPDATE; released when delivery
+  fails). The model DRAFTS the note (`/ask-friend/draft`, first person); the asker sees
+  and may edit it, and what they send is their text. The question line is appended by
+  code, never written by the model. Slack goes as the ASKER: a DM from their own user
+  token (`slack_link`, provider `slack_user`, Handbook's Slack app, user scopes only,
+  only into a Slack workspace the company connected; never the bot); without that
+  sign-in the panel offers "Connect Slack" or email. Email goes from Handbook with
+  Reply-To = the asker. Content the recipient cannot open (a cited document outside
+  their `Viewer`, a deleted or unreadable one, an attachment, a live read) needs the
+  asker's tick, re-checked on send (`privacy.needs_approval`). Not an Act write.
+  A send that went out with no answer back is UNKNOWN, never retried by us: the DM
+  carries the ask's key in Slack `metadata` and the DM's latest messages are read
+  (`slack_utils.tagged_message_ts`) to settle it; an email timeout after sending stays
+  unknown (`EmailOutcomeUnknown`). The record goes `sending` → `sent`/`unknown`; only an
+  unknown one may be sent again, and only on the asker's explicit `confirm_resend`.
+  A deactivated or bot Slack account is not reachable (`lookup_user_id`).
+  A Slack note's REPLY is pushed by Slack (user event `message.im`, no polling of Slack):
+  the record keeps the DM (`dm` = `TEAM:CHANNEL`, indexed), the colleague's Slack id and
+  the note's `ts`; a message from that colleague, in that DM, after it, within
+  `REPLY_WATCH_DAYS` is recorded as `replied_at` + a permalink, NEVER its text
+  (`replies.py`). Slack sends every DM of a signed-in person: anything else is dropped on
+  arrival, never stored or logged, and a DM the bot is not part of is never answered as a
+  question (`slack_events._visible_to_bot`/`_is_bot_dm`, before any receipt is written).
+  The asker sees it in the bell until they open it (`/ask-friend/replies`, polled each
+  minute on its own so the rest of the bell is not re-run; `/ask-friend/seen`). Email
+  replies are not tracked. Disconnecting revokes the token at Slack.
+  The colleague's ANSWER may be saved for everyone (`askfriend/answers.py`,
+  `ask_friend_answers`): once the colleague's Slack messages ANSWER the question they are
+  offered Share / Don't share with the chat's scope (`offer_from_reply`, tried on each of
+  their messages until an offer exists: DM and thread messages, read with the asker's
+  token; the background model only PICKS which messages answer (`reply_pick.answering`),
+  none = no offer; held only until they decide and re-read on Share; Slack mrkdwn made
+  readable, `answers._readable`). Reviewers hear only through the Handbook bell, never a
+  Slack DM (several admins). An EMAIL note links an answer page
+  (`email_reply.py`: the recipient's own session, once per note, no bare link): their answer
+  reaches the asker's chat (`reply_text`, the only reply words kept on the turn) and, if
+  they share it, goes straight to review. No AI rewrite. Files in the reply (`answer_files.py`) are only
+  NAMED until the colleague presses Share; then they are downloaded with the asker's
+  token (user scope `files:read`, Slack's file host only, bounded) and read by the upload
+  readers, so the approver reviews the text that would be indexed (and may leave the
+  files out); an unreadable file keeps its reason and is never indexed. Only that colleague
+  agrees (their web session, or a Share click from their own Slack id on the bot's DM),
+  and only the admin (company chat) or the space's owner (space chat) approves; each
+  step is one conditional UPDATE, an ask lapses after `FRIEND_DAYS`. Only then is it
+  indexed (`ingestion.pipeline.index_document`, provider `handbook`, scope-public in the
+  chat's scope). Every tool's provider pin admits `handbook` (`pgvector_store`), so
+  routing is unchanged and the 0.35 gate still decides. Declined, rejected and removed
+  answers lose their text at once; removal deletes the document.
 - Notion has no per-page permission API. Say so on the Sources card. A half-enforced
   guarantee that reads as whole is worse than none.
 
@@ -79,7 +153,8 @@ GitHub; employees get answers from *their* data.
 
 - Two layers, both stay: the **0.35 cosine gate** refuses without calling the model,
   and the strict prompt refuses when the passages do not answer. Do not raise the
-  gate. Do not feed RRF scores or reranker logits into it. Reuse stays at 0.72.
+  gate. Do not feed RRF scores or reranker logits into it. Reuse stays at 0.85 (tuned on Jina v3; 0.72 reused
+  the full-time passage for "what about part-timers?").
 - **Citations** (`app/rag/cite.py`). The model may write `[n]` after a sentence.
   A number is kept only when a document sat at that block. A live read of an
   indexed document is that document, and a GitHub live read uses the address
@@ -88,7 +163,7 @@ GitHub; employees get answers from *their* data.
   The link is `documents.source_uri` from sync (Notion page, Drive file, Slack
   thread, Linear issue), http(s) only, never a URL the model wrote.
 - The web chat shows **one source as a single line under the answer**. Two or more
-  sources keep a gray superscript plus that list (`frontend/components/AnswerText.tsx`).
+  sources keep a gray superscript plus that list (`frontend/components/chat/AnswerText.tsx`).
   The `cited` list is stored on the turn and sent again when that chat is opened.
   So is the chart (`conversation_turns.chart`), as drawn: a snapshot, not a spec,
   so a reopened chart never disagrees with the answer beside it.
@@ -104,6 +179,11 @@ GitHub; employees get answers from *their* data.
   failure the numbers are written as text under the caption. Under it, "Open interactive
   chart" re-asks the QUESTION in the web app (never the numbers), as the clicker; a channel's
   link opens its space and names the channel. The leading bot mention is not part of a question.
+- A REFUSED message (at the gate or by the prompt) is checked ONCE by the model for
+  conversation ("hi", "what can you do?"; `rag.small_talk`, chat and Slack): the model's own short reply, from a prompt
+  holding only what Handbook is and the scope's tool names (never content; links stripped),
+  labelled "Handbook", no gap, no Ask a friend. A fact of any kind, or any doubt, keeps the
+  refusal. No word list and no canned text.
 - Audit and moderation judge the answer with the markers removed.
 - A link in an answer survives only if it appeared verbatim in the text the model
   was shown (`security/links.py`).
@@ -128,6 +208,12 @@ Referral Policy"; `resolve.title_match`). Adjacent markers citing one document
 collapse to one. The bot's own Slack
 traffic is not indexed. Query-norm max edit distance is 1, and the normalized
 string is never the web-search query.
+The follow-up rewrite names what a reference points to, never a figure or claim from an
+earlier answer (it may be wrong, and the rewrite is the trusted QUESTION): a figure the asker
+never typed is rewritten from their questions only, else the question is used as typed
+(`pipeline._rewrite_question`), and it adds no detail the asker did not ask about ("in Keka"
+narrowed "who approves it?" to the section that does not name the approvers). A question
+naming its own subject is a new topic, unchanged.
 
 **Model.** The grounded prompt's `MODE:` tag must be at the start of the reply or
 the audit never runs. Do not move CONTEXT or QUESTION earlier in that prompt.
@@ -135,6 +221,8 @@ the audit never runs. Do not move CONTEXT or QUESTION earlier in that prompt.
 are never throttled; background work keeps `LLM_RESERVE_RPM` free. A 429 is the
 quota, not a blip. Do not name the routing wrapper in `build_aux_llm_provider`'s
 docstring; a test reads that source.
+The SDK's own retries stay off (`max_retries=0`; the embedder keeps one): they waited out
+429s on a shared thread. Every request is paced inside the provider (`_pace`), not by callers.
 Reasoning stays OFF on every call, or the lowest effort a model accepts when it
 cannot be off (`routed.py` per-vendor extras; a model that names another "off" form
 in its 400 gets that). A call's `max_tokens` is sized to its whole reply plus the
@@ -149,7 +237,9 @@ only what it could have listed. Drive and GitHub 404 means "not found or not
 accessible", never "deleted". A connector that needs a folder, channel or team list must
 show its picker before anything is configured (`autosync.SCOPE_KEYS`; Linear's
 sign-in grants every team, so its teams are picked in Handbook). `last_sync_at` is stamped on attempt.
-`needs_reauth` rows are not retried. A host that cannot refresh must not flag the
+`needs_reauth` rows are not retried. Only a definitive refusal sets it: a refresh that
+failed on the network, a 429 or a 5xx is retried (`credentials._transient`), one refresh per
+connection at a time (advisory lock). A host that cannot refresh must not flag the
 tenant's token (`ConfigurationError` re-raises).
 Google and Slack (sync, sign-in and Agent mode) use the company's OWN app (`auth/org_apps.py`),
 else `.env`'s; hosted leaves `.env`'s unset, so there the own app is required. Saving an app
@@ -159,7 +249,9 @@ the key only picks the signing secret, and a request is acted on only for a Slac
 connected to that company (the company holds that secret, so it could sign anything).
 
 **SQL and jobs.** `WHERE id IN (SELECT … SKIP LOCKED LIMIT n)` does not bound an
-UPDATE; use a CTE. Cap requeue attempts. `ALTER TABLE … ADD COLUMN` follows that
+UPDATE; use a CTE. Cap requeue attempts. Requeue only DEAD work: a job whose process stopped beating
+`alive_at` (a live instance's job ran twice), a scheduler run claimed over 30 minutes ago.
+Every pooled connection has `statement_timeout`; a long job raises it, never removes it. `ALTER TABLE … ADD COLUMN` follows that
 table's `CREATE TABLE` in `schema.sql`. Partial unique indexes where `NULL` means
 org-wide. `python -m app.db.migrate` does nothing; call `apply_schema()`.
 `register_vector` runs once per physical connection. Every process calls `close_pool()`.
@@ -182,16 +274,19 @@ emails; ≤40 keys) and the chartable set is DISCOVERED per scope and viewer
 list of what may be charted. Chat and Slack pass a
 spec through `resolve.spec_to_dict`, never a hand-built dict (that dropped `focus`).
 Charts are built in Chart mode (chat sends `mode: "chart"`; Slack: a question
-the question check reads as a chart ask, "visual" or "count"), and for an Ask
-question the check reads as "count" when a chart fits AND is narrowed by a filter or
+the question check reads as "visual", an ask to SEE a chart), and for a question
+(web or Slack) the check reads as "count" when a chart fits AND is narrowed by a filter or
 focus from the question (`count-chart`, its values also written under it; an
-unnarrowed chart answers a broader question); otherwise Ask answers as before. Slack passes the
+unnarrowed chart answers a broader question); otherwise Ask answers as before.
+The check reads the WHOLE question: "count" is a number counted or added up over
+many records, never a single value a document states ("how much is the referral
+bonus?" was drawn as a chart in Slack when "count" meant Chart mode there). Slack passes the
 asker's `Viewer` into routing. A DM charts what they can open: the probed scope
 first, then (on a chart refusal) up to `MAX_DM_CHART_SCOPES` of their other
 scopes, and the reply names the scope that answered; a chart ask in a
-CHANNEL charts that channel only (`channel_tag`: Slack metrics focused on the
-channel, tables and paragraphs from its threads, the room's public+channel
-viewer), never another connector. Chart mode answers with a chart or a
+CHANNEL charts any connector as the channel's ROOM (`security.room`: only what
+every member can open), asked with the channel named (`_naming_channel`) so "this
+channel" still means it; `channel_tag` no longer pins it. Chart mode answers with a chart or a
 refusal, never a document answer. Ask runs the chart classifier only for a "count":
 its question check (`resolve.classify_route`) decides a live GitHub read, `needs_live`
 and `chart_ask` ("visual" gets the Chart-mode hint, "count" a SQL count or, when no
@@ -219,8 +314,7 @@ first, only the first `FULL_DETAIL` with their values (the rest headers only).
 A breakdown asked beside a period that the chart cannot draw is refused, also on
 a read page's Period column.
 The model is shown every value of a small category column (up to
-`extract.CATEGORY_SAMPLES`; tables stored with five are re-sampled from their rows once,
-`schema_marks` `category_samples_twelve`). With no column
+`extract.CATEGORY_SAMPLES`). With no column
 from the model, a column the question names by its header is the breakdown, not the
 date column; a column of which the question types exactly ONE value, undrawn and
 unfiltered, is filtered on it (`resolve._typed_values`); two values are a comparison.
@@ -367,7 +461,7 @@ its column header reaches the table form even when the model's check said no
 named column lacks moves to the ONE column holding it; a name or a period the table
 does not hold is STATED in the passage (`_Absent`), never answered as 0 or dropped.
 A filter whose value is also a word of the table's own headers ("Applied" beside
-"Applied Via") is worked out BOTH ways, labelled (`_without_header_words`): the
+"Applied Via") is worked out BOTH ways, labelled (`table_answers._broader`): the
 word may name what the sheet holds, not a stage. The form QUOTES every person, company or item the question names (`named`, kept only
 when the quote is in the question); one that no cell of the offered tables holds as
 whole words (`store.holds_words`) drops every figure and the passage says so: a figure
@@ -410,14 +504,13 @@ dropped, never 100%. Off, the question check's prompt is unchanged. An unparseab
 cell is absent from a sum, never zero. A trend draws every period from "measured since"
 (or the window, if later) to now, a quiet one at zero; never a period before the
 data begins, which is unknown, not zero (`insights_agent._fill_gaps`). `points: null` means the panel failed; `[]`
-means it ran and was empty. There is no `space` dimension. Sentiment is
-owners-only with a floor of 5, admits no split/filter/measure, and Forms
-responses are never indexed.
+means it ran and was empty. There is no `space` dimension. A protected metric
+(`min_group_count`, `owners_only`, `series_by`) admits no split/filter/measure.
 
 **Runtime.** Import heavy libraries inside functions. Chunking uses the heuristic
 counter, not the BGE tokenizer. `CHUNK_MAX_CHARS=4000`. The browser calls this
 origin at `/api`; Next rewrites to FastAPI. Do not point `NEXT_PUBLIC_API_BASE_URL`
-at Render. `render.yaml` does not configure production Hand-Book. Supabase uses the
+at Render. Supabase uses the
 session pooler (5432).
 
 **Act (writes).** Users see it as **Agent mode** (chat chip "Agent", Account → Agent,
@@ -487,8 +580,9 @@ never retried. Every address must be public https. Nothing runs unattended.
 From Slack only a message that ASKS for an action proposes: a model check whose
 quote of the asking words must be in the message, only where that surface is on,
 or `act …` (`slack_act.slack_request`); a failed check is a question; a DM drafts as
-the person, a channel drafts from that channel only as the room (like a channel
-reply), and its card is ephemeral. Each Slack surface has its own admin switch.
+the person, a channel drafts from every tool as its ROOM (like a channel reply,
+`slack_act.surface_viewer`; approved in the web app, the room as last read), and
+its card is ephemeral. Each Slack surface has its own admin switch.
 Whether a company uses Act is its admins' switch (`policy.act_on`, the `act`
 row), never an env var; reading it fails closed. In a space it also takes the
 owner's own `act` row (`act_on(org, ws)`): on until the owner turns it off. The owner
@@ -508,11 +602,17 @@ offered, else a new topic. Grouping runs in the background when they open the
 bell or the page, never on the answer path. Counts are distinct
 people, never names. Chart refusals and figure failures are ours, never shown.
 
+**Durability.** A Slack question is a `pending` receipt (its text kept only until answered)
+beaten by its answering process; a dead one is re-answered within 30 minutes, at most 3 tries
+(`slack_events.replay_lost_questions`). A question makes at most `REQUEST_MAX_MODEL_CALLS` model
+requests. The Notion webhook token is a deployment secret, stored encrypted, never logged; the
+first one kept wins.
+
 **Rate limits.** Token buckets (`app/ratelimit/`), in Redis when `REDIS_URL` is
 set, else per process. Which buckets a request takes is `security/rate_limit.py`
 only: every router a person calls takes `limit_request`; a question (chat, Agent,
-charts, scheduler setup, Slack) takes the person's AND the company's bucket in
-one step; sending an email takes `limit_email`. Slack, webhooks, the cron and the
+charts, Slack) takes the person's AND the company's bucket in
+one step; sending an email takes `limit_email`. Slack, webhooks and the
 MCP host are not limited. Chat answers being written at once are places
 (`take_place`, leased so a dead server's free themselves): a person's own cap is
 refused at once, the shared cap waits. Every refusal is logged with the limit's
@@ -522,60 +622,62 @@ we write has a TTL.
 AI usage is limited in two layers (`security/ai_spend.py`), as Anthropic, LiteLLM and
 Kong do: TOKENS a minute per model (`AI_TOKEN_LIMITS`: input and output apart, person and
 company, each model its own buckets keyed by its listed id) and DOLLARS a day, one wallet
-whichever model answers (the models differ 20x in price), as Claude.ai and ChatGPT do: a
-bigger model uses it faster; no model has a share of its own. The ring beside the model menu
-(`GET /chat/usage`, `rate_limit.usage`, `RateLimiter.levels`, read only) shows the tightest
-DAILY limit on the key that answers, as a share left, never dollars. Every paid call is charged where
+whichever model answers (the models differ 20x in price). Every paid call is charged where
 it is made (`OpenAICompatProvider`, never per caller) to whoever `charge_to` names, set
 where the model is chosen (inside the answering stream); a question is checked against
 the model the asker picked (`limit_question(session, model)`, None = the default) and
 refused once any of its buckets is empty, so one request may overdraw. A model missing
 from `AI_PRICES` is not charged; one missing from `AI_TOKEN_LIMITS` has no token limit.
-Whose KEY answers decides the limits (`own_model.billing_of`, the client's `billing`): ours
-takes Handbook's and the admin's (`org_ai_limits`, tokens a minute and a day, defaults
-`AI_ORG_DEFAULT_LIMITS` until the admin saves; an admin's only narrow ours, never raise them); the company's model takes the admin's only and is never
-charged to our credit, including its save-time test; a person's own model (`own:<model>`,
-`user_llm_models`) takes only the limits that person set on it (0 = none, the default). Only that person may pick it, and a missing one fails closed,
-never answered on another key. Its key is write-only, like the company's.
-The picker offers Claude Sonnet 5.5 and Haiku 5.5 only (`catalog.CLAUDE_MODELS`); every
-model a person can pick must be priced (`test_production_offers_claude_sonnet_and_haiku_only`).
+The ring beside the model menu (`GET /chat/usage`, `rate_limit.usage`, `RateLimiter.levels`,
+read only) shows the tightest DAILY limit on the key that answers, as a share left, never dollars.
+The picker offers Claude Haiku 5.5 only (`catalog.CLAUDE_MODELS`); every model a person can
+pick must be priced (`test_production_offers_claude_haiku_only`).
 Background work runs on the Gemini AUX model, never pickable and never charged, unless a
-key pays for it (`routed.payer_choice`). A person's own key is used EVERYWHERE they act or
-nowhere: "Use my own key everywhere" (`user_llm_models.use_everywhere`, on when saved;
-`own_model.own_in_use`). On: their chat answers and checks, Slack (DMs and channel mentions)
-and the reports they schedule run on it, and the menu offers only its models. Off: the
-company's key, else ours, and their key is never picked or paid with. Company work with no
-person (ingest, figures, gap topics, sentiment: `on_company_key`/`payer_keys(org)`) runs on the
-company's, else ours, NEVER a person's (their key may vanish, and the corpus is shared).
-A key offers EVERY chat model on the key's OWN list, nobody picks (`org_model.list_provider_models`:
-one request, no tokens, also proves the key; saving again with a blank key refreshes it; a
-provider with no list gets one short test per typed id); the chat menu searches past 8 models. No model is test-answered per mode: a 400 naming tools or the model says "pick
-another model" when it is used.
-A company model is picked as `company:<model>`, so one named like ours runs on its key.
+key pays for it (`routed.payer_choice`).
+Whose KEY answers decides the limits (`own_model.billing_of`, the client's `billing`): ours
+takes Handbook's budgets; the company's OWN key (Admin > Model) takes only the token limits
+its admin sets (`org_ai_limits`, `ai_spend.admin_buckets`; 0 = none) and is never charged to
+our credit, including its save-time test; a person's own model (`own:<model>`,
+`user_llm_models`, Account > Model) takes only the limits that person set (0 = none, the
+default). Only that person may pick it, and a missing one fails closed, never answered on
+another key. Its key is write-only, like the company's. A company model is picked as
+`company:<model>`, so one named like ours runs on its key.
+A person's own key is used EVERYWHERE they act or nowhere: "Use my own key everywhere"
+(`user_llm_models.use_everywhere`, on when saved; `own_model.own_in_use`). On: their chat
+answers and checks, Slack and the reports they schedule run on it, and the menu offers only
+its models. Off: the company's key, else ours, and their key is never picked or paid with.
+Company work with no person (ingest, figures, gap topics: `on_company_key`/`payer_keys(org)`)
+runs on the company's, else ours, NEVER a person's (their key may vanish, the corpus is shared).
+The company's key LISTS every chat model on the key's OWN list (`org_model.list_provider_models`: one request, no tokens, also proves the key; saving again with a blank key refreshes it; a provider with no list gets one short test per typed id), and the admin turns on which are offered (`offered`; `org_model._models_of` is the one filter the menu, `offers()` and routing read, so an off model is usable in no mode). The menu holds at most `org_model.MAX_OFFERED` (20) company models: a save of more is refused and `_models_of` reads no more, so "Turn on all" on a 400-model key never fills the menu. A list of at most `ALL_ON_UP_TO` starts all on, a longer one all off; a refresh on the same provider keeps the choice and a new model starts off. The chat menu is Handbook's section, then Company's, then Your key's, one line per model, searching past 8. No model is test-answered per mode: a 400 naming tools or the model says "pick another model" when it is used.
 `HANDBOOK_MODEL_ENABLED=false` (a release where each company brings its model): nothing
 answers on our key, ever (`routed._ours` raises `NoModelConfigured`). Every question is
 refused BEFORE any work with a 409 that tells an admin to connect one and anyone else that
 their admins have a reminder or to use their own key (`rate_limit.require_model`, inside
-`limit_question`; Slack says the same in the thread). Report setup takes the same check as a
-question (the owner's key when used everywhere, else the company's). `/me.ai` drives the card on
-every page that starts AI work (chat, starters, Agent, Chart, Reports, setup); the admin
-bell has a "Connect your company's AI model" item. Background work without a model indexes
-without context lines, leaves figures unchecked for a later sync, skips grouping and
-sentiment, and writes a report that says why; never retried per chunk.
+`limit_question`; Slack says the same in the thread). A company key counts only with at
+least one model turned on (`orgs._ai_status`): a saved key with none on is "choose models",
+never ready. `/me.ai` drives the card on every page that starts AI work (chat, starters,
+Agent, Chart, Reports, setup); the admin bell has a "Connect your company's AI model" item.
+Background work without a model indexes without context lines, leaves figures unchecked for
+a later sync, skips grouping, and writes a report that says why; never retried per chunk.
 The picker never steers machinery; a removed key falls back to ours, never a failed check.
 The menu starts on the same order (`/chat/models` `preferred`); a remembered pick wins.
 
-**Also hold.** GitHub embeds nothing. A live read runs after the gate, at most two
+**Also hold.** The answer prompt sees the last `MEMORY_ANSWER_TURNS` (2) turns, after CONTEXT, fenced, never evidence, old markers removed; an earlier ANSWER is shown only while every document it cited is readable, in scope and unchanged, else the question alone (`pipeline._shown_turns`). Reusing the last turn (its passages, or its answer reshaped for "shorter" / "as a table", `rag/reshape.py`) re-checks first that every source is still the asker's to read, in scope, and not re-synced since; any doubt searches fresh. A reshape adds no fact, link or citation the old answer lacked. GitHub embeds nothing. A live read runs after the gate, at most two
 items, and withholds the indexed copy only on not-found or permission. The "live" chip is shown only for a
-live read the answer cites (`api/chat.py::_shown_live`). Personal
+live read the answer cites (`api/chat_stream.py::_shown_live`). Personal
 memory is written only from the asker's own question, is never evidence, and is
 web chat only. A confirmed email change keeps the old address as an alias.
 `GOOGLE_GROUPS_ENABLED` stays off unless the connecting account is a Workspace
 admin; a missing optional scope must not fail the Drive connect. Indexed reports
 describe current content, never a diff. `sync_requested_at` is a flag, not a queue.
+A table that only grows (tokens, drafts, sync jobs, reports, questions) gets a rule in `jobs/retention.py`, run by `run_upkeep`: bounded per pass, never the company's data, and it keeps each connection's latest job and each schedule's latest report.
+An upload's bytes and text live only in Cloudinary: with no keys uploads are off (503,
+attach button hidden, `attachments.store.uploads_enabled`), never kept in Postgres.
 Removing an attachment is idempotent (`deleted: false` for one already gone,
 never a 404) and answers on the row delete; the object-store purge runs after
-the response. The injection guard logs questions and never refuses them. A scrubbed-to-empty
+the response. Every deleted attachment row queues its stored files by trigger
+(`storage_deletions`, cascades included); upkeep retries them. Never sweep a storage folder:
+another environment's files would look orphaned. The injection guard logs questions and never refuses them. A scrubbed-to-empty
 input stays empty.
 
 **Identifiers leaving.** Aadhaar, Virtual ID, PAN, card, mobile, IFSC and UPI values
@@ -607,9 +709,6 @@ app/privacy/         identifiers masked before text leaves (LLM, search, guard)
 app/memory/          chats and personal facts
 app/jobs/            ingest queue and automatic sync
 app/db/schema.sql    tables
-docs/handbook/       what is live, and a walk through each feature
 ARCHITECTURE.md      how a request moves through the system
 ```
 
-Product status: `docs/handbook/PRODUCT_STATUS.md`.
-Feature walkthrough: `docs/handbook/current-features.md`.

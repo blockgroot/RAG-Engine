@@ -26,7 +26,7 @@ features:
 
 oauth_config:
   redirect_urls:
-    # Connecting Slack as a source.
+    # Connecting Slack as a source, and each person's "Connect Slack" for Ask a friend.
     - https://HANDBOOK_DOMAIN/api/auth/slack/callback
     # Agent mode: each person signs in to post as themselves.
     - https://HANDBOOK_DOMAIN/api/act/mcp/callback
@@ -47,7 +47,7 @@ oauth_config:
       - app_mentions:read
       - files:write
       - im:write
-    # Agent mode only: posting is done with the person's own token.
+    # Agent mode and Ask a friend: posting is done with the person's own token.
     user:
       - channels:read
       - groups:read
@@ -57,6 +57,10 @@ oauth_config:
       - users:read.email
       - chat:write
       - im:write
+      # Ask a friend: see a colleague's reply in the asker's DM,
+      - im:history
+      # and read a file in it once the colleague agrees to share it.
+      - files:read
 
 settings:
   event_subscriptions:
@@ -68,9 +72,12 @@ settings:
       # Keeps synced channels fresh between scheduled syncs.
       - message.channels
       - message.groups
+    user_events:
+      # Ask a friend: a colleague's reply to the asker's note (nothing else is kept).
+      - message.im
   interactivity:
     is_enabled: true
-    # Agent mode's Approve / Edit / Cancel buttons.
+    # Agent mode's Approve / Edit / Cancel buttons, and Ask a friend's Share / Don't share.
     request_url: https://HANDBOOK_DOMAIN/api/slack/interactivity
   org_deploy_enabled: false
   socket_mode_enabled: false

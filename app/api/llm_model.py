@@ -11,7 +11,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..auth.base import OAuthTokens
-from ..auth.credentials import save_connection, set_connection_config
+from ..auth.credentials import get_connection_config, save_connection, set_connection_config
 from ..config.settings import RagSettings
 from ..core.exceptions import LLMProviderError, LLMRateLimitError, ProviderError
 from ..llm import org_model
@@ -92,13 +92,9 @@ def get_model(session: SessionClaims = Depends(require_admin)):
 
 @router.get("/presets")
 def list_presets(session: SessionClaims = Depends(require_admin)):
-    """The providers we will talk to, with their (fixed) base URLs."""
-    return {
-        "presets": [
-            {"id": p.id, "label": p.label, "models_url": p.models_url}
-            for p in org_model.PRESETS
-        ]
-    }
+    """The providers we will talk to; the Model page's dropdown."""
+    return {"presets": [{"id": p.id, "label": p.label, "models_url": p.models_url}
+                        for p in org_model.PRESETS]}
 
 
 @router.put("")
@@ -112,6 +108,9 @@ def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
     preset, api_key, models = checked
 
     from datetime import datetime, timezone
+
+    before = get_connection_config(session.org_id, org_model.PROVIDER) or {}
+    offered = org_model.first_offered(models, before, preset.id)
 
     save_connection(
         session.org_id,
@@ -131,12 +130,37 @@ def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
         {
             "preset": preset.id,
             "models": models,
+            "offered": offered,
             # Last 4 only. Enough for an admin to recognise which key is in
             # place; useless to anyone who reads it.
             "key_tail": api_key[-4:],
             "checked_at": datetime.now(timezone.utc).isoformat(),
         },
     )
+    return {"model": org_model.get_org_model_summary(session.org_id)}
+
+
+@router.put("/offered")
+def put_offered(payload: dict, session: SessionClaims = Depends(require_admin)):
+    """Which of the key's models are in the chat menu: ``{"offered": [ids]}``,
+    the whole set. Only ids the key lists, at most ``MAX_OFFERED``; none is
+    allowed (the key stays connected, nobody can pick it)."""
+    config = get_connection_config(session.org_id, org_model.PROVIDER)
+    if not config:
+        raise HTTPException(status_code=404, detail="No company model is connected.")
+    raw = payload.get("offered")
+    if not isinstance(raw, list) or not all(isinstance(m, str) for m in raw):
+        raise HTTPException(status_code=400, detail="offered must be a list of model IDs.")
+    listed = config.get("models") or []
+    offered = list(dict.fromkeys(raw))
+    if any(m not in listed for m in offered):
+        raise HTTPException(status_code=400, detail="That model is not on this key's list.")
+    if len(offered) > org_model.MAX_OFFERED:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The chat menu holds at most {org_model.MAX_OFFERED} models. Turn some off first.",
+        )
+    set_connection_config(session.org_id, org_model.PROVIDER, {**config, "offered": offered})
     return {"model": org_model.get_org_model_summary(session.org_id)}
 
 
@@ -206,7 +230,7 @@ def checked_models(payload: dict, saved: org_model.OrgModel | None,
     return preset, api_key, models
 
 
-#: The admin's limits, in tokens (input and output together); 0 = no limit.
+#: The admin's limits on the company's key, in tokens (input and output together); 0 = no limit.
 LIMIT_FIELDS = ("person_tokens_per_minute", "person_tokens_per_day",
                 "company_tokens_per_minute", "company_tokens_per_day")
 #: Far above any real use, so a typo cannot overflow the column.
@@ -224,20 +248,15 @@ def token_limit(payload: dict, name: str) -> int:
 
 @router.get("/limits")
 def get_limits(session: SessionClaims = Depends(require_admin)):
-    """The company's AI limits: Handbook's defaults until the admin sets their own."""
-    from ..config.settings import RateLimitSettings
+    """The limits on the company's own key. Zeros when the admin has set none."""
     from ..security.ai_spend import org_limits
 
-    return {
-        "limits": dict(zip(LIMIT_FIELDS, org_limits(session.org_id))),
-        "defaults": dict(zip(LIMIT_FIELDS, RateLimitSettings.from_env().org_default_limits)),
-    }
+    return {"limits": dict(zip(LIMIT_FIELDS, org_limits(session.org_id)))}
 
 
 @router.put("/limits")
 def put_limits(payload: dict, session: SessionClaims = Depends(require_admin)):
-    """Save the company's AI limits. They narrow Handbook's own limits on
-    Handbook's key, and are the only limits on the company's key."""
+    """Save the limits on the company's own key. Handbook's model keeps its own."""
     from ..db.connection import get_connection
     from ..security.ai_spend import forget_org_limits, org_limits
 

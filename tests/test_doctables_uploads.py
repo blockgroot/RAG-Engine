@@ -172,7 +172,7 @@ def test_an_upload_is_offered_as_the_askers_file():
 
 
 def test_starters_come_from_the_files_own_headers():
-    from app.api.chat import upload_starters
+    from app.api.chat_starters import upload_starters
 
     ref = table_store.TableRef(
         id="t", name="s", row_count=3, truncated=False, notes=(),

@@ -1,6 +1,6 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 /**
  * Where Connect lands when the tool's keys are not set on this server.
  * Google and Slack use the company's own app (Sources); Notion, Linear and
@@ -10,8 +10,8 @@ import { PageLoader } from "@/components/PageLoader";
 import { Suspense, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
-import { CopyField } from "@/components/OwnAppSetup";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
+import { CopyField } from "@/components/admin/OwnAppSetup";
 
 type Guide = {
   name: string;

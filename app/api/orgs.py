@@ -121,11 +121,15 @@ def _ai_status(org_id: str, user_id: str) -> dict:
     from ..llm.routed import handbook_model_on
 
     handbook = handbook_model_on()
-    company = own = False
+    company = company_key = own = False
     try:
-        company = get_org_model_summary(org_id) is not None
+        summary = get_org_model_summary(org_id)
+        company_key = summary is not None
+        # Ready only with a model turned on: a saved key whose list starts all
+        # off (more than ALL_ON_UP_TO models) answers nothing yet.
+        company = bool(summary and summary["models"])
         own = own_in_use(org_id, user_id) is not None
     except Exception:  # noqa: BLE001 - a status line, never a failed page load
         logger.warning("Could not read which models are connected", exc_info=True)
     return {"ready": handbook or company or own, "handbook": handbook,
-            "company": company, "own": own}
+            "company": company, "company_key": company_key, "own": own}

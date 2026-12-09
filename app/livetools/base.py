@@ -18,6 +18,9 @@ LINEAR_COMMENTS = 5
 CANDIDATE_DOCUMENTS = 5
 #: A tool synced successfully more recently than this is not read live.
 FRESH_SECONDS = 15 * 60
+#: After a provider says "too many", that connection is not read live for this long:
+#: the stored copy answers, and the sync keeps the budget it shares with live reads.
+RATE_LIMIT_PAUSE_SECONDS = 60
 
 # Audit outcomes. Only NOT_ACCESSIBLE withholds the indexed copy; others fall back to it.
 OK = "ok"
@@ -100,7 +103,7 @@ class LiveRefresh:
     def sources(self) -> list[dict]:
         """``done.live_sources``: which connectors answered live, and when.
         ``document_id`` lets the chat show "live" only for a cited read
-        (``api.chat._shown_live``); it is dropped before the browser."""
+        (``api.chat_stream._shown_live``); it is dropped before the browser."""
         return [
             {"provider": r.provider, "fetched_at": r.fetched_at.isoformat(),
              "document_id": r.document_id}

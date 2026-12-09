@@ -15,5 +15,5 @@ def test_next_config_rewrites_api_to_the_backend():
 
 
 def test_frontend_defaults_to_same_origin_api_base():
-    text = (_REPO / "frontend" / "lib" / "api.ts").read_text()
+    text = (_REPO / "frontend" / "lib" / "api" / "client.ts").read_text()
     assert 'process.env.NEXT_PUBLIC_API_BASE_URL || "/api"' in text

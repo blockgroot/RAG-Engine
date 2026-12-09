@@ -1,6 +1,6 @@
 /* Session-lifetime cache for Ask's suggestion chips, keyed on scope alone:
  * the chips span every connected source. */
-export type CachedSuggestions = {
+type CachedSuggestions = {
   questions: string[];
   /** Deep mode's starters: whole-document questions. */
   deep: string[];

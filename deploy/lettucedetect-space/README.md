@@ -9,8 +9,7 @@ main repo.
 **Not free, and not enabled.** Hugging Face made CPU Spaces a paid plan, and
 Docker Spaces are paid. A free Gradio Space runs on ZeroGPU, which is the wrong
 hardware for this checker. The app in this folder is ready for a **paid private
-CPU Space**. Until that exists, `RAG_AUDIT_ENABLED` stays off. Product status:
-`docs/handbook/PRODUCT_STATUS.md` (answer fact-checker).
+CPU Space**. Until that exists, `RAG_AUDIT_ENABLED` stays off.
 
 `app.py` starts the checker on port 7860.
 

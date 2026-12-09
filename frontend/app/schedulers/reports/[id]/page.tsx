@@ -1,10 +1,11 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { AnswerText } from "@/components/AnswerText";
-import { AppShell } from "@/components/AppShell";
+import { useRouter } from "next/navigation";
+import { AnswerText } from "@/components/chat/AnswerText";
+import { AppShell } from "@/components/shell/AppShell";
 import { useMe } from "@/lib/useMe";
 import { api, ReportDetail } from "@/lib/api";
 
@@ -87,12 +88,58 @@ function tidyItem(item: { summary: string; meta?: string | null }) {
 
 const ITEMS_SHOWN = 6;
 
+type Run = { id: string; created_at: string };
+
+/** "26 Nov 2026": a run's date in the list. */
+function runLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Previous / a date list of every run / Next. The list is a native select:
+ *  it scrolls and works by keyboard on its own. Hidden for a schedule's only run. */
+function RunNav({ id, runs, truncated }: { id: string; runs: Run[]; truncated: boolean }) {
+  const router = useRouter();
+  const at = runs.findIndex((r) => r.id === id);
+  if (runs.length < 2 || at < 0) return null;
+  const older = runs[at + 1];
+  const newer = runs[at - 1];
+  return (
+    <nav className="report-runs" aria-label="Other runs of this report">
+      {older ? (
+        <Link href={`/schedulers/reports/${older.id}`}>← Previous</Link>
+      ) : (
+        <span aria-disabled>← Previous</span>
+      )}
+      <select
+        className="input"
+        aria-label="Go to another run"
+        value={id}
+        onChange={(e) => router.push(`/schedulers/reports/${e.target.value}`)}
+      >
+        {runs.map((r, i) => (
+          <option key={r.id} value={r.id}>
+            {runLabel(r.created_at)}
+            {i === 0 ? " (latest)" : ""}
+          </option>
+        ))}
+        {truncated && <option disabled>Older runs not listed</option>}
+      </select>
+      {newer ? (
+        <Link href={`/schedulers/reports/${newer.id}`}>Next →</Link>
+      ) : (
+        <span aria-disabled>Next →</span>
+      )}
+    </nav>
+  );
+}
+
 export default function ReportPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { me, loading } = useMe();
   const [report, setReport] = useState<ReportDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [allItems, setAllItems] = useState(false);
+  const [runs, setRuns] = useState<{ runs: Run[]; truncated: boolean }>({ runs: [], truncated: false });
 
   useEffect(() => {
     if (!me) return;
@@ -104,6 +151,12 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
         // to learn from the difference, so the copy does not speculate.
         setError("That report could not be found. It may have been deleted.")
       );
+  }, [me, id]);
+
+  // Apart from the report: a failure here only hides the bar.
+  useEffect(() => {
+    if (!me) return;
+    api.listReportRuns(id).then(setRuns).catch(() => setRuns({ runs: [], truncated: false }));
   }, [me, id]);
 
   if (loading || !me) {
@@ -172,6 +225,7 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
                 <span className="studio-chip">Quiet period</span>
               )}
             </div>
+            <RunNav id={id} runs={runs.runs} truncated={runs.truncated} />
           </div>
         </header>
 

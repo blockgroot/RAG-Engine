@@ -30,6 +30,20 @@ class Attachment:
     injection_score: float | None = None
 
 
+UPLOADS_OFF_MESSAGE = (
+    "File uploads aren't set up yet. Ask your admin to add Cloudinary to upload files."
+)
+
+
+class UploadsNotConfigured(AttachmentStorageError):
+    """No object store: uploads are off rather than kept in Postgres."""
+
+
+def uploads_enabled() -> bool:
+    """Whether a member may upload: only with an object store configured."""
+    return blobstore.configured()
+
+
 def save_attachment(
     *,
     org_id: str,
@@ -47,38 +61,17 @@ def save_attachment(
     Insert the row (it mints the key), upload, then stamp the key. A failed
     upload deletes the row and raises, or it would read as an empty file.
     ``data`` (original bytes) is optional; without it only the download is
-    missing. With no object store, the text goes in ``content``.
+    missing. With no object store it refuses: uploads need Cloudinary.
     """
     if not blobstore.configured():
-        with get_connection() as conn:
-            row = conn.execute(
-                "INSERT INTO conversation_attachments "
-                "(conversation_id, org_id, user_id, filename, content_type, "
-                " content, char_count, truncated, injection_score) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                "RETURNING id::text",
-                (
-                    conversation_id,
-                    org_id,
-                    user_id,
-                    filename,
-                    content_type,
-                    content,
-                    len(content),
-                    truncated,
-                    injection_score,
-                ),
-            ).fetchone()
-        return Attachment(
-            row[0], filename, len(content), truncated, injection_score=injection_score
-        )
+        raise UploadsNotConfigured(UPLOADS_OFF_MESSAGE)
 
     with get_connection() as conn:
         row = conn.execute(
             "INSERT INTO conversation_attachments "
             "(conversation_id, org_id, user_id, filename, content_type, "
-            " content, char_count, truncated, injection_score) "
-            "VALUES (%s, %s, %s, %s, %s, NULL, %s, %s, %s) "
+            " char_count, truncated, injection_score) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
             "RETURNING id::text",
             (
                 conversation_id,
@@ -106,9 +99,14 @@ def save_attachment(
                 (attachment_id, attachment_id),
             )
     except AttachmentStorageError:
-        # Roll back the row and any half-written pair, or it is an orphan.
-        blobstore.delete_object(blobstore.plaintext_key(attachment_id))
-        blobstore.delete_object(attachment_id)
+        # Roll back the row and any half-written pair, or it is an orphan. Queued
+        # first: the row may not carry its key yet, so its trigger cannot.
+        with get_connection() as conn:
+            conn.execute(
+                "INSERT INTO storage_deletions (storage_key) VALUES (%s) "
+                "ON CONFLICT (storage_key) DO NOTHING", (attachment_id,),
+            )
+        _drop_objects([attachment_id])
         with get_connection() as conn:
             conn.execute(
                 "DELETE FROM conversation_attachments WHERE id = %s",
@@ -142,13 +140,12 @@ def load_attachment_texts(
 ) -> list[Attachment]:
     """The attachments with their text, oldest first, for the prompt.
 
-    Text from the cached plaintext asset, else the `content` column, else the
-    original bytes re-extracted. A file with none is omitted, never sent
+    Text from the cached plaintext asset, else the original bytes re-extracted. A file with none is omitted, never sent
     empty (the model would answer "it says nothing").
     """
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT id::text, filename, char_count, truncated, content, storage_key, "
+            "SELECT id::text, filename, char_count, truncated, storage_key, "
             "injection_score "
             "FROM conversation_attachments "
             "WHERE conversation_id = %s AND org_id = %s AND user_id = %s "
@@ -157,8 +154,8 @@ def load_attachment_texts(
         ).fetchall()
 
     loaded: list[Attachment] = []
-    for attachment_id, filename, char_count, truncated, content, storage_key, score in rows:
-        text = _resolve_text(attachment_id, filename, content, storage_key)
+    for attachment_id, filename, char_count, truncated, storage_key, score in rows:
+        text = _resolve_text(attachment_id, filename, storage_key)
         if text:
             loaded.append(
                 Attachment(attachment_id, filename, char_count, truncated, text, score)
@@ -167,7 +164,7 @@ def load_attachment_texts(
 
 
 def _resolve_text(
-    attachment_id: str, filename: str, content: str | None, storage_key: str | None
+    attachment_id: str, filename: str, storage_key: str | None
 ) -> str | None:
     """Text for one attachment, or None when nothing could be recovered."""
     if storage_key:
@@ -179,9 +176,6 @@ def _resolve_text(
                 attachment_id,
                 exc_info=True,
             )
-
-    if content:
-        return content
 
     if storage_key:
         # Last resort: re-parse the original. Expensive, which is exactly why
@@ -254,15 +248,80 @@ def drop_stored(key: str | None) -> None:
     _drop_objects([key])
 
 
+def _remove_pair(key: str) -> bool:
+    """Delete an upload's original and its plaintext companion; True once both are gone."""
+    text_gone = blobstore.remove_object(blobstore.plaintext_key(key))
+    original_gone = blobstore.remove_object(key)
+    return text_gone and original_gone
+
+
 def _drop_objects(keys: list[str | None]) -> None:
-    """Best-effort removal of the stored pair for each key, after the row
-    delete. Never raises; a leaked asset shows in a prefix listing.
+    """Remove the stored pair for each key now, after the row delete. Never raises.
+
+    The delete's trigger already queued each key in ``storage_deletions``; a key
+    removed here leaves the queue, one that failed stays for upkeep's retry.
     """
-    for key in keys:
-        if not key:
-            continue
-        blobstore.delete_object(blobstore.plaintext_key(key))
-        blobstore.delete_object(key)
+    gone = [key for key in keys if key and _remove_pair(key)]
+    if not gone:
+        return
+    try:
+        with get_connection() as conn:
+            conn.execute(
+                "DELETE FROM storage_deletions WHERE storage_key = ANY(%s)", (gone,)
+            )
+    except Exception:  # noqa: BLE001 - upkeep finds them gone ("not found") later
+        logger.warning("Could not clear %s removed upload(s) from the queue", len(gone),
+                       exc_info=True)
+
+
+#: Tries per queued file before it is left for a person (a count in the logs).
+MAX_STORAGE_DELETE_ATTEMPTS = 10
+
+
+def drain_storage_deletions(limit: int = 100) -> int:
+    """Delete queued stored files whose rows are gone; returns how many went.
+
+    Claimed first (attempts + 1, ``SKIP LOCKED``, a CTE so ``limit`` bounds it),
+    then deleted outside the transaction, so no row lock is held over the
+    network. A failure stays queued with its error, up to
+    ``MAX_STORAGE_DELETE_ATTEMPTS``.
+    """
+    if not blobstore.configured():
+        return 0
+    with get_connection() as conn:
+        keys = [k for (k,) in conn.execute(
+            """
+            WITH due AS (
+                SELECT storage_key FROM storage_deletions
+                 WHERE attempts < %s
+                 ORDER BY created_at
+                 LIMIT %s
+                 FOR UPDATE SKIP LOCKED
+            )
+            UPDATE storage_deletions d SET attempts = d.attempts + 1
+              FROM due WHERE d.storage_key = due.storage_key
+            RETURNING d.storage_key
+            """,
+            (MAX_STORAGE_DELETE_ATTEMPTS, limit),
+        ).fetchall()]
+    gone = [key for key in keys if _remove_pair(key)]
+    failed = sorted(set(keys) - set(gone))
+    with get_connection() as conn:
+        if gone:
+            conn.execute("DELETE FROM storage_deletions WHERE storage_key = ANY(%s)", (gone,))
+        if failed:
+            conn.execute(
+                "UPDATE storage_deletions SET last_error = 'object store did not confirm' "
+                "WHERE storage_key = ANY(%s)", (failed,),
+            )
+        stuck = conn.execute(
+            "SELECT count(*) FROM storage_deletions WHERE attempts >= %s",
+            (MAX_STORAGE_DELETE_ATTEMPTS,),
+        ).fetchone()[0]
+    if stuck:
+        logger.error("%s stored upload(s) could not be deleted after %s tries "
+                     "(storage_deletions)", stuck, MAX_STORAGE_DELETE_ATTEMPTS)
+    return len(gone)
 
 
 #: How long an attachment lives. Generous: expiring early costs a re-upload.
@@ -303,21 +362,3 @@ def purge_expired_attachments(
     # Nothing else would ever reclaim these assets.
     _drop_objects([r[0] for r in rows])
     return len(rows)
-
-
-def list_orphan_objects() -> list[str]:
-    """Stored keys with no row pointing at them. Reports, never deletes.
-
-    Another deployment sharing the folder would look orphaned too; each
-    environment needs its own `CLOUDINARY_FOLDER`.
-    """
-    known: set[str] = set()
-    with get_connection() as conn:
-        for (key,) in conn.execute(
-            "SELECT storage_key FROM conversation_attachments "
-            "WHERE storage_key IS NOT NULL"
-        ).fetchall():
-            known.add(key)
-            known.add(blobstore.plaintext_key(key))
-
-    return sorted(key for key in blobstore.list_keys() if key not in known)

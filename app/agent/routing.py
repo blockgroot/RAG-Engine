@@ -169,6 +169,24 @@ def _connected_providers(org_id: str, workspace_id: str | None) -> set[str]:
     return {r[0] for r in rows}
 
 
+def _needs_reconnect(org_id: str, workspace_id: str | None, provider: str) -> bool:
+    """Whether this scope has ``provider`` connected but flagged for reconnect.
+    Never raises: routing must never fail a question."""
+    from ..db.connection import get_connection
+
+    try:
+        with get_connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM oauth_connections WHERE org_id = %s "
+                "AND workspace_id IS NOT DISTINCT FROM %s AND provider = %s "
+                "AND needs_reauth = true",
+                (org_id, workspace_id, provider),
+            ).fetchone()
+    except Exception:  # noqa: BLE001
+        return False
+    return row is not None
+
+
 def _repo_named_in(question: str, repos) -> str | None:
     """The authorized repo this question names, if any.
 
@@ -202,7 +220,7 @@ def _named_repo(question: str, org_id: str, workspace_id: str | None) -> str | N
     return _repo_named_in(question, config.get("repos"))
 
 
-#: ``probe_best_scope`` found nothing indexed. Distinct because ``None`` is
+#: Scope probing found nothing indexed. Distinct because ``None`` is
 #: org-wide.
 _NO_MATCH = object()
 
@@ -381,14 +399,6 @@ def choose_scope(
         return code
 
     return best[0] if best is not None else _NO_MATCH
-
-
-def probe_best_scope(
-    question: str, org_id: str, workspace_ids: list[str | None]
-) -> str | None | object:
-    """The best-scoring scope, or ``_NO_MATCH``. Score-free wrapper."""
-    best = _probe_scope_best(question, org_id, workspace_ids)
-    return _NO_MATCH if best is None else best[0]
 
 
 def _probe_scope_best(
@@ -607,6 +617,7 @@ def _try_question_route(
     chart_from_words: bool = False,
     viewer=None,
     context: str | None = None,
+    reshape: bool = False,
 ) -> RoutingDecision | None:
     """Ask's small check: a live code question, and the live-data verdict.
 
@@ -622,7 +633,8 @@ def _try_question_route(
     names_sheet = (_ROUTING_POOL.submit(_names_a_sheet, checked, org_id, workspace_id, viewer)
                    if tables_on else None)
     try:
-        intent = classify_route(checked, github="github" in connected, table=tables_on)
+        intent = classify_route(checked, github="github" in connected, table=tables_on,
+                                reshape=reshape)
     except Exception:  # noqa: BLE001
         logger.warning("Agent routing: question check failed", exc_info=True)
         return None
@@ -631,8 +643,15 @@ def _try_question_route(
     if chart_out is not None:
         chart_out.append(getattr(intent, "chart_ask", None))
     ask = getattr(intent, "chart_ask", None)
-    if chart_from_words and ask in ("visual", "count"):
-        # Slack has no toggle: a chart or count ask IS Chart mode there.
+    if getattr(intent, "reshape", False) and ask != "visual":
+        # Only the form of the last answer changes: the caller rewrites it, after
+        # re-checking its sources, instead of searching again.
+        return RoutingDecision(WORKSPACE_KEY if workspace_id is not None else POLICY_KEY,
+                               "reshape")
+    if chart_from_words and ask == "visual":
+        # Slack has no toggle: an ask to SEE a chart is Chart mode there. A count
+        # follows the web's rule below (charted only when narrowed): "count" as
+        # Chart mode drew a chart for "how much is the referral bonus?".
         return _chart_mode_route(question, connected, org_id, workspace_id, viewer)
     if ask == "visual":
         # A chart ask in web chat is pointed at Chart mode, not answered in words.
@@ -1183,6 +1202,7 @@ def choose_agent(
     uploads=None,
     user_id: str | None = None,
     channel_tag: str | None = None,
+    allow_reshape: bool = False,
 ) -> RoutingDecision:
     """Which agent answers, plus the question check's live-data verdict.
 
@@ -1197,6 +1217,7 @@ def choose_agent(
         context=context, graph_plan=graph_plan, live_out=live, viewer=viewer,
         chart_mode=chart_mode, chart_out=chart, chart_from_words=chart_from_words,
         uploads=uploads, user_id=user_id, channel_tag=channel_tag,
+        allow_reshape=allow_reshape,
     )
     return replace(decision, needs_live=live[0] if live else None,
                    chart_ask=chart[0] if chart else None)
@@ -1218,8 +1239,12 @@ def _choose_agent(
     uploads=None,
     user_id: str | None = None,
     channel_tag: str | None = None,
+    allow_reshape: bool = False,
 ) -> RoutingDecision:
     """Decide which agent answers ``question``. Never raises.
+
+    ``allow_reshape`` (web chat, after an earlier turn) lets the question check
+    say the question only reshapes the last answer (reason ``reshape``).
 
     ``context`` is the previous question: when no source clearly wins on the
     question alone, it is re-probed with the turn it follows (a new topic has
@@ -1277,7 +1302,7 @@ def _choose_agent(
     classified = _try_question_route(
         question, connected, org_id, workspace_id, live_out=live_out,
         chart_out=chart_out, chart_from_words=chart_from_words, viewer=viewer,
-        context=context,
+        context=context, reshape=allow_reshape and context is not None,
     )
     if classified is not None:
         return classified
@@ -1287,6 +1312,12 @@ def _choose_agent(
         if named:
             logger.info("Agent routing: %r names repo %s", question[:60], named)
             return RoutingDecision("github", "repo-named")
+    elif _needs_reconnect(org_id, workspace_id, "github") and _named_repo(
+            question, org_id, workspace_id):
+        # A broken connection is left out of `connected`, so a question naming one
+        # of its repos went to Notion or Drive and was refused as "not found". The
+        # GitHub agent says it needs reconnecting instead.
+        return RoutingDecision("github", "repo-named-reconnect")
 
     if len(embedded) == 1 and "github" not in connected:
         return RoutingDecision(next(iter(embedded)), "only-source")

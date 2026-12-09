@@ -166,7 +166,7 @@ class PgVectorStore(VectorStore):
                 LEFT JOIN documents d ON d.id = c.document_id
                 WHERE c.org_id = %s::uuid
                   AND c.workspace_id IS NOT DISTINCT FROM %s::uuid
-                  AND (%s::text IS NULL OR d.source_provider = %s::text)
+                  AND (%s::text IS NULL OR d.source_provider IN (%s::text, 'handbook'))
                   AND (%s::timestamptz IS NULL OR d.source_last_modified >= %s::timestamptz)
                   AND (%s::timestamptz IS NULL OR d.source_last_modified <= %s::timestamptz)
                   AND (%s::text[] IS NULL OR d.tags && %s::text[])
@@ -265,7 +265,7 @@ class PgVectorStore(VectorStore):
                     WHERE c.org_id = %s::uuid
                       AND c.workspace_id IS NOT DISTINCT FROM %s::uuid
                       AND c.content_tsv @@ {_ANY_WORD}
-                      AND (%s::text IS NULL OR fd.source_provider = %s::text)
+                      AND (%s::text IS NULL OR fd.source_provider IN (%s::text, 'handbook'))
                       AND (%s::timestamptz IS NULL OR fd.source_last_modified >= %s::timestamptz)
                       AND (%s::timestamptz IS NULL OR fd.source_last_modified <= %s::timestamptz)
                       AND (%s::text[] IS NULL OR fd.tags && %s::text[])
@@ -335,10 +335,13 @@ class PgVectorStore(VectorStore):
         *,
         workspace_id: str | None = None,
         viewer: Viewer | None = None,
+        unchanged_since: datetime | None = None,
     ) -> list[RetrievedChunk]:
         if not positions:
             return []
         viewer_sql, viewer_params = _viewer_clause(viewer)
+        since_sql = "AND c.created_at <= %s" if unchanged_since is not None else ""
+        since_params = [unchanged_since] if unchanged_since is not None else []
         with get_connection(self._settings, org_id=org_id) as conn:
             rows = conn.execute(
                 f"""
@@ -350,6 +353,7 @@ class PgVectorStore(VectorStore):
                   AND c.workspace_id IS NOT DISTINCT FROM %s::uuid
                   AND (c.document_id, c.chunk_index) IN (
                       SELECT * FROM unnest(%s::uuid[], %s::int[]))
+                  {since_sql}
                   {viewer_sql.lstrip()}
                 """,
                 (
@@ -357,6 +361,7 @@ class PgVectorStore(VectorStore):
                     workspace_id,
                     [doc for doc, _ in positions],
                     [idx for _, idx in positions],
+                    *since_params,
                     *viewer_params,
                 ),
             ).fetchall()
@@ -451,7 +456,7 @@ class PgVectorStore(VectorStore):
                 JOIN documents d ON d.id = c.document_id
                 WHERE c.org_id = %s::uuid
                   AND c.workspace_id IS NOT DISTINCT FROM %s::uuid
-                  AND (%s::text IS NULL OR d.source_provider = %s::text)
+                  AND (%s::text IS NULL OR d.source_provider IN (%s::text, 'handbook'))
                   AND (%s::text[] IS NULL OR d.tags && %s::text[])
                   AND NOT {visibility_predicate("d")}
                   AND 1 - (c.embedding <=> %s) >= %s

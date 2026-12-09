@@ -189,50 +189,50 @@ def test_first_fact_at_reports_when_measurement_began(org):
 
 
 # ---------------------------------------------------------------------------
-# The suppression floor. Not a display nicety -- it is what makes an anonymous
-# survey anonymous, so it lives in SQL where no call site can skip it.
+# The suppression floor. Not a display nicety -- it is what keeps a small group
+# anonymous, so it lives in SQL where no call site can skip it.
 # ---------------------------------------------------------------------------
 
 
 def _sentiment(org_id, *, theme, label, n):
     for _ in range(n):
-        _fact(org_id, provider="forms", kind="sentiment", subject=theme,
+        _fact(org_id, provider="survey", kind="survey", subject=theme,
               external_id=uuid.uuid4().hex)
         with get_connection() as conn:
             conn.execute(
                 "UPDATE activity_facts SET state = %s "
-                " WHERE org_id = %s AND state IS NULL AND provider = 'forms'",
+                " WHERE org_id = %s AND state IS NULL AND provider = 'survey'",
                 (label, org_id),
             )
             conn.commit()
 
 
-def test_a_group_below_the_floor_never_leaves_the_database(org):
+def test_a_group_below_the_floor_never_leaves_the_database(org, protected_metric):
     """On a six-person team, "3 of 4 responses in Engineering are negative"
     identifies people. Anyone who knows the team can work out which."""
     _sentiment(org, theme="Engineering", label="negative", n=4)
 
-    rows = store.run_metric("sentiment_by_theme", org_id=org, workspace_id=None,
+    rows = store.run_metric(protected_metric.key, org_id=org, workspace_id=None,
                             period="month", days=365, group_by="subject")
     assert rows == [], "four responses must be suppressed, not rounded"
 
 
-def test_a_group_at_the_floor_is_shown(org):
+def test_a_group_at_the_floor_is_shown(org, protected_metric):
     """The floor is >=, not >. Five is the conventional reporting minimum, and
     an off-by-one here silently hides real data."""
     _sentiment(org, theme="Engineering", label="positive", n=5)
 
-    rows = store.run_metric("sentiment_by_theme", org_id=org, workspace_id=None,
+    rows = store.run_metric(protected_metric.key, org_id=org, workspace_id=None,
                             period="month", days=365, group_by="subject")
     assert sum(r.value for r in rows) == 5
 
 
-def test_the_floor_applies_per_group_not_to_the_total(org):
+def test_the_floor_applies_per_group_not_to_the_total(org, protected_metric):
     """The whole point: a big theme must not carry a small one over the line."""
     _sentiment(org, theme="Engineering", label="positive", n=6)
     _sentiment(org, theme="Design", label="negative", n=2)
 
-    rows = store.run_metric("sentiment_by_theme", org_id=org, workspace_id=None,
+    rows = store.run_metric(protected_metric.key, org_id=org, workspace_id=None,
                             period="month", days=365, group_by="subject")
     assert {r.group for r in rows} == {"Engineering"}
 
@@ -334,10 +334,11 @@ def test_day_is_a_period(org):
     """Four commits on two days were ONE bucket at week AND at month, which
     draws as a flat line and reads as "nothing recorded" -- the shape was the
     bucket's fault, not the data's."""
-    now = datetime.now(timezone.utc)
-    for offset in (1, 1, 1, 2):
+    # Mid last month: "1 and 2 days ago" straddled a month boundary on the 1st-2nd.
+    anchor = datetime.now(timezone.utc).replace(day=1) - timedelta(days=14)
+    for offset in (0, 0, 0, 1):
         _fact(org, provider="slack", kind="doc_changed",
-              subject="#general", when=now - timedelta(days=offset))
+              subject="#general", when=anchor - timedelta(days=offset))
 
     monthly = store.run_metric("slack_threads", org_id=org, workspace_id=None,
                                period="month", days=90)

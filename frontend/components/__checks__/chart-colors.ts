@@ -6,7 +6,7 @@
  * excluded from tsconfig. Imports the REAL implementation; exits non-zero on
  * failure.
  */
-import { cappedCategories, categoryColors, pick } from "../chartColors.ts";
+import { cappedCategories, categoryColors, pick } from "../charts/chartColors.ts";
 
 const CASES: Record<string, string[]> = {
   "Linear states": ["Backlog", "Canceled", "Done", "In Progress", "Todo"],

@@ -152,10 +152,15 @@ class RequestBudgetSettings:
 
     deadline_seconds: float = 45.0
     min_stage_seconds: float = 3.0
+    #: Model requests one question may make, all stages together (routing probes,
+    #: sub-questions, retries, audit). Each stage is bounded alone; nothing bounded
+    #: the sum. A ceiling far above a normal question's, so it only stops a loop.
+    max_model_calls: int = 40
 
     @classmethod
     def from_env(cls) -> "RequestBudgetSettings":
         return cls(
+            max_model_calls=int(os.getenv("REQUEST_MAX_MODEL_CALLS") or cls.max_model_calls),
             deadline_seconds=float(
                 os.getenv("REQUEST_DEADLINE_SECONDS") or cls.deadline_seconds
             ),
@@ -176,7 +181,7 @@ class RateLimitSettings:
     enabled: bool = True
     redis_url: str | None = None
     # Token buckets: BURST at once, refilled at PER_MINUTE. A question (chat,
-    # Agent, charts, scheduler setup, Slack) costs the model.
+    # Agent, charts, Slack) costs the model.
     questions_per_minute: float = 10.0
     question_burst: int = 5
     # The company's bucket is sized by its members, so one large company cannot
@@ -187,6 +192,8 @@ class RateLimitSettings:
     # in together, not for sweeping an address book.
     emails_per_minute: float = 20.0
     email_burst: int = 10
+    # Ask a friend: notes and answer suggestions a person may make a day.
+    ask_friend_per_day: int = 20
     # Every API call, per person (per IP when signed out). Loose on purpose: a
     # page load sends many calls at once, and this exists only to stop scripts.
     requests_per_minute: float = 120.0
@@ -207,11 +214,6 @@ class RateLimitSettings:
     ai_prices: tuple[tuple[str, float, float], ...] = ()
     # (model id, person in, person out, company in, company out) tokens a minute.
     ai_token_limits: tuple[tuple[str, int, int, int, int], ...] = ()
-    # A company's limits until its admin sets its own (Admin > Model), in tokens,
-    # input and output together: person a minute, person a day, company a
-    # minute, company a day. A minute matches AI_TOKEN_LIMITS (60k + 8k, 400k +
-    # 40k); a day is about what the dollar defaults buy on Haiku.
-    org_default_limits: tuple[int, int, int, int] = (68_000, 4_000_000, 440_000, 30_000_000)
 
     @classmethod
     def from_env(cls) -> "RateLimitSettings":
@@ -250,6 +252,9 @@ class RateLimitSettings:
             email_burst=_env_positive_int(
                 "RATE_LIMIT_EMAIL_BURST", cls.email_burst
             ),
+            ask_friend_per_day=_env_positive_int(
+                "RATE_LIMIT_ASK_FRIEND_PER_DAY", cls.ask_friend_per_day
+            ),
             requests_per_minute=rate(
                 "RATE_LIMIT_REQUESTS_PER_MINUTE", cls.requests_per_minute
             ),
@@ -276,28 +281,7 @@ class RateLimitSettings:
             ai_token_limits=_parse_ai_token_limits(
                 os.getenv("AI_TOKEN_LIMITS") or DEFAULT_AI_TOKEN_LIMITS
             ),
-            org_default_limits=_parse_org_default_limits(
-                os.getenv("AI_ORG_DEFAULT_LIMITS"), cls.org_default_limits
-            ),
         )
-
-
-def _parse_org_default_limits(
-    raw: str | None, default: tuple[int, int, int, int]
-) -> tuple[int, int, int, int]:
-    """``person_minute:person_day:company_minute:company_day`` tokens; 0 = none.
-    Malformed is logged and the built-in defaults kept, never guessed."""
-    if not raw:
-        return default
-    try:
-        values = tuple(int(v) for v in raw.split(":"))
-        if len(values) == 4 and all(v >= 0 for v in values):
-            return values  # type: ignore[return-value]
-    except ValueError:
-        pass
-    logging.getLogger(__name__).warning(
-        "AI_ORG_DEFAULT_LIMITS: ignoring %r (want person_minute:person_day:company_minute:company_day)", raw)
-    return default
 
 
 def _parse_ai_prices(raw: str) -> tuple[tuple[str, float, float], ...]:

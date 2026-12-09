@@ -4,7 +4,7 @@
   This file IS sent to the model. app/security/untrusted.py reads it once at
   startup and places its text (everything outside this comment) in EVERY
   prompt that carries outside text: retrieved documents, web results, GitHub
-  evidence, Slack threads, survey responses, scheduler activity. The model
+  evidence, Slack threads, scheduler activity. The model
   cannot open files itself; the code delivers it.
 
   Edit the rules here, in plain words. Keep them general about the marker name

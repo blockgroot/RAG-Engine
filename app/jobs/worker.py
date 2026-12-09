@@ -13,7 +13,7 @@ from ..auth.credentials import (
     mark_needs_reauth,
 )
 from ..config.settings import ContextualSettings, IngestWorkerSettings, env_bool
-from ..core.exceptions import OAuthReauthRequiredError
+from ..core.exceptions import OAuthReauthRequiredError, RunCancelled
 from ..ingestion.pipeline import enrich_source_contextual, ingest_source
 from ..insights.facts import DOCUMENT_PROVIDERS, backfill_all_document_facts, record_document_facts
 from ..sources import build_source_adapter
@@ -75,19 +75,6 @@ def _record_insight_facts(
         except Exception:  # noqa: BLE001 - breadth is the point, see docstring
             logger.warning(
                 "insights: could not record %s facts for org %s", provider, org_id,
-                exc_info=True,
-            )
-
-    if provider == "google":
-        # Form responses are never indexed: classified to a sentiment label,
-        # text discarded.
-        try:
-            from ..insights.facts import record_form_facts_if_enabled
-
-            record_form_facts_if_enabled(org_id, workspace_id=workspace_id)
-        except Exception:  # noqa: BLE001
-            logger.warning(
-                "insights: could not classify form responses for org %s", org_id,
                 exc_info=True,
             )
 
@@ -159,6 +146,13 @@ def run_once() -> queue.IngestionJob | None:
     if job is None:
         return None
 
+    with queue.alive(job.id):
+        _run_job(job)
+    return queue.get_job(job.org_id, job.id)
+
+
+def _run_job(job: queue.IngestionJob) -> None:
+    """One claimed job, start to recorded outcome; never raises."""
     provider = None
     try:
         provider = queue.get_connection_provider(job.connection_id, job.org_id)
@@ -167,10 +161,13 @@ def run_once() -> queue.IngestionJob | None:
         adapter = build_source_adapter(provider, token=token, config=config)
 
         def report(phase: str, processed: int, total: int) -> None:
-            """Persist live progress for polling clients."""
-            queue.update_progress(
+            """Persist live progress for polling clients; stop if reaped."""
+            if not queue.update_progress(
                 job.id, phase=phase, processed=processed, total=total
-            )
+            ):
+                # Failed by the reaper while still working: carrying on ran a
+                # second sync of this connection beside the next job.
+                raise RunCancelled(f"Job {job.id} is no longer running; stopped.")
 
         if provider == "slack":
             # Every sync: a rename is invisible to change detection.
@@ -233,8 +230,6 @@ def run_once() -> queue.IngestionJob | None:
                     "Could not mark needs_reauth for job %s", job.id, exc_info=True
                 )
         queue.mark_failed(job.id, str(exc))
-
-    return queue.get_job(job.org_id, job.id)
 
 
 def run_maintenance() -> None:
@@ -302,12 +297,10 @@ def run_facts_tick() -> int:
 def run_upkeep() -> dict[str, int]:
     """The background work that must not wait for an outside cron.
 
-    Run by ``run_external_tick`` (the cron, and the separate worker) and by the
-    worker inside the API about hourly while the server is awake
-    (``app/api/main.py``): on a free host that sleeps when idle there is no
-    cron, and without this a sleeping-and-waking server never polled, let
-    Drive's push channels lapse, and kept chats past their retention. Each
-    step is bounded and never raises.
+    Run by ``run_external_tick`` (the separate worker) and by the worker inside
+    the API about hourly (``app/api/main.py``): without it nothing polled, let
+    Drive's push channels lapse, or kept chats past their retention. Each step
+    is bounded and never raises.
     """
     synced = run_sync_tick()
     facts = run_facts_tick()
@@ -329,6 +322,15 @@ def run_upkeep() -> dict[str, int]:
         attachments_purged = purge_expired_attachments()
     except Exception:  # noqa: BLE001
         logger.exception("Upkeep: attachment purge failed")
+
+    # Stored files whose rows are gone (every delete queues them by trigger;
+    # a failed removal is retried here, never lost).
+    try:
+        from ..attachments.store import drain_storage_deletions
+
+        drain_storage_deletions()
+    except Exception:  # noqa: BLE001
+        logger.exception("Upkeep: stored-file deletion failed")
 
     # Retention: removes whole chats (attachments and turns cascade).
     conversations_purged = 0
@@ -365,7 +367,27 @@ def run_upkeep() -> dict[str, int]:
     except Exception:  # noqa: BLE001 - a longer table, never a failed pass
         logger.exception("Upkeep: Slack event receipt purge failed")
 
+    # Agent cards: lapsed proposals say "expired"; a write whose process died
+    # says "unknown" (never retried) instead of "Sending…" for good.
+    try:
+        from ..actions import store as action_store
+
+        action_store.expire_stale()
+        action_store.settle_abandoned()
+    except Exception:  # noqa: BLE001
+        logger.exception("Upkeep: action expiry failed")
+
+    # Expired tokens, old drafts, sync jobs, reports and questions (jobs/retention.py).
+    rows_expired = 0
+    try:
+        from .retention import purge_expired as purge_old_rows
+
+        rows_expired = sum(purge_old_rows().values())
+    except Exception:  # noqa: BLE001
+        logger.exception("Upkeep: retention purge failed")
+
     return {
+        "rows_expired": rows_expired,
         "syncs_queued": synced,
         "facts_recorded": facts,
         "drive_watches_opened": drive_watches,
@@ -376,11 +398,10 @@ def run_upkeep() -> dict[str, int]:
 
 
 def run_external_tick() -> dict[str, int]:
-    """One externally-driven pass: reap, upkeep, backfills, run schedulers.
+    """One background pass: reap, upkeep, backfills, run schedulers.
 
-    ``POST /internal/tick`` from an outside cron both wakes a host that sleeps
-    without inbound traffic and does the work. ``run_maintenance`` is hourly
-    and not run here. Returns per-step counts.
+    Called by the worker loop every ``tick_interval``. ``run_maintenance`` is
+    hourly and not run here. Returns per-step counts.
     """
     from ..config.settings import SchedulerSettings
 
@@ -389,6 +410,7 @@ def run_external_tick() -> dict[str, int]:
         reaped = queue.reap_stuck()
     except Exception:  # noqa: BLE001
         logger.exception("External tick: reap failed")
+    run_slack_replay()
 
     upkeep = run_upkeep()
 
@@ -420,6 +442,21 @@ def run_external_tick() -> dict[str, int]:
     }
 
 
+def run_slack_replay() -> int:
+    """Re-answer Slack questions lost when their process died. Never raises.
+
+    Run with every reap (about a minute), not hourly upkeep: a lost question is
+    re-answered while the asker still waits for it.
+    """
+    try:
+        from ..api.slack_events import replay_lost_questions
+
+        return replay_lost_questions()
+    except Exception:  # noqa: BLE001 - must never break the shared worker loop
+        logger.exception("Slack question replay failed")
+        return 0
+
+
 def run_scheduler_tick(settings=None) -> int:
     """Run any due activity schedulers. Never raises: a scheduler failure
     must not abort the ingestion loop it shares. Returns how many ran.
@@ -447,8 +484,8 @@ def run_forever(
     """Poll for queued jobs forever, with interleaved timers for reaping,
     pushes, maintenance, syncs and schedulers (same as the in-API worker).
 
-    Also runs ``run_external_tick``: a self-hosted install has no cron
-    calling ``/internal/tick``. Each step is safe to repeat.
+    Also runs ``run_external_tick`` every ``tick_interval``. Each step is safe
+    to repeat.
     """
     import time
 
@@ -487,6 +524,7 @@ def run_forever(
             last_tick = now
         if now - last_reap >= reap_interval:
             queue.reap_stuck()
+            run_slack_replay()
             last_reap = now
         if now - last_push >= PUSH_CHECK_SECONDS:
             start_cooled_down_pushes()

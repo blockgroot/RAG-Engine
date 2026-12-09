@@ -117,7 +117,7 @@ def test_contextual_retrieval_prepends_context():
 
 @requires_db
 def test_keyword_search_finds_a_long_natural_question(store, embedder, org_cleanup):
-    # RCA (docs/benchmarks/rca-broad-questions.md): the keyword leg required EVERY
+    # Regression: the keyword leg once required EVERY
     # word of the question in one chunk, so a natural question matched nothing
     # and hybrid search was silently vector-only for 93% of questions.
     org_id = _seed(store, embedder, org_cleanup, [RARE_TERM, *DISTRACTORS])

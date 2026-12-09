@@ -12,6 +12,12 @@ from .meta import build_meta, container, link, person, resolve_link
 
 logger = logging.getLogger(__name__)
 
+
+def _transient(exc: Exception) -> bool:
+    """A refusal that a later sync gets past: rate limit or overload (429, 5xx)."""
+    status = getattr(exc, "status", None)
+    return isinstance(status, int) and (status == 429 or status >= 500)
+
 _INDENTING = {"bulleted_list_item", "numbered_list_item", "to_do", "toggle"}
 
 _TRUNCATION_MARKER = "\n\n[... content truncated: page exceeds ingest size limit ...]"
@@ -167,7 +173,14 @@ class NotionAdapter(SourceAdapter):
 
         self._settings = settings
         self._token = resolved
-        self._client = Client(auth=resolved)
+        from notion_client.client import RetryOptions
+
+        from .backoff import MAX_ATTEMPTS, MAX_WAIT_SECONDS
+
+        # The SDK waits out 429s itself (Retry-After, else backoff with jitter); sync
+        # gets the same patience as Drive and Linear (``backoff``). Live reads: no retry.
+        self._client = Client(auth=resolved, retry=RetryOptions(
+            max_retries=MAX_ATTEMPTS - 1, max_retry_delay_ms=int(MAX_WAIT_SECONDS * 1000)))
         # `last_edited_by` is an id only: one `GET /users/{id}` per DISTINCT person, cached.
         self._editor_names: dict[str, str] = {}
         #: From the same `users.retrieve` reply; empty without the "read user emails" capability.
@@ -265,15 +278,6 @@ class NotionAdapter(SourceAdapter):
         self._editor_names[user_id] = name
         return name or None
 
-    def get_last_modified(self, external_id: str) -> datetime | None:
-        try:
-            page = self._client.pages.retrieve(page_id=external_id)
-        except Exception as exc:
-            raise SourceError(
-                f"Notion get_last_modified({external_id}) failed: {exc}", cause=exc
-            ) from exc
-        return _parse_dt(page.get("last_edited_time"))
-
     def _render_children_text(self, block_id: str, sink: dict | None = None) -> str:
         """Render a page or block's children into structured plain text."""
         from notion_client.helpers import iterate_paginated_api
@@ -358,11 +362,13 @@ class NotionAdapter(SourceAdapter):
 
     def _database_lines(self, database_id: str | None, title: str) -> list[str]:
         """An inline database as a pipe table, bounded at ``_MAX_DATABASE_ROWS`` (said
-        when cut). Both Notion APIs. Never raises: an unreadable one costs that table only."""
+        when cut). Both Notion APIs. An unreadable one costs that table only, said in the
+        text; a rate/overload refusal raises, so the page is retried rather than stored short."""
         if not database_id:
             return []
         rows: list[dict] = []
         truncated = False
+        failed = False
         try:
             query = self._database_query(database_id)
             if query is None:
@@ -381,11 +387,16 @@ class NotionAdapter(SourceAdapter):
                 if not reply.get("has_more"):
                     break
                 cursor = reply.get("next_cursor")
-        except Exception:  # noqa: BLE001 - see docstring
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            if _transient(exc):
+                # Still refused after backoff: fail the page so the next sync reads it
+                # whole, never store it without its table.
+                raise
             logger.info("Notion: could not read inline database %s", database_id, exc_info=True)
-            return []
+            failed = True
         if not rows:
-            return []
+            # Said in the text: a page that silently lost a table reads as complete.
+            return ["", f"(The inline database {title!r} could not be read; its rows are left out.)", ""] if failed else []
         # The title property first (it names the row), then Notion's order.
         names = list(rows[0].keys())
         names.sort(key=lambda n: (rows[0][n] or {}).get("type") != "title")
@@ -399,6 +410,8 @@ class NotionAdapter(SourceAdapter):
         out += ["| " + " | ".join(cell(r.get(n)) for n in names) + " |" for r in rows]
         if truncated:
             out.append(f"(First {_MAX_DATABASE_ROWS} rows of this database.)")
+        if failed:
+            out.append(f"(Only the first {len(rows)} rows of this database could be read.)")
         out.append("")
         return [line for line in out if line is not None]
 

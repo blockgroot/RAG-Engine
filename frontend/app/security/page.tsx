@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { LandingShell } from "@/components/LandingShell";
+import { LandingShell } from "@/components/shell/LandingShell";
 import { ContactLink } from "@/components/site/ContactLink";
 import { AccessFigure } from "@/components/site/AccessFigure";
 import { Background } from "@/components/site/Background";

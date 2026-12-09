@@ -13,10 +13,16 @@ import httpx
 
 from ..config.settings import LinearSettings
 from ..core.exceptions import ConfigurationError, SourceError
+from .backoff import retry
 from .base import DocAccess, SourceAdapter, SourceDocument, SourceRef
 from .meta import build_meta, container, person, resolve_link
 
 logger = logging.getLogger(__name__)
+
+
+def _post(*args, **kwargs) -> httpx.Response:
+    """``httpx.post`` with sync backoff (``backoff.retry``)."""
+    return retry(lambda: httpx.post(*args, **kwargs))
 
 _API_URL = "https://api.linear.app/graphql"
 _TIMEOUT = 30.0
@@ -262,7 +268,7 @@ class LinearAdapter(SourceAdapter):
     def _query(self, query: str, variables: dict | None = None) -> dict:
         auth = f"Bearer {self._token}" if self._oauth else self._token
         try:
-            response = httpx.post(
+            response = _post(
                 _API_URL,
                 json={"query": query, "variables": variables or {}},
                 headers={"Authorization": auth},
@@ -484,12 +490,6 @@ class LinearAdapter(SourceAdapter):
             last_editor=(issue.get("assignee") or {}).get("name") or None,
             meta=_issue_meta(issue),
         )
-
-    def get_last_modified(self, external_id: str) -> datetime | None:
-        issue = self._query(_ISSUE_QUERY, {"id": external_id})["issue"]
-        if issue is None:
-            raise SourceError(f"Linear issue {external_id} not found or not accessible")
-        return _parse_dt(issue["updatedAt"])
 
 
 def validate_linear_teams(token: str, team_ids: list[str]) -> dict:

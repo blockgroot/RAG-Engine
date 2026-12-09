@@ -2,7 +2,7 @@
 
 A hardcoded, verified list, not a live ``GET /models``: grounding depends
 on behaviour an id cannot promise (the ``MODE:`` tag, the exact fallback,
-function calling). ``scripts/verify_models.py`` revalidates it.
+function calling). ``scripts/dev/verify_models.py`` revalidates it.
 
 ``AUTO`` is not a model: it means "no override", the configured default.
 """
@@ -45,7 +45,7 @@ class ModelChoice:
     extra_body: dict | None = None
 
 
-# Free-tier OpenRouter ids must pass scripts/verify_models.py against a live
+# Free-tier OpenRouter ids must pass scripts/dev/verify_models.py against a live
 # key (content, a parseable MODE tag, a real tool-call round trip). Excluded
 # classes: ids refused by ``data_collection: "deny"`` (they train on prompts),
 # REASONING models that spend the answer cap and return empty content
@@ -57,21 +57,16 @@ MODELS: tuple[ModelChoice, ...] = ()
 
 #: Groq, Gemini and Ollama: none offered. Production answers on Claude only;
 #: background work runs on Gemini as the AUX model, never picked here. The
-#: backends stay for re-adding a model verified by scripts/verify_models.py.
+#: backends stay for re-adding a model verified by scripts/dev/verify_models.py.
 GROQ_MODELS: tuple[ModelChoice, ...] = ()
 GEMINI_MODELS: tuple[ModelChoice, ...] = ()
 OLLAMA_MODELS: tuple[ModelChoice, ...] = ()
 
-#: Claude, on the deployment's Claude key (``ClaudeSettings``). Both build
-#: charts and are priced in ``AI_PRICES`` (``security/ai_spend.py``).
+#: Claude, on the deployment's Claude key (``ClaudeSettings``): builds charts
+#: and is priced in ``AI_PRICES`` (``security/ai_spend.py``). Haiku only since
+#: 19 Nov 2026: the pilot answers on one model. Sonnet's thinking-off form and
+#: price stay, so re-adding it here is one entry.
 CLAUDE_MODELS: tuple[ModelChoice, ...] = (
-    ModelChoice(
-        id="claude-sonnet-5-5",
-        label="Claude Sonnet 5.5",
-        note="Strongest answers.",
-        backend=BACKEND_CLAUDE,
-        charts=True,
-    ),
     ModelChoice(
         id="claude-haiku-5-5",
         label="Claude Haiku 5.5",

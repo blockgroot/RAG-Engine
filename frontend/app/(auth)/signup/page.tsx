@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AuthShell } from "@/components/AuthShell";
+import { AuthShell } from "@/components/shell/AuthShell";
 import { api } from "@/lib/api";
 import { useServerSubmit } from "@/lib/useServerSubmit";
 

@@ -4,9 +4,14 @@ New features and fixes arrive as new versions. Your data is never inside the ima
 
 ## Hearing about new versions
 
-When a new version is out, Handbook tells your admins: an email to every admin (once per version, sent with your email settings), an entry in the bell, a notice beside the chat modes, and the notes on **Updates** (sidebar, admins only). A security fix is marked as urgent. To do this, Handbook reads our public list of releases once every 6 hours; nothing about your company is sent. To turn it off, set `UPDATE_CHECK_ENABLED=false` in `.env`.
+When a new version is out, every admin gets:
+- one email per version;
+- an entry in the bell and a notice beside the chat modes;
+- the notes on **Updates** (sidebar, admins only).
 
-We also email every release, with its notes, to the contact on your license. Nothing upgrades by itself: you choose when.
+A security fix is marked as urgent. Handbook reads our public release list once every 6 hours and sends nothing about your company. To stop it: `UPDATE_CHECK_ENABLED=false` in `.env`.
+
+We also email each release to the contact on your license. Nothing upgrades by itself.
 
 ## Version numbers
 
@@ -35,7 +40,7 @@ The page shows each step and reloads when it is done.
 
 The button is not offered when a version needs steps on your server first (the notes say which). Then the page shows the command for the next section instead.
 
-**How it works, and turning it off.** The button uses the `updater` service in `docker-compose.yml`. It is the only part of Handbook with access to Docker on this server, which it needs to restart Handbook. It accepts one request, protected by `UPDATER_TOKEN` in `.env`, to install a version on our public release list, and runs only Handbook's own images. If your security policy does not allow a container with Docker access, disable it in `docker-compose.override.yml`:
+**Turning the button off.** It uses the `updater` service, the only part of Handbook with access to Docker (to restart Handbook). It accepts one request, protected by `UPDATER_TOKEN`, for a version on our public release list. If your policy does not allow a container with Docker access, disable it in `docker-compose.override.yml`:
 
 ```yaml
 services:
@@ -43,7 +48,7 @@ services:
     profiles: [off]
 ```
 
-**Updates** then shows the command instead of the button. The updater downloads new versions with the registry username and token you put in `.env` (`REGISTRY_USERNAME`, `REGISTRY_TOKEN`).
+**Updates** then shows the command instead. (The updater downloads with `REGISTRY_USERNAME` and `REGISTRY_TOKEN` from `.env`.)
 
 ## Upgrading from the server
 

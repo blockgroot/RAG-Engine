@@ -295,7 +295,7 @@ def test_put_google_config_parses_url_and_validates_folder(client, admin_org, mo
     listed = client.get("/admin/connections", cookies=cookies).json()
     assert listed[0]["source_config"]["folder_id"] == "1AbCdEfGhIjKlMnOpQrStUvWxYz"
 
-    got = client.get(f"/admin/connections/{connection_id}/config", cookies=cookies).json()
+    got = {"config": next(c for c in client.get("/admin/connections", cookies=cookies).json() if c["id"] == connection_id)["source_config"]}
     assert got["config"]["folder_name"] == "HR Policies"
 
 
@@ -345,7 +345,7 @@ def test_put_google_config_overwrites_existing_folder(client, admin_org, monkeyp
     assert second.json()["config"]["folder_id"] == "folder-new"
     assert second.json()["config"]["folder_name"] == "New Policies"
 
-    got = client.get(f"/admin/connections/{connection_id}/config", cookies=cookies).json()
+    got = {"config": next(c for c in client.get("/admin/connections", cookies=cookies).json() if c["id"] == connection_id)["source_config"]}
     assert got["config"]["folder_id"] == "folder-new"
     assert got["config"]["folder_name"] == "New Policies"
 
@@ -544,7 +544,7 @@ def test_google_config_survives_reconnect(client, admin_org, monkeypatch):
         ),
     )
 
-    got = client.get(f"/admin/connections/{connection_id}/config", cookies=cookies).json()
+    got = {"config": next(c for c in client.get("/admin/connections", cookies=cookies).json() if c["id"] == connection_id)["source_config"]}
     assert got["config"]["folder_id"] == "1FolderPersistIdXX"
     assert got["config"]["folder_name"] == "Policies"
 

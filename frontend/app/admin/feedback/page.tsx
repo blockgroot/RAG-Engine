@@ -1,9 +1,9 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
-import { AppShell } from "@/components/AppShell";
-import { GapTopics } from "@/components/GapTopics";
-import { PageHeader } from "@/components/PageHeader";
+import { PageLoader } from "@/components/shell/PageLoader";
+import { AppShell } from "@/components/shell/AppShell";
+import { GapTopics } from "@/components/admin/GapTopics";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { useMe } from "@/lib/useMe";
 
 /**

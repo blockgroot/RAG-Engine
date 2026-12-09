@@ -12,7 +12,6 @@ like ``PolicyAgent`` does (same shared ``RagPipelineAgent`` base).
 
 from __future__ import annotations
 
-from dataclasses import replace
 
 from app.agent.policy_agent import PolicyAgent
 from app.agent.workspace_agent import WorkspaceAgent

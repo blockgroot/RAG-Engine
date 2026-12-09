@@ -84,11 +84,12 @@ def test_no_points_is_a_render_error():
 
 
 def test_palette_matches_the_web():
-    css = (ROOT / "frontend/app/globals.css").read_text()
+    # globals.css imports the styles in cascade order; read them in that order.
+    css = "".join(p.read_text() for p in sorted((ROOT / "frontend/app/styles").glob("*.css")))
     series = [re.search(rf"--chart-{i}:\s*(#[0-9a-fA-F]{{6}})", css).group(1) for i in range(1, 7)]
     assert mr.SERIES_COLORS == series
 
-    ts = (ROOT / "frontend/components/chartColors.ts").read_text()
+    ts = (ROOT / "frontend/components/charts/chartColors.ts").read_text()
     block = re.search(r"CATEGORY_COLORS[^{]*\{(.*?)\n\};", ts, re.S).group(1)
     pairs = dict(re.findall(r'^\s*"?([\w ]+?)"?:\s*"(#[0-9a-fA-F]{6})"', block, re.M))
     assert mr.CATEGORY_COLORS == pairs

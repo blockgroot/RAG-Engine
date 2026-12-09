@@ -2,7 +2,7 @@
 
 * Every API call: the person's request bucket, or the IP's when signed out
   (``limit_request``, a dependency on every router a person calls).
-* A question, which costs the model (chat, Agent, charts, scheduler setup,
+* A question, which costs the model (chat, Agent, charts,
   Slack): the person's question bucket AND their company's, taken together
   (``limit_question``). The company's grows with its members: every company
   shares one AI account, and per-person limits alone let a large company use
@@ -12,6 +12,8 @@
   out; what each model call really used is charged afterwards, at the provider.
 * Anything that sends an email (login link, email change): its own small
   bucket, per IP or person (``limit_email``).
+* Ask a friend notes and answer suggestions: a person's few a day
+  (``limit_ask_friend``).
 
 And places, for answers being written at once (``take_place``): a person's
 own few, and everyone's shared cap. Shared across servers in Redis.
@@ -36,7 +38,7 @@ from ..config.settings import LLMSettings, RateLimitSettings
 from ..core.exceptions import AuthError, RateLimiterError
 from ..db.connection import get_connection
 from ..ratelimit import Bucket, Decision, build_rate_limiter
-from .ai_spend import admin_buckets, charge_to, own_buckets, spend_buckets, token_buckets
+from .ai_spend import COMPANY, OWN, admin_buckets, billing_of, charge_to, own_buckets, spend_buckets, token_buckets
 from .client_ip import resolve_client_ip
 
 logger = logging.getLogger(__name__)
@@ -96,18 +98,20 @@ def question_decision(
     Slack, which answers in the thread instead of with an HTTP status.
     """
     settings = settings or RateLimitSettings.from_env()
-    # Routes that answer in this context (charts, scheduler setup, Slack) are
+    # Routes that answer in this context (charts, Slack) are
     # charged to this person; streams set it again where they answer.
     charge_to(user_id, org_id)
-    from ..llm.own_model import OURS, OWN, billing_of
-
-    # Whose key answers decides which limits apply (``ai_spend``); a person's
-    # own key has only the ones they set, and still takes the question buckets below.
+    # Whose key answers decides which limits apply (``ai_spend``).
     billing = billing_of(model)
-    usage = own_buckets(user_id, org_id) if billing == OWN else admin_buckets(user_id, org_id)
-    if billing == OURS:
+    if billing == COMPANY:
+        # The company's own key: only the limits its admin set, never ours.
+        usage = admin_buckets(user_id, org_id)
+    elif billing == OWN:
+        # A person's own key: only the limits they set themselves.
+        usage = own_buckets(user_id, org_id)
+    else:
         ins, outs = token_buckets(user_id, org_id, model or LLMSettings.from_env().model, settings)
-        usage += ins + outs + spend_buckets(user_id, org_id, settings)
+        usage = ins + outs + spend_buckets(user_id, org_id, settings)
     spend = _take(usage, settings, need=_SPEND_NEED, spend=0.0)
     if not spend.allowed:
         return spend
@@ -130,21 +134,20 @@ def usage(
     model: str | None = None,
     settings: RateLimitSettings | None = None,
 ) -> dict:
-    """How much of today's AI use is left, for the menu's ring: the tightest
-    DAILY limit on whoever's key answers ``model`` (minute limits are bursts,
-    not a day's use). ``{"limited": False}`` when nothing limits it (a person's
-    own key with no limit set) or the store cannot be read. Read only.
+    """How much of today's AI use is left, for the ring beside the model menu:
+    the tightest DAILY limit on whoever's key answers ``model`` (minute limits
+    are bursts, not a day's use). A share, never dollars. ``{"limited": False}``
+    when nothing limits it (a key with no limit set, budgets off) or the store
+    cannot be read. Read only.
     """
-    from ..llm.own_model import OURS, OWN, billing_of
-
     settings = settings or RateLimitSettings.from_env()
     billing = billing_of(model)
-    if billing == OWN:
+    if billing == COMPANY:
+        buckets = admin_buckets(user_id, org_id, daily_only=True)
+    elif billing == OWN:
         buckets = [b for b in own_buckets(user_id, org_id) if ":oday:" in b.key]
     else:
-        buckets = [b for b in admin_buckets(user_id, org_id) if ":aday:" in b.key]
-    if billing == OURS:
-        buckets += spend_buckets(user_id, org_id, settings)
+        buckets = spend_buckets(user_id, org_id, settings)
     if not settings.enabled or not buckets:
         return {"limited": False}
     try:
@@ -158,7 +161,7 @@ def usage(
     return {
         "limited": True,
         "left": round(left, 3),
-        # Whose day ran lowest: the company's shows when a colleague used it up.
+        # Whose day ran lowest: the company's shows when colleagues used it up.
         "whose": "company" if bucket.key.startswith("ai:org:") else "person",
         # Seconds until a question is let through again; 0 while it is.
         "retry_after": round((_SPEND_NEED - level) * 60 / bucket.per_minute)
@@ -174,8 +177,28 @@ NO_MODEL_MEMBER = ("Your company hasn't connected an AI model yet. Your admins h
                    "reminder to add one, or you can use your own key in Account › Your own model.")
 
 
-def no_model_message(role: str | None) -> str:
-    return NO_MODEL_ADMIN if role == "admin" else NO_MODEL_MEMBER
+#: A company key is saved but the admin has turned none of its models on yet.
+NONE_ON_ADMIN = ("Your company's key is connected, but no model is turned on. Choose which "
+                 "models your team can use in Admin › Model.")
+NONE_ON_MEMBER = ("Your company hasn't turned on an AI model yet. Your admins have a "
+                  "reminder, or you can use your own key in Account › Your own model.")
+
+
+def company_key_saved(org_id: str | None) -> bool:
+    """A company key is saved, with or without a model turned on. A read fault is False."""
+    from ..llm.org_model import get_org_model_summary
+
+    try:
+        return bool(org_id) and get_org_model_summary(org_id) is not None
+    except Exception:  # noqa: BLE001 - only picks which message is said
+        return False
+
+
+def no_model_message(role: str | None, org_id: str | None = None) -> str:
+    admin = role == "admin"
+    if company_key_saved(org_id):
+        return NONE_ON_ADMIN if admin else NONE_ON_MEMBER
+    return NO_MODEL_ADMIN if admin else NO_MODEL_MEMBER
 
 
 def require_model(session) -> None:
@@ -184,7 +207,7 @@ def require_model(session) -> None:
     from ..llm.routed import model_available
 
     if not model_available(session.org_id, session.user_id):
-        raise HTTPException(status_code=409, detail=no_model_message(session.role))
+        raise HTTPException(status_code=409, detail=no_model_message(session.role, session.org_id))
 
 
 def limit_question(session, model: str | None = None) -> None:
@@ -197,6 +220,16 @@ def limit_email(key: str) -> None:
     settings = RateLimitSettings.from_env()
     _raise_if_refused(
         _take([Bucket(f"email:{key}", settings.email_burst, settings.emails_per_minute)], settings)
+    )
+
+
+def limit_ask_friend(user_id: str) -> None:
+    """Ask a friend: a person's notes and answer suggestions a day, so it cannot
+    be used to spam colleagues."""
+    settings = RateLimitSettings.from_env()
+    per_day = settings.ask_friend_per_day
+    _raise_if_refused(
+        _take([Bucket(f"askfriend:user:{user_id}", per_day, per_day / 1440)], settings)
     )
 
 

@@ -1,5 +1,5 @@
 /**
- * Section 8. Every number is copied from docs/benchmarks/benchmark-2-results.md
+ * Section 8. Every number is copied from Benchmark 2's results (in git history)
  * (same AI model for both, same 150 EnterpriseRAG-Bench questions, graded
  * blind). Re-run the benchmark before changing one. The other system is not
  * named: this page names no company or model, ours or anyone else's.

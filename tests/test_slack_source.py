@@ -250,29 +250,6 @@ def test_fetch_document_raises_when_thread_has_no_messages(monkeypatch):
         adapter.fetch_document("C1:100.0")
 
 
-# --- get_last_modified -----------------------------------------------------
-
-
-def test_get_last_modified_returns_latest_message_ts(monkeypatch):
-    monkeypatch.setattr(
-        "app.sources.slack.httpx.get",
-        lambda url, **kwargs: FakeResponse(
-            {"ok": True, "messages": [_msg("1.0", "a"), _msg("2.0", "b")]}
-        ),
-    )
-    adapter = SlackAdapter(token="xoxb-abc", channel_ids=["C1"])
-    assert adapter.get_last_modified("C1:1.0") == datetime.fromtimestamp(2.0, tz=timezone.utc)
-
-
-def test_get_last_modified_returns_none_when_thread_missing(monkeypatch):
-    monkeypatch.setattr(
-        "app.sources.slack.httpx.get",
-        lambda url, **kwargs: FakeResponse({"ok": True, "messages": []}),
-    )
-    adapter = SlackAdapter(token="xoxb-abc", channel_ids=["C1"])
-    assert adapter.get_last_modified("C1:1.0") is None
-
-
 # --- build_source_adapter factory -------------------------------------------
 
 

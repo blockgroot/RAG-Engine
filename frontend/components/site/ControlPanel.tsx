@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { BrandGlyph } from "@/components/BrandGlyph";
-import { FeatureIcon, type FeatureIconName } from "@/components/FeatureIcon";
+import { BrandGlyph } from "@/components/brand/BrandGlyph";
+import { FeatureIcon, type FeatureIconName } from "@/components/brand/FeatureIcon";
 
 /** A switch as the admin pages draw it. Decorative: the whole figure is aria-hidden. */
 const Toggle = ({ on = true }: { on?: boolean }) => <i className={on ? "cf-tog" : "cf-tog is-off"} />;

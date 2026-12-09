@@ -16,6 +16,7 @@ from ..config.settings import (
     GuardSettings,
     KeywordExtractionSettings,
 )
+from ..core.exceptions import ProviderError, RunCancelled
 from ..embeddings import build_embedding_provider
 from ..embeddings.base import EmbeddingProvider
 from ..guard import InjectionGuard, build_injection_guard
@@ -26,7 +27,7 @@ from ..ingestion.keywords import append_keyword_line
 from ..ingestion.preprocessing import preprocess
 from ..llm import build_aux_llm_provider
 from ..llm.base import LLMProvider
-from ..sources.base import SourceAdapter, SourceRef
+from ..sources.base import SourceAdapter, SourceDocument, SourceRef
 from ..sources.factory import ACL_CAPABLE
 from ..sources.meta import editor_key, extract_links, merge_meta
 from ..vectorstore import build_vector_store
@@ -574,6 +575,46 @@ def backfill_tables(
     return done
 
 
+def index_document(
+    doc: SourceDocument,
+    org_id: str,
+    *,
+    provider: str,
+    workspace_id: str | None,
+    embedder: EmbeddingProvider | None = None,
+    store: VectorStore | None = None,
+    guard: InjectionGuard | None = None,
+) -> str:
+    """Index ONE document Handbook itself holds (no listing to diff against, so
+    none of ``ingest_source``'s listing guards apply): chunk, guard, embed, upsert.
+    Public within its scope. Returns the document id."""
+    embedder = embedder or build_embedding_provider()
+    store = store or build_vector_store()
+    guard = guard or build_injection_guard()
+    chunks = chunk_text(preprocess(sanitize_ingest_text(doc.content)))
+    if not chunks:
+        raise ProviderError(f"{provider}/{doc.external_id} has no text to index")
+    scores, _flagged = _guard_document(
+        guard, GuardSettings.from_env().threshold, chunks, external_id=doc.external_id
+    )
+    document_id = store.upsert_source_document(
+        org_id,
+        provider=provider,
+        external_id=doc.external_id,
+        title=doc.title,
+        chunks=chunks,
+        embeddings=embedder.embed(chunks),
+        source_uri=doc.source_uri,
+        last_modified=doc.last_modified,
+        workspace_id=workspace_id,
+        last_editor=doc.last_editor,
+        is_public=True,
+        viewers=[],
+    )
+    _store_scores(store, document_id, scores, guard)
+    return document_id
+
+
 @on_company_key
 def ingest_source(
     adapter: SourceAdapter,
@@ -619,6 +660,8 @@ def ingest_source(
             return
         try:
             on_progress(phase, processed, total)
+        except RunCancelled:
+            raise  # the job was reaped: stop, never run beside its successor
         except Exception:  # noqa: BLE001 - a progress sink must never fail ingestion
             pass
 
@@ -950,6 +993,8 @@ def enrich_source_contextual(
             return
         try:
             on_progress(phase, processed, total)
+        except RunCancelled:
+            raise
         except Exception:  # noqa: BLE001
             pass
 

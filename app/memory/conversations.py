@@ -1,4 +1,5 @@
-"""Listing, reading and deleting a person's own conversations.
+"""Listing, reading and deleting a person's own conversations, and the Ask a
+friend record each refused turn keeps in ``meta``.
 
 Apart from `pg_store.ConversationStore` (the pipeline's working memory, which
 knows no users). Everything here is scoped `(org_id, user_id, workspace_id)`.
@@ -8,7 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ..db.connection import get_connection
 
@@ -50,7 +51,11 @@ def chart_for_storage(panel, period) -> dict | None:
 
 #: What a reopened answer needs to draw its provenance pill. Counts, not
 #: content: the passages themselves are never stored on the turn.
-_META_KEYS = ("source", "agent", "connected_providers", "attachments", "live_sources", "model")
+_META_KEYS = (
+    "source", "agent", "connected_providers", "attachments", "live_sources", "model",
+    # Ask a friend: offered on this refused turn, and to whom it went (one person).
+    "ask_friend", "ask_friend_sent",
+)
 
 
 def meta_for_storage(payload: dict) -> dict:
@@ -75,20 +80,167 @@ def meta_for_history(raw) -> dict | None:
     return out
 
 
-def set_last_turn_meta(conversation_id: str, question: str, meta: dict) -> None:
+def set_last_turn_meta(conversation_id: str, question: str, meta: dict) -> int | None:
     """Label the latest turn, only if it is this question's (a failed save
-    must not label the turn before it).
+    must not label the turn before it). Returns its ``turn_index`` (None when
+    nothing matched), so the live answer can name its turn (Ask a friend).
     """
     with get_connection() as conn:
-        conn.execute(
+        row = conn.execute(
             """
             UPDATE conversation_turns SET meta = %s::jsonb
             WHERE conversation_id = %s::uuid
               AND question = %s
               AND turn_index = (SELECT MAX(turn_index) FROM conversation_turns
                                 WHERE conversation_id = %s::uuid)
+            RETURNING turn_index
             """,
             (json.dumps(meta), conversation_id, question, conversation_id),
+        ).fetchone()
+        conn.commit()
+    return int(row[0]) if row else None
+
+
+_ASKER_TURN = """
+    FROM conversations c
+    WHERE c.id = t.conversation_id
+      AND t.conversation_id = %s::uuid
+      AND c.org_id = %s::uuid
+      AND c.user_id = %s::uuid
+      AND t.turn_index = %s
+"""
+
+
+def claim_ask_friend(
+    *, conversation_id: str, org_id: str, user_id: str, turn_index: int, entry: dict,
+    replace_unknown: bool = False,
+) -> bool:
+    """Record that this refused turn went to one colleague. One conditional UPDATE:
+    a second send (double click, another tab) finds the key set and gets False, so
+    exactly one is delivered. Only the asker's own turn, only one offered Ask a friend.
+    By ``turn_index``: Deep analysis re-asks the same question, so the text names no one turn.
+    ``replace_unknown``: the asker chose to send again after an UNKNOWN outcome; only
+    that record may be replaced, never one that was delivered.
+    """
+    free = (
+        "(t.meta->'ask_friend_sent'->>'status') = 'unknown'" if replace_unknown
+        else "NOT (t.meta ? 'ask_friend_sent')"
+    )
+    with get_connection() as conn:
+        row = conn.execute(
+            "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent}', %s::jsonb)"
+            + _ASKER_TURN
+            + " AND coalesce((t.meta->>'ask_friend')::boolean, false)"
+            f" AND {free} RETURNING 1",
+            (json.dumps(entry), conversation_id, org_id, user_id, turn_index),
+        ).fetchone()
+        conn.commit()
+    return row is not None
+
+
+def set_ask_friend_status(
+    *, conversation_id: str, org_id: str, user_id: str, turn_index: int, status: str,
+    **fields,
+) -> None:
+    """Set the record's status (``sent``/``unknown`` after sending), merging ``fields``
+    (the Slack DM it went to, or the saved answer's ``answer_id``). Only the asker's turn."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent}', "
+            "(t.meta->'ask_friend_sent') || %s::jsonb)"
+            + _ASKER_TURN + " AND t.meta ? 'ask_friend_sent'",
+            (json.dumps({**fields, "status": status}), conversation_id, org_id, user_id, turn_index),
+        )
+        conn.commit()
+
+
+#: A colleague's reply is noticed for this long after the note went out.
+REPLY_WATCH_DAYS = 7
+
+
+@dataclass(frozen=True)
+class AskFriendWatch:
+    """A sent note waiting for its reply in one Slack DM."""
+
+    conversation_id: str
+    user_id: str
+    turn_index: int
+    record: dict
+
+
+def ask_friend_watches(org_id: str, dm: str) -> list[AskFriendWatch]:
+    """Notes this company sent into Slack DM ``dm`` (``TEAM:CHANNEL``) still waiting
+    for a reply, or for a reply that answers (no share offer yet). Index-only on
+    ``dm``; the org filter keeps a team id from naming another company's notes."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT t.conversation_id::text, c.user_id::text, t.turn_index, t.meta->'ask_friend_sent' "
+            "FROM conversation_turns t JOIN conversations c ON c.id = t.conversation_id "
+            "WHERE t.meta->'ask_friend_sent' ? 'dm' AND t.meta->'ask_friend_sent'->>'dm' = %s "
+            "AND c.org_id = %s::uuid AND NOT (t.meta->'ask_friend_sent' ? 'answer_id') "
+            "AND (t.meta->'ask_friend_sent'->>'at')::timestamptz > now() - make_interval(days => %s)",
+            (dm, org_id, REPLY_WATCH_DAYS),
+        ).fetchall()
+    return [AskFriendWatch(r[0], r[1], int(r[2]), r[3] or {}) for r in rows]
+
+
+def record_ask_friend_reply(
+    *, conversation_id: str, org_id: str, user_id: str, turn_index: int, link: str | None,
+    text: str | None = None,
+) -> bool:
+    """The colleague replied: keep when and where. A Slack reply's words are never
+    kept; ``text`` is an answer they wrote IN Handbook for the asker (an email note's
+    answer page). Once per note (Slack resends an event it thinks we missed)."""
+    reply = {"replied_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if link:
+        reply["reply_link"] = link
+    if text:
+        reply["reply_text"] = text
+    with get_connection() as conn:
+        row = conn.execute(
+            "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent}', "
+            "(t.meta->'ask_friend_sent') || %s::jsonb)"
+            + _ASKER_TURN + " AND t.meta ? 'ask_friend_sent' "
+            "AND NOT (t.meta->'ask_friend_sent' ? 'replied_at') RETURNING 1",
+            (json.dumps(reply), conversation_id, org_id, user_id, turn_index),
+        ).fetchone()
+        conn.commit()
+    return row is not None
+
+
+def mark_ask_friend_seen(*, conversation_id: str, org_id: str, user_id: str, turn_index: int) -> None:
+    """The asker opened the reply: it leaves the bell."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE conversation_turns t SET meta = jsonb_set(t.meta, '{ask_friend_sent,reply_seen}', 'true')"
+            + _ASKER_TURN + " AND t.meta->'ask_friend_sent' ? 'replied_at'",
+            (conversation_id, org_id, user_id, turn_index),
+        )
+        conn.commit()
+
+
+def unseen_ask_friend_replies(org_id: str, user_id: str, limit: int = 20) -> list[dict]:
+    """This person's notes a colleague replied to that they have not opened, newest first."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT t.conversation_id::text, t.turn_index, t.question, t.meta->'ask_friend_sent' "
+            "FROM conversations c JOIN conversation_turns t ON t.conversation_id = c.id "
+            "WHERE c.org_id = %s::uuid AND c.user_id = %s::uuid "
+            "AND t.meta->'ask_friend_sent' ? 'replied_at' "
+            "AND NOT coalesce((t.meta->'ask_friend_sent'->>'reply_seen')::boolean, false) "
+            "ORDER BY t.meta->'ask_friend_sent'->>'replied_at' DESC LIMIT %s",
+            (org_id, user_id, limit),
+        ).fetchall()
+    return [{"conversation_id": r[0], "turn_index": int(r[1]), "question": r[2], **(r[3] or {})}
+            for r in rows]
+
+
+def release_ask_friend(*, conversation_id: str, org_id: str, user_id: str, turn_index: int) -> None:
+    """Undo a claim whose delivery failed, so the asker can send again."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE conversation_turns t SET meta = t.meta - 'ask_friend_sent'" + _ASKER_TURN,
+            (conversation_id, org_id, user_id, turn_index),
         )
         conn.commit()
 

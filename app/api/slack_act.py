@@ -5,9 +5,9 @@ quoted words are in the message (``slack_request``). ``act <request>`` skips
 the check. Either way it is a draft until the asker approves.
 
 * DM: drafts as the person (their ``Viewer``); the card is a DM message.
-* Channel: reads only that channel, as the room (public-only plus the
-channel), so no private document enters the room; the card is ephemeral
-and a post can only reply in the same thread.
+* Channel: drafts from every tool as the ROOM (``surface_viewer``: only what
+every member can open), so no private document enters the room; the card is
+ephemeral and a post can only reply in the same thread.
 
 Each surface has its own admin switch. Approve works only for the asker and
 the payload shown.
@@ -15,6 +15,7 @@ the payload shown.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -29,6 +30,7 @@ from ..actions.factory import get_action
 from ..actions.draft import asked_for
 from ..actions.exposure import NEEDS_ACK
 from ..actions.store import ActionRow
+from ..askfriend import answers
 from ..auth.credentials import get_live_connection_token
 from ..auth.users import get_member_by_address
 from ..config.settings import SlackSettings
@@ -44,6 +46,7 @@ from ..core.exceptions import (
 from ..security.untrusted import UNTRUSTED_POLICY, UNTRUSTED_REMINDER, scrub_untrusted_text
 from ..sources.slack_utils import channel_tag
 from ..vectorstore.base import Viewer
+from . import ask_friend as ask_friend_api
 
 logger = logging.getLogger("actions.slack")
 
@@ -317,10 +320,11 @@ def handle_act(*, request: str, org_id: str, token: str, user, slack_user: str, 
         tag = channel_tag(channel)
         resolved = _scope_for_channel(org_id, tag)
         workspace_id = None if resolved is _NO_SCOPE else resolved
-        tags = [tag]
+        # Every tool, as the room (`surface_viewer`), not that channel only.
+        tags = None
         surface = {"kind": "slack_channel", "slack_user": slack_user, "channel": channel,
                    "thread_ts": thread_ts}
-    viewer = surface_viewer(org_id, user.email, surface)
+    viewer = surface_viewer(org_id, user.email, surface, token)
     read_context = None
     if not is_dm and in_thread and thread_ts:
         from ..actions.slack_thread import thread_context
@@ -342,11 +346,18 @@ def handle_act(*, request: str, org_id: str, token: str, user, slack_user: str, 
     _show(outcome, say)
 
 
-def surface_viewer(org_id: str, email: str, surface: dict) -> Viewer:
-    """Who a draft reads as where it was asked: a DM as the person, a channel
-    only that channel, as the room (like a channel reply)."""
+def surface_viewer(org_id: str, email: str, surface: dict, token: str | None = None) -> Viewer:
+    """Who a draft reads as where it was asked: a DM as the person, a channel as
+    its ROOM, like a channel reply (`security.room`: what every member can open).
+    With no ``token`` (approved in the web app) the room as last read, never wider."""
     if surface.get("kind") == "slack_channel":
-        return Viewer(public_only=True, channels=(surface["channel"],))
+        from ..security.room import cached_room_viewer, known_room
+        from ..sources.slack_utils import channel_member_emails
+
+        channel = surface["channel"]
+        if token is None:
+            return known_room(org_id, channel)
+        return cached_room_viewer(org_id, channel, lambda: channel_member_emails(token, channel))
     from ..sources.google_groups import viewer_for_person
 
     return viewer_for_person(org_id, email)
@@ -375,7 +386,7 @@ def continue_chain(*, org_id: str, token: str, user, action_id: str) -> None:
         from .actions import _embedder, _llm
 
         got = service.continue_run(org_id=org_id, user_id=user.id, email=user.email,
-                                   viewer_for=lambda surface: surface_viewer(org_id, user.email, surface),
+                                   viewer_for=lambda surface: surface_viewer(org_id, user.email, surface, token),
                                    action_id=action_id, llm=_llm(), embedder=_embedder())
     except Exception:  # noqa: BLE001 - the approval itself is already reported
         logger.exception("slack.act continue failed")
@@ -685,7 +696,7 @@ async def slack_interactivity_own_app(
     """The same, from a company's own Slack app (``org_apps``)."""
     from ..auth.org_apps import org_for_app_key
 
-    found = org_for_app_key("slack", app_key)
+    found = await asyncio.to_thread(org_for_app_key, "slack", app_key)
     if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     return await _interact(
@@ -719,7 +730,8 @@ async def _interact(
         # trusted only for a Slack workspace connected to that company.
         team_id = ((payload.get("team") or {}).get("id")
                    or (payload.get("user") or {}).get("team_id") or "")
-        scope = _org_for_team(team_id)
+        # Off the event loop (a pool wait froze the worker past Slack's 3s ack).
+        scope = await asyncio.to_thread(_org_for_team, team_id)
         if scope is None or scope[0] != org_id:
             return {}
     if payload.get("type") == "view_submission" and (payload.get("view") or {}).get(
@@ -727,6 +739,11 @@ async def _interact(
         background.add_task(apply_change, payload)
         return {}                                   # closes the pop-up; the card is redrawn
     if payload.get("type") != "block_actions":
+        return {}
+    shared = next((a for a in payload.get("actions") or []
+                   if a.get("action_id") in (answers.SHARE, answers.DECLINE)), None)
+    if shared is not None:  # Ask a friend: the colleague's Share / Don't share
+        background.add_task(ask_friend_api.slack_decide, payload, shared)
         return {}
     act = next((a for a in payload.get("actions") or []
                 if a.get("action_id") in ("act_approve", "act_cancel", "act_edit", "act_revise")), None)

@@ -1,19 +1,19 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
-import { ModelPicker } from "@/components/ModelPicker";
-import { UsageRing } from "@/components/UsageRing";
-import { NoModelCard, noModel } from "@/components/NoModelCard";
+import { PageLoader } from "@/components/shell/PageLoader";
+import { ModelPicker } from "@/components/chat/ModelPicker";
+import { UsageRing } from "@/components/chat/UsageRing";
+import { NoModelCard, noModel } from "@/components/chat/NoModelCard";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useParams, useRouter, useSearchParams } from "next/navigation";
-import { AppShell } from "@/components/AppShell";
-import { ReleaseChip } from "@/components/ReleaseChip";
-import { AgentIntro, AskGreeting, ChartThumb, chartKind, ModeSwitch, SOURCE_GLYPH, modelName, useTypedPlaceholder, type AskMode } from "@/components/AskHome";
-import { BrandGlyph } from "@/components/BrandGlyph";
-import { ActionCard } from "@/components/ActionCard";
-import { ActIcon, ChartIcon, ChatMessageView, DeepIcon, Message } from "@/components/ChatMessage";
-import { SpacePanel } from "@/components/SpacePanel";
+import { AppShell } from "@/components/shell/AppShell";
+import { ReleaseChip } from "@/components/chat/ReleaseChip";
+import { AgentIntro, AskGreeting, ChartThumb, chartKind, ModeSwitch, SOURCE_GLYPH, modelName, useTypedPlaceholder, type AskMode } from "@/components/chat/AskHome";
+import { BrandGlyph } from "@/components/brand/BrandGlyph";
+import { ActionCard } from "@/components/chat/ActionCard";
+import { ChatMessageView, DeepIcon, Message } from "@/components/chat/ChatMessage";
+import { SpacePanel } from "@/components/chat/SpacePanel";
 import { useMe } from "@/lib/useMe";
 import { streamAct, streamChat } from "@/lib/sse";
 import { api, ApiError, Attachment, ModelChoice } from "@/lib/api";
@@ -78,12 +78,6 @@ function ChipIcon({ kind }: { kind: "policy" | "code" | "chart" }) {
 }
 
 
-/** "Notion", "Notion and Slack", "Notion, Slack and GitHub" — a readable list
- *  rather than a template that only ever handled one or two names. */
-function listCopy(names: string[]): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
 
 export default function ChatPage() {
   const workspaceId = useParams<{ id?: string }>().id ?? null;
@@ -99,7 +93,7 @@ export default function ChatPage() {
 const chartStarterCache = new Map<string, string[]>();
 
 /** The model menu's sections, in order: whose key answers. */
-const MENU_GROUPS = ["Your key", "Company key", "Handbook"];
+const MENU_GROUPS = ["Handbook", "Company", "Your key"];
 
 function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
   const searchParams = useSearchParams();
@@ -132,6 +126,9 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
   const [defaultAvailable, setDefaultAvailable] = useState(true);
   // Bumped when someone asks with no model connected, to draw the eye to the card.
   const [noModelNudge, setNoModelNudge] = useState(0);
+  // The menu shows once the list is read, even when the default is the only
+  // model: it says which model answers.
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   const [model, setModel] = useState<string>("auto");
   // Chart mode: the answer is a chart or a refusal. Off, charts are never guessed.
   const [chartMode, setChartMode] = useState(false);
@@ -178,12 +175,19 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
   const [pending, setPending] = useState<string[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // Null until known: uploads need Cloudinary on the server; without it the
+  // attach button is hidden and a dropped file gets this message instead.
+  const [uploadsOff, setUploadsOff] = useState<string | null>(null);
+  useEffect(() => {
+    api.chatUploads()
+      .then((r) => setUploadsOff(r.enabled ? null : r.message))
+      .catch(() => undefined);
+  }, []);
   const codeAvailable = workspaceId ? workspaceGithub : Boolean(me?.github_connected);
   const slackAvailable = workspaceId ? workspaceSlack : Boolean(me?.slack_ready);
   const linearAvailable = workspaceId ? workspaceLinear : Boolean(me?.linear_ready);
   const notionAvailable = workspaceId ? workspaceNotion : Boolean(me?.notion_ready);
   const driveAvailable = workspaceId ? workspaceDrive : Boolean(me?.drive_ready);
-  const policiesReady = readyToAsk !== false;
   const policyReady = workspaceId ? workspacePolicyReady : Boolean(me?.policy_ready);
   const policyFallbackAvailable = !notionAvailable && !driveAvailable && policyReady;
   const connectedSourceCount = [
@@ -228,6 +232,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
         if (cancelled) return;
         setModels(available);
         setDefaultAvailable(default_available !== false);
+        setModelsLoaded(true);
         if (default_label) setDefaultLabel(default_label);
         // The menu starts on the person's own model, else the company's, else Handbook's.
         const first = start && available.some((m) => m.id === start) ? start : "auto";
@@ -412,6 +417,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
             chart: t.chart?.panel ?? undefined,
             chartPeriod: t.chart?.period ?? undefined,
             meta: t.meta ?? undefined,
+            turnIndex: t.turn_index,
           },
         ]),
       );
@@ -563,6 +569,10 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
 
   async function attach(files: FileList | null) {
     if (!files?.length || uploading) return;
+    if (uploadsOff) {
+      window.alert(uploadsOff);
+      return;
+    }
     setUploadError(null);
     setUploading(true);
     setPending(Array.from(files).map((f) => f.name));
@@ -783,7 +793,9 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
 
   // Before the early returns below: a hook must run on every render.
   const typedPlaceholder = useTypedPlaceholder(
-    (deepMode && deepQuestions.length > 0 ? deepQuestions : suggestedQuestions).slice(0, 6),
+    // A placeholder is one line: a long starter is cut with "…" rather than wrapping half out of view.
+    (deepMode && deepQuestions.length > 0 ? deepQuestions : suggestedQuestions).slice(0, 6)
+      .map((q) => (q.length > 52 ? `${q.slice(0, 51).trimEnd()}…` : q)),
     !actMode && !chartMode && messages.length === 0 && !input,
     "Ask a question…",
   );
@@ -848,15 +860,6 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
       </AppShell>
     );
   }
-
-  // One box, one set of copy: what the reader gets, not how routing works.
-  const connectedNames = [
-    notionAvailable && "Notion",
-    driveAvailable && "Drive",
-    slackAvailable && "Slack",
-    linearAvailable && "Linear",
-    codeAvailable && "GitHub",
-  ].filter(Boolean) as string[];
 
   const emptyTitle = actMode
     ? "Ask Handbook to do it"
@@ -1084,6 +1087,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
                   // The question is the previous message; a bubble holds only one.
                   question={messages[i - 1]?.role === "user" ? messages[i - 1].text : ""}
                   workspaceId={workspaceId}
+                  model={model}
                   onEnableChart={() => toggleChartMode(true)}
                   onDisableChart={() => toggleChartMode(false)}
                   onAskDeep={() => {
@@ -1234,7 +1238,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
             onChange={(e) => attach(e.target.files)}
           />
           <div className="composer-tools">
-            <button
+            {!uploadsOff && <button
               type="button"
               className="chat-composer-attach"
               onClick={() => fileInput.current?.click()}
@@ -1243,7 +1247,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
               title="Add files"
             >
               {uploading ? <span className="composer-spinner" aria-hidden /> : <PlusIcon />}
-            </button>
+            </button>}
           </div>
           <textarea
             ref={askInputRef}
@@ -1276,28 +1280,27 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
             disabled={busy}
             autoFocus
           />
-          {models.length > 0 && (
+          {modelsLoaded && (defaultAvailable || models.length > 0) && (
             <>
-              <UsageRing model={model} refresh={busy} />
               <ModelPicker
                 value={model}
                 disabled={busy}
                 title={models.find((m) => m.id === model)?.note ?? `Answer with the default model (${defaultLabel})`}
+                badge={<UsageRing model={model} refresh={busy} />}
                 footer={{ href: "/account/model", label: models.some((m) => m.backend === "own") ? "Change your key" : "Add your own key" }}
                 options={[
                   ...(defaultAvailable ? [{ value: "auto", label: modelName(defaultLabel), hint: "Default", group: "Handbook" }] : []),
                   ...pickerModels.map((m) => {
-                    const group = m.backend === "own" ? "Your key" : m.backend === "custom" ? "Company key" : "Handbook";
+                    const group = m.backend === "own" ? "Your key" : m.backend === "custom" ? "Company" : "Handbook";
                     return {
                       value: m.id,
-                      // A key someone added shows the exact model ID, so the maker's
-                      // logo is found and it reads as the provider names it.
+                      // A key someone added keeps the exact model ID, as the provider lists it.
                       label: group === "Handbook" ? modelName(m.label) : m.label,
                       hint: chartMode && m.charts == null ? "May not support charts" : undefined,
                       group,
                     };
                   }),
-                  // One section per key, yours first (a stable sort keeps the order within it).
+                  // One section per key: Handbook's, the company's, then yours (a stable sort keeps the order within it).
                 ].sort((a, b) => MENU_GROUPS.indexOf(a.group) - MENU_GROUPS.indexOf(b.group))}
                 onChange={(next) => {
                   setModel(next);

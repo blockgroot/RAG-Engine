@@ -63,6 +63,170 @@ def post_message(
         return None
 
 
+def lookup_user_id(token: str, email: str) -> str | None:
+    """The Slack user id for a company email, or None (not in this Slack, or the
+    call failed). Never raises. Needs ``users:read.email``."""
+    try:
+        body = httpx.get(
+            f"{_API_BASE}/users.lookupByEmail",
+            params={"email": email},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001 - "not found" to the caller
+        logger.warning("slack.users_lookupByEmail error: %s", exc)
+        return None
+    user = (body.get("user") or {}) if body.get("ok") else {}
+    # lookupByEmail also returns deactivated accounts and bots: neither reads a DM.
+    if user.get("deleted") or user.get("is_bot"):
+        return None
+    return user.get("id") or None
+
+
+def post_message_outcome(
+    token: str, channel: str, text: str, *, metadata: dict | None = None
+) -> tuple[str, str | None]:
+    """Post one message and say what is KNOWN about it: ``("sent", ts)``,
+    ``("rejected", error)`` (Slack refused it, or it never left us: retry is safe),
+    or ``("unknown", None)`` (it went out and no answer came back: it may have landed).
+    Never raises. ``metadata`` tags the message so an unknown can be looked up."""
+    payload: dict = {"channel": channel, "text": text, **_NO_UNFURL}
+    if metadata:
+        payload["metadata"] = metadata
+    try:
+        response = httpx.post(
+            f"{_API_BASE}/chat.postMessage",
+            json=payload,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        )
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        logger.warning("slack.chat_postMessage not sent: %s", exc)
+        return "rejected", "connect_failed"
+    except Exception as exc:  # noqa: BLE001 - sent, but no answer: unknown
+        logger.warning("slack.chat_postMessage outcome unknown: %s", exc)
+        return "unknown", None
+    try:
+        body = response.json()
+    except ValueError:
+        return "unknown", None
+    if body.get("ok"):
+        return "sent", body.get("ts")
+    return "rejected", body.get("error") or "error"
+
+
+#: How far back to look for a message whose post timed out (it would be the latest).
+_RECONCILE_LIMIT = 20
+
+
+def tagged_message_ts(token: str, channel: str, event_type: str, key: str) -> str | bool | None:
+    """Did a message tagged ``event_type``/``key`` land in ``channel``? Its ``ts``
+    (True if Slack gave none), False when not, or None when the channel could not be
+    read (still unknown). Reads the latest ``_RECONCILE_LIMIT`` messages only. Needs
+    ``im:history`` for a DM."""
+    try:
+        body = httpx.get(
+            f"{_API_BASE}/conversations.history",
+            params={"channel": channel, "limit": _RECONCILE_LIMIT, "include_all_metadata": "true"},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.conversations_history error: %s", exc)
+        return None
+    if not body.get("ok"):
+        return None
+    for message in body.get("messages") or []:
+        meta = message.get("metadata") or {}
+        if meta.get("event_type") == event_type and (meta.get("event_payload") or {}).get("key") == key:
+            return message.get("ts") or True
+    return False
+
+
+def permalink(token: str, channel: str, ts: str) -> str | None:
+    """A link that opens this message in Slack, or None. Never raises."""
+    try:
+        body = httpx.get(
+            f"{_API_BASE}/chat.getPermalink", params={"channel": channel, "message_ts": ts},
+            headers={"Authorization": f"Bearer {token}"}, timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.chat_getPermalink error: %s", exc)
+        return None
+    link = body.get("permalink") if body.get("ok") else None
+    return link if isinstance(link, str) and link.startswith("https://") else None
+
+
+def messages_after(token: str, channel: str, oldest: str, *, limit: int = 100) -> list[dict]:
+    """Up to ``limit`` messages in a conversation after ``oldest`` (one page, the
+    newest first as Slack returns them). Raises ``SourceError``."""
+    return list(_get(token, "conversations.history",
+                     {"channel": channel, "oldest": oldest, "limit": limit}).get("messages") or [])
+
+
+def thread_messages(token: str, channel: str, thread_ts: str, *, limit: int = 100) -> list[dict]:
+    """Up to ``limit`` messages of one thread, its parent first. Raises ``SourceError``."""
+    return list(_get(token, "conversations.replies",
+                     {"channel": channel, "ts": thread_ts, "limit": limit}).get("messages") or [])
+
+
+def download_file(token: str, url: str, *, max_bytes: int) -> bytes:
+    """A Slack file's bytes (``files:read``), at most ``max_bytes``. Slack's own file
+    host only. Raises ``SourceError``."""
+    if not url.startswith("https://files.slack.com/"):
+        raise SourceError("Not a Slack file address")
+    try:
+        with httpx.stream("GET", url, headers={"Authorization": f"Bearer {token}"},
+                          timeout=30.0, follow_redirects=True) as response:
+            response.raise_for_status()
+            if "text/html" in response.headers.get("content-type", ""):
+                # Slack answers a token without files:read with its sign-in page.
+                raise SourceError("Slack did not hand over the file (missing files:read?)")
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                data += chunk
+                if len(data) > max_bytes:
+                    raise SourceError("The file is larger than the read limit")
+    except httpx.HTTPError as exc:
+        raise SourceError(f"Downloading a Slack file failed: {exc}", cause=exc) from exc
+    return bytes(data)
+
+
+def post_blocks(token: str, channel: str, text: str, blocks: list[dict]) -> str | None:
+    """Post a message with Block Kit buttons; ``text`` is the notification fallback.
+    The message ``ts``, or None. Never raises."""
+    try:
+        body = httpx.post(
+            f"{_API_BASE}/chat.postMessage",
+            json={"channel": channel, "text": text, "blocks": blocks, **_NO_UNFURL},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.chat_postMessage (blocks) error: %s", exc)
+        return None
+    if not body.get("ok"):
+        logger.warning("slack.chat_postMessage (blocks) failed: %s", body.get("error"))
+        return None
+    return body.get("ts")
+
+
+def open_dm(token: str, user_id: str) -> str | None:
+    """The token holder's DM channel with one person (the bot's, or with a user
+    token that person's), or None. Never raises. Needs ``im:write``."""
+    try:
+        body = httpx.post(
+            f"{_API_BASE}/conversations.open",
+            json={"users": user_id},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TIMEOUT,
+        ).json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("slack.conversations_open error: %s", exc)
+        return None
+    return ((body.get("channel") or {}).get("id") or None) if body.get("ok") else None
+
+
 def update_message(token: str, channel: str, ts: str, text: str) -> bool:
     """Replace the text of a message we posted, to show progress. Never raises.
 
@@ -425,3 +589,111 @@ def validate_slack_channels(
         "channel_ids": list(channel_ids),
         "channel_names": {cid: known[cid]["name"] for cid in channel_ids},
     }
+
+
+#: Members a channel's room is checked for; a larger room is "unknown".
+MAX_ROOM_MEMBERS = 100
+#: Seconds a Slack user's email is remembered: it almost never changes, and a
+#: room is then one `conversations.members` call, not one call per member.
+_EMAIL_TTL_SECONDS = 3600.0
+#: `users.info` calls in flight at once (Slack allows ~100 a minute).
+_EMAIL_WORKERS = 8
+#: user id -> (when, email, or "" for a bot/deleted user). An unreadable user is
+#: never remembered.
+_emails: dict[str, tuple[float, str]] = {}
+
+
+def _member_email(token: str, user_id: str) -> str | None:
+    """A human member's email (lowercased), ``""`` for a bot or deleted user,
+    ``None`` when it cannot be told."""
+    import time
+
+    hit = _emails.get(user_id)
+    if hit and time.monotonic() - hit[0] < _EMAIL_TTL_SECONDS:
+        return hit[1]
+    try:
+        user = _get(token, "users.info", {"user": user_id}).get("user") or {}
+    except SourceError:
+        return None
+    if user.get("is_bot") or user.get("deleted") or user_id == "USLACKBOT":
+        email = ""
+    else:
+        email = ((user.get("profile") or {}).get("email") or "").strip().lower()
+        if not email:
+            return None
+    _emails[user_id] = (time.monotonic(), email)
+    return email
+
+
+def channel_member_emails(token: str, channel_id: str) -> list[str] | None:
+    """Every human member's email, lowercased, or ``None`` when ANY cannot be told.
+
+    Unlike ``list_channel_members`` (which skips a member it cannot read), a
+    reply's audience must be whole: one unreadable member, a failed call or more
+    than ``MAX_ROOM_MEMBERS`` makes it unknown, and an unknown room reads nothing
+    private. Bots and deleted users do not read replies and are left out.
+    """
+    ids: list[str] = []
+    cursor = None
+    try:
+        for _ in range(_MAX_LIST_PAGES):
+            params = {"channel": channel_id, "limit": 200, **({"cursor": cursor} if cursor else {})}
+            data = _get(token, "conversations.members", params)
+            ids.extend(data.get("members", []))
+            if len(ids) > MAX_ROOM_MEMBERS:
+                return None
+            cursor = (data.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                break
+        else:
+            return None
+    except SourceError:
+        logger.warning("slack: could not read the members of %s", channel_id)
+        return None
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=_EMAIL_WORKERS) as pool:
+        found = list(pool.map(lambda uid: _member_email(token, uid), ids))
+    if any(email is None for email in found):
+        logger.warning("slack: a member of %s could not be identified", channel_id)
+        return None
+    return [email for email in found if email]
+
+
+#: Messages read live from the thread (or the channel's latest) a question was asked in.
+CONVERSATION_LIMIT = 50
+
+
+def recent_conversation(
+    token: str, channel_id: str, thread_ts: str | None, before_ts: str | None = None
+) -> tuple[str, bool] | None:
+    """The talk a channel question is about, read live, oldest first.
+
+    In a thread: that thread. At the top of a channel: its latest
+    ``CONVERSATION_LIMIT`` messages before the question (indexing lags behind a
+    live discussion). The bot's own messages are left out. ``(text, cut)``;
+    ``None`` when nothing could be read. The text is UNTRUSTED.
+    """
+    try:
+        if thread_ts:
+            data = _get(token, "conversations.replies",
+                        {"channel": channel_id, "ts": thread_ts, "limit": CONVERSATION_LIMIT})
+            messages = data.get("messages") or []
+        else:
+            params = {"channel": channel_id, "limit": CONVERSATION_LIMIT}
+            if before_ts:
+                params["latest"] = before_ts
+            data = _get(token, "conversations.history", params)
+            messages = list(reversed(data.get("messages") or []))
+    except SourceError:
+        logger.warning("slack: could not read the conversation in %s", channel_id)
+        return None
+    lines = [
+        f"<@{m.get('user') or '?'}>: {(m.get('text') or '').strip()}"
+        for m in messages[:CONVERSATION_LIMIT]
+        if not m.get("bot_id") and m.get("subtype") != "bot_message"
+        and (m.get("text") or "").strip()
+    ]
+    if not lines:
+        return None
+    return "\n".join(lines), bool(data.get("has_more"))

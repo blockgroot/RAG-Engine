@@ -6,7 +6,7 @@
  * bucket's duplicate cells at most), so no second place a total can be wrong.
  */
 import type { EChartsOption } from "echarts";
-import { SERIES_COLORS, cappedCategories, categoryColors, pick } from "../chartColors";
+import { SERIES_COLORS, cappedCategories, categoryColors, pick } from "./chartColors";
 
 export type Point = {
   bucket: string;
@@ -17,7 +17,7 @@ export type Point = {
   value: number;
 };
 
-export type DetailRow = {
+type DetailRow = {
   subject?: string | null;
   actor?: string | null;
   state?: string | null;
@@ -100,7 +100,7 @@ export function withUnit(value: number, unit?: string): string {
 
 /** Buckets are UTC midnights from `date_trunc`; formatting them in local time
  *  turned "2026-04-01" into "Mar 31" west of Greenwich. */
-export function formatBucket(iso: string, period: string): string {
+function formatBucket(iso: string, period: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   if (period === "quarter") {
@@ -170,7 +170,7 @@ function bucketKey(iso: string, period: string): string {
  * or by time bucket when it is not grouped. Unmatched means no rows rather
  * than all rows: another repository's commits under this bar is worse than none.
  */
-export function detailsFor(
+function detailsFor(
   rows: DetailRow[],
   { groupBy, group, bucket, period, blanks = [] }: {
     groupBy?: string | null;
@@ -202,7 +202,7 @@ export function detailsFor(
 
 /** Sentiment order, negative to positive, fixed so segments always stack the
  *  same way regardless of row order. */
-export const SENTIMENT_ORDER = ["very negative", "negative", "neutral", "positive", "very positive"];
+const SENTIMENT_ORDER = ["very negative", "negative", "neutral", "positive", "very positive"];
 const SENTIMENT_COLORS: Record<string, string> = {
   "very negative": "#b42318",
   negative: "#f04438",

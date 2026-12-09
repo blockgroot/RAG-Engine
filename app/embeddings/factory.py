@@ -13,14 +13,8 @@ from .base import EmbeddingProvider
 from .local import LocalEmbeddingProvider
 from .remote import RemoteEmbeddingProvider
 
-# (model, device) -> provider. Cleared only via ``clear_embedding_provider_cache``
-# (tests that must force a fresh load).
+# (model, device) -> provider.
 _local_cache: dict[tuple[str, str | None, int], LocalEmbeddingProvider] = {}
-
-
-def clear_embedding_provider_cache() -> None:
-    """Drop cached local embedders (tests / explicit process recycle)."""
-    _local_cache.clear()
 
 
 def build_embedding_provider(

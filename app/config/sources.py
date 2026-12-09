@@ -131,12 +131,6 @@ class LinearSettings:
         )
 
 
-# Reading Forms RESPONSES needs its own scope, opt-in with
-# GOOGLE_FORMS_ENABLED=true (then reconnect Google): defaulting it on would
-# make every connected tenant reconnect. `drive.readonly` already finds forms.
-GOOGLE_FORMS_SCOPE = "https://www.googleapis.com/auth/forms.responses.readonly"
-
-
 # Expanding a Drive `group:` grant needs the Admin SDK Directory scope and a
 # Workspace-admin connection (else 403, failing closed to "no groups").
 # Opt-in with GOOGLE_GROUPS_ENABLED=true, then reconnect once.
@@ -162,9 +156,6 @@ class GoogleSettings:
     # Ceilings on the Drive folder crawl; hitting one is LOGGED, never silent.
     max_walk_folders: int = 500
     max_documents: int = 2000
-    #: Form-response reading (sentiment charts). Off: enabling makes every tenant
-    #: reconnect Google.
-    forms_enabled: bool = False
     #: Expand a Drive ``group:`` grant into its members for access filtering.
     #: Off: needs an extra scope (every tenant reconnects) and a Workspace-admin
     #: connection. Off, a group-shared file is withheld from all but the
@@ -173,13 +164,9 @@ class GoogleSettings:
 
     @classmethod
     def from_env(cls) -> "GoogleSettings":
-        forms_enabled = env_bool("GOOGLE_FORMS_ENABLED", False)
         groups_enabled = env_bool("GOOGLE_GROUPS_ENABLED", False)
         scopes = os.getenv("GOOGLE_OAUTH_SCOPES", cls.scopes)
-        # Appended, only when asked, so a GOOGLE_OAUTH_SCOPES override still gets
-        # Forms access when the flag is on.
-        if forms_enabled and GOOGLE_FORMS_SCOPE not in scopes:
-            scopes = f"{scopes} {GOOGLE_FORMS_SCOPE}"
+        # Appended, only when asked, so a GOOGLE_OAUTH_SCOPES override still gets it.
         if groups_enabled and GOOGLE_GROUPS_SCOPE not in scopes:
             scopes = f"{scopes} {GOOGLE_GROUPS_SCOPE}"
         return cls(
@@ -187,7 +174,6 @@ class GoogleSettings:
             client_secret=os.getenv("GOOGLE_CLIENT_SECRET"),
             redirect_uri=_oauth_redirect("GOOGLE_REDIRECT_URI", "google"),
             scopes=scopes,
-            forms_enabled=forms_enabled,
             groups_enabled=groups_enabled,
             max_walk_folders=int(
                 os.getenv("GOOGLE_MAX_WALK_FOLDERS") or cls.max_walk_folders
@@ -474,9 +460,6 @@ class AutoSyncSettings:
     # start 40 ingests at once); raise it, not the interval, when schedules slip.
     interval_hours: int = 1
     batch_size: int = 5
-    #: Secret for ``POST /internal/tick``. Unset disables it: an open tick spends
-    #: every tenant's provider quota.
-    tick_secret: str | None = None
 
     @classmethod
     def from_env(cls) -> "AutoSyncSettings":
@@ -496,7 +479,6 @@ class AutoSyncSettings:
                     os.getenv("AUTO_SYNC_BATCH_SIZE") or cls.batch_size
                 ),
             ),
-            tick_secret=(os.getenv("INTERNAL_TICK_SECRET") or None),
         )
 
 

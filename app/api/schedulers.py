@@ -7,20 +7,18 @@ the session, so nobody touches another person's schedulers.
 
 from __future__ import annotations
 
-import re
 
 import json
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ..db.connection import get_connection
 from ..schedulers import reports as sched_reports
 from ..schedulers import store as sched_store
-from ..schedulers.prompts import CREATE_SCHEDULER_TOOL, build_setup_system_prompt
 from ..schedulers.store import FREQUENCIES, SUPPORTED_PROVIDERS, SchedulerError
-from ..security.rate_limit import limit_question, require_model
+from ..security.rate_limit import require_model
 from .deps import SessionClaims, get_session
 from .validation import bounded
 
@@ -31,10 +29,6 @@ router = APIRouter(prefix="/schedulers", tags=["schedulers"])
 # A standing instruction, not an essay. Long enough for a real multi-clause
 # request, short enough that it can't bloat every future report's prompt.
 MAX_PROMPT_CHARS = 2000
-# The setup chat is a three-slot conversation, so a long history means
-# something has gone wrong (or is being abused to smuggle a large prompt).
-MAX_SETUP_MESSAGES = 20
-MAX_SETUP_MESSAGE_CHARS = 4000
 
 
 def _payload(scheduler, workspace_names: dict[str, str] | None = None) -> dict:
@@ -420,6 +414,16 @@ def get_my_report(report_id: str, session: SessionClaims = Depends(get_session))
     }
 
 
+@router.get("/reports/{report_id}/runs")
+def list_report_runs(report_id: str, session: SessionClaims = Depends(get_session)):
+    """The other runs of this report's schedule, for the report page's
+    Previous / Next and date list. 404 like ``get_my_report``."""
+    runs, truncated = sched_reports.list_runs(session.org_id, session.user_id, report_id)
+    if not runs:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return {"runs": [{"id": i, "created_at": t.isoformat()} for i, t in runs], "truncated": truncated}
+
+
 class UpdateSchedulerRequest(BaseModel):
     frequency: str | None = None
     prompt: str | None = None
@@ -460,104 +464,3 @@ def delete(scheduler_id: str, session: SessionClaims = Depends(get_session)):
     ):
         raise HTTPException(status_code=404, detail="Scheduler not found")
     return None
-
-
-# --------------------------------------------------------------------------
-# Chat-driven setup
-# --------------------------------------------------------------------------
-
-
-class SetupMessage(BaseModel):
-    role: str = Field(pattern="^(user|assistant)$")
-    content: str
-
-
-class SetupChatRequest(BaseModel):
-    messages: list[SetupMessage]
-
-
-@router.post("/setup-chat")
-def setup_chat(
-    body: SetupChatRequest, session: SessionClaims = Depends(get_session)
-):
-    """One turn of the conversational setup flow.
-
-    Stateless: the caller resends the history (three fields need no stored
-    conversation). Returns ``{"done": true, "scheduler": ...}`` or
-    ``{"done": false, "reply": ...}``.
-    """
-    limit_question(session)
-
-    if not body.messages:
-        raise HTTPException(status_code=400, detail="messages must not be empty")
-    if len(body.messages) > MAX_SETUP_MESSAGES:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "This setup conversation is too long. Start a new one and state "
-                "the service, frequency, and what you want in one message."
-            ),
-        )
-    for message in body.messages:
-        bounded(
-            message.content.strip(),
-            field="message content",
-            limit=MAX_SETUP_MESSAGE_CHARS,
-        )
-
-    # The chat flow has no space slot, so only org-wide providers are offered.
-    connected = [
-        c["provider"]
-        for c in _connected_providers(session.org_id, session.user_id)
-        if c["scope"] == "org"
-    ]
-
-    # Lazy import: keeps the LLM client out of module import time, matching how
-    # githublive/credentials defer theirs.
-    from ..core.exceptions import ProviderError
-    from ..llm import build_aux_llm_provider
-    from ..llm.routed import use_payer_keys
-
-    use_payer_keys(session.org_id, session.user_id)  # their key, else the company's, else ours
-
-    messages = [
-        {"role": "system", "content": build_setup_system_prompt(connected)},
-        *({"role": m.role, "content": m.content} for m in body.messages),
-    ]
-
-    try:
-        result = build_aux_llm_provider().generate_with_tools(
-            messages, tools=[CREATE_SCHEDULER_TOOL], tool_choice="auto"
-        )
-    except ProviderError as exc:
-        logger.warning("Scheduler setup chat failed: %s", exc)
-        raise HTTPException(
-            status_code=503,
-            detail="Could not reach the assistant just now. Please try again.",
-        ) from exc
-
-    if not result.tool_calls:
-        return {"done": False, "reply": result.text or ""}
-
-    call = result.tool_calls[0]
-    try:
-        arguments = json.loads(call.arguments or "{}")
-    except json.JSONDecodeError:
-        # A malformed tool call is a model failure, not a user error — ask
-        # again rather than surfacing a parse error.
-        return {
-            "done": False,
-            "reply": "Sorry, I lost track of that. Which service, how often, "
-            "and what should the report cover?",
-        }
-
-    # Tool arguments are untrusted: the model may name an unconnected provider
-    # or invent a frequency.
-    scheduler = _create_scheduler_checked(
-        session.org_id,
-        session.user_id,
-        str(arguments.get("provider") or ""),
-        str(arguments.get("frequency") or ""),
-        str(arguments.get("prompt") or ""),
-    )
-    return {"done": True, "scheduler": _payload(scheduler)}

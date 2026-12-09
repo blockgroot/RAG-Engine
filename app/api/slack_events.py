@@ -3,8 +3,8 @@
 An adapter, not an agent: routing, the gate, the strict prompt and memory
 are reused, so nothing here decides an answer.
 
-- In a channel: answers from THAT channel only (`slack:channel:<id>` tag),
-which everyone present can already read.
+- In a channel: every connected tool, as the ROOM (`security.room`): only what
+EVERY member can open, plus that channel and its live thread. Never as the asker.
 - In a DM: what the asker can read in the app (company and their spaces).
 
 Identity: `team_id` is the connection's `external_workspace_id`; the Slack
@@ -14,14 +14,17 @@ means no answer.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
+import threading
 import re
 import logging
 import time
 from dataclasses import dataclass
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, status
+from psycopg.types.json import Json
 
 from ..agent.routing import _NO_MATCH, NOT_CHART_GAPS, choose_agent, choose_scope
 from ..feedback import record_gap
@@ -37,8 +40,8 @@ from ..config.settings import SlackSettings
 from ..core.exceptions import ProviderError
 from ..insights.resolve import spec_to_dict
 from ..db.connection import get_connection
-from ..sources.slack_utils import channel_tag, post_message, update_message, upload_file
-from .deps import get_slack_agent
+from ..askfriend import replies as askfriend_replies
+from ..sources.slack_utils import channel_tag, open_dm, post_message, update_message, upload_file
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +102,13 @@ def _org_for_team(team_id: str) -> tuple[str, str | None] | None:
 _NO_DM_ACCESS = (
     "Slack is connected to Handbook only in spaces you're not in, so I can't answer "
     "you here. Ask in the Handbook web app, or ask your admin to connect Slack company-wide."
+)
+
+#: The web chat's limit (``api/chat_stream.MAX_QUESTION_CHARS``), the same for Slack.
+MAX_SLACK_QUESTION_CHARS = 4000
+_TOO_LONG = (
+    f"That question is too long for me (the limit is {MAX_SLACK_QUESTION_CHARS} "
+    "characters). Ask it in a shorter form."
 )
 
 
@@ -226,15 +236,17 @@ class SlackAnswer:
 
 
 def _asks_for_chart(question: str) -> bool:
-    """Does this channel question ask to SEE a chart, or how many of something?
+    """Does this channel question ask to SEE a chart?
 
-    The same check Ask runs (``resolve.classify_route``). Never raises: a failed
+    The same check Ask runs (``resolve.classify_route``), read from the whole
+    question. A count is not a chart ask: it is routed like any question, and
+    charted only when narrowed (Ask's count-chart rule). Never raises: a failed
     check is an ordinary question.
     """
     try:
         from ..insights.resolve import classify_route
 
-        return classify_route(question, github=False).chart_ask in ("visual", "count")
+        return classify_route(question, github=False).chart_ask == "visual"
     except Exception:  # noqa: BLE001
         logger.warning("slack: chart question check failed", exc_info=True)
         return False
@@ -266,58 +278,39 @@ def _answer(
     viewer: Viewer | None = None,
     channel_id: str | None = None,
     other_scopes: list[tuple[str | None, str]] | None = None,
+    conversation: tuple[str, str, bool] | None = None,
 ) -> SlackAnswer:
-    """Run the existing pipeline; ``tags`` set means channel-scoped Slack only.
+    """Run the existing pipeline over every connected tool, as the web chat does.
 
     ``scope_label`` ("Company", a space) prefixes the reply with where it
     looked; omitted in a channel. ``user_id`` is carried so an unanswered
     question is logged as a gap with a person (counted distinct).
+    ``conversation`` (``(title, text, cut)``) is the channel talk the question
+    was asked in, read live, joining the answer like an attached file.
     """
     watch_question(question)  # logged, never refused (guard/live.py)
-    # A channel reply is read by the whole room, so it is built only from what
-    # the scope can read, never as the asker. Decided here so no caller forgets.
-    if scope_label is None:
-        # ...plus that ONE channel's own documents: everyone reading the reply is in
-        # it. Never the asker's other channels.
+    # A channel reply is read by the whole ROOM, so it reads only what every
+    # member can open (`security.room`), never as the asker. Anything but the room
+    # of THIS channel is replaced here, so no caller can widen it.
+    if scope_label is None and not _is_room_of(viewer, channel_id):
         viewer = Viewer(
             public_only=True,
             channels=(channel_id,) if channel_id else (),
         )
 
     chart_in_channel = bool(tags) and _asks_for_chart(question)
-    if tags and not chart_in_channel:
-        # Pinned to Slack and one channel, through the agent's pipeline: only this
-        # caller needs a tag filter.
-        result = get_slack_agent().pipeline.answer(
-            question,
-            org_id=org_id,
-            workspace_id=workspace_id,
-            tags=tags,
-            viewer=viewer,
-        )
-        if not result.answered and not result.access_restricted:
-            record_gap(
-                org_id=org_id,
-                question=question,
-                resolved_question=result.resolved_question,
-                answer=result.answer,
-                workspace_id=workspace_id,
-                user_id=user_id,
-                agent="slack",
-                surface="slack",
-                gate_score=result.top_score,
-            )
-        return SlackAnswer(_to_slack_mrkdwn(result.answer))
-
     if chart_in_channel:
-        # A chart of THIS channel only, as the room's viewer (public + this channel).
-        decision = choose_agent(question, org_id, workspace_id=workspace_id,
-                                viewer=viewer, chart_mode=True, channel_tag=tags[0])
+        # Any connector's chart, as the ROOM (only what every member can open). The
+        # model reads which channel it was asked in, so "this channel" means it.
+        decision = choose_agent(
+            _naming_channel(question, org_id, workspace_id, channel_id), org_id,
+            workspace_id=workspace_id, viewer=viewer, chart_mode=True)
     else:
         # Slack has no Chart toggle: a chart ask goes to Chart mode. The viewer
-        # offers the asker's document tables and paragraph figures.
+        # offers the asker's document tables and paragraph figures. A channel draws
+        # only a chart of itself (above), so its words never pick another tool's.
         decision = choose_agent(question, org_id, workspace_id=workspace_id,
-                                viewer=viewer, chart_from_words=True)
+                                viewer=viewer, chart_from_words=scope_label is not None)
         if other_scopes and _chart_refused(decision):
             # A DM tries the asker's other scopes in turn; the label names the one that answered.
             for scope_id, name in other_scopes[:MAX_DM_CHART_SCOPES]:
@@ -327,7 +320,7 @@ def _answer(
                     decision, workspace_id, scope_label = other, scope_id, name
                     break
     from ..agent.orchestration import build_agent_graph
-    from .chat import _agent_getters
+    from .chat_stream import _agent_getters
 
     # Carry the chart spec as the web chat does: dropping it leaves InsightsAgent
     # with nothing and it refuses.
@@ -350,16 +343,28 @@ def _answer(
     }
     from ..insights.table_answers import reset_answers, use_answers
 
+    from ..graph import plan as graph_plan
+
     figures = use_answers(getattr(decision, "table_answers", ()))
+    # Every tool the question names, searched together, as the web chat does.
+    plan = None if chart_spec is not None else _connected_plan(
+        question, org_id, workspace_id, viewer, decision.agent_key)
+    plan_token = graph_plan.use_plan(plan)
     try:
-        response = build_agent_graph(_agent_getters()).invoke(graph_input)["response"]
+        response = None
+        if conversation is not None and chart_spec is None:
+            response = _with_conversation(
+                question, org_id, workspace_id, viewer, decision.agent_key, conversation)
+        if response is None:
+            response = build_agent_graph(_agent_getters()).invoke(graph_input)["response"]
     finally:
+        graph_plan.reset_plan(plan_token)
         reset_answers(figures)
     if not getattr(response, "grounded", True) and not getattr(response, "access_restricted", False):
         # The web chat's one retry of a refusal across every tool that cleared
         # the gate (`chat._refusal_retry`), so Slack answers what the app does.
         from ..graph import plan as graph_plan
-        from .chat import _refusal_retry
+        from .chat_stream import _refusal_retry
 
         elsewhere = _refusal_retry(decision, None, org_id, workspace_id)
         if elsewhere is not None:
@@ -370,6 +375,16 @@ def _answer(
                     {**graph_input, "requested_agent": decision.agent_key})["response"]
             finally:
                 graph_plan.reset_plan(token)
+    if conversation is not None and chart_spec is None and not getattr(response, "grounded", True):
+        # The tool could not answer, but the thread may: never drop what was read.
+        response = _thread_and_the_rest(question, org_id, conversation, response)
+    if chart_spec is None and not getattr(response, "grounded", True):
+        # "hi", "thanks", "what can you do?": a short reply, not a refusal or a gap.
+        from .chat_stream import _small_talk
+
+        talk = _small_talk(response, decision, org_id, workspace_id, question, False)
+        if talk is not None:
+            return SlackAnswer(_to_slack_mrkdwn(talk.answer))
     # Same gap log as the web chat. `getattr`: a missing field costs the gap log,
     # never the answer; absent counts as grounded.
     if not getattr(response, "grounded", True) and not getattr(
@@ -405,7 +420,124 @@ def _answer(
             period=getattr(response, "chart_period", None) or "month",
             with_values=with_values + link,
         )
+    if getattr(response, "github_link_hint", False):
+        # The web chat's "Link your GitHub account" button, as a Slack link.
+        with_values += _account_link()
     return SlackAnswer(with_values)
+
+
+def _account_link() -> str:
+    """A link to the web app's Account page, where a GitHub account is linked.
+    Empty when the web address is not configured."""
+    from ..config.settings import ApiSettings
+
+    base = (ApiSettings.from_env().frontend_url or "").rstrip("/")
+    if not base.startswith(("https://", "http://")):
+        return ""
+    return f"\n<{base}/account|Link your GitHub account>"
+
+
+def _channel_room(org_id: str, token: str, channel: str) -> Viewer:
+    """The viewer for a reply in ``channel``: what EVERY member can open."""
+    from ..security.room import cached_room_viewer
+    from ..sources.slack_utils import channel_member_emails
+
+    return cached_room_viewer(org_id, channel, lambda: channel_member_emails(token, channel))
+
+
+def _channel_conversation(token: str, channel: str, event: dict) -> tuple[str, str, bool] | None:
+    """The thread the question is in, or the channel's latest talk before it, read
+    live as ``(title, text, cut)``. The room already reads this channel."""
+    from ..sources.slack_utils import recent_conversation
+
+    in_thread = event.get("thread_ts")
+    read = recent_conversation(token, channel, in_thread, before_ts=None if in_thread else event.get("ts"))
+    if read is None:
+        return None
+    text, cut = read
+    title = "this Slack thread" if in_thread else "the latest messages in this Slack channel"
+    return title, text, cut
+
+
+#: Joins a thread answer to the tool's own refusal, so what was NOT found (and
+#: why) is said plainly under what was.
+REST_OF_QUESTION = "About the rest of your question: "
+
+
+def _thread_and_the_rest(question, org_id, conversation, refused):
+    """The part of the question the channel talk answers, then the routed tool's
+    own refusal for the rest, word for word (not found, not open to everyone, or
+    needs reconnecting). ``refused`` unchanged when the talk answers nothing
+    either. Never raises."""
+    import dataclasses
+
+    from ..agent.rag_pipeline_agent import RagPipelineAgent
+    from .chat_stream import AGENT_POLICY, _agent_getters
+
+    try:
+        title, text, _cut = conversation
+        thread = _agent_getters()[AGENT_POLICY]().pipeline.answer_from_conversation(
+            question, title, text, org_id=org_id)
+    except Exception:  # noqa: BLE001 - the refusal still stands
+        logger.warning("slack: thread answer failed", exc_info=True)
+        return refused
+    if not thread.answered:
+        return refused
+    talk = RagPipelineAgent._to_response(thread)
+    return dataclasses.replace(
+        refused, answer=f"{talk.answer}\n\n{REST_OF_QUESTION}{refused.answer}",
+        cited=talk.cited)
+
+
+def _is_room_of(viewer: Viewer | None, channel_id: str | None) -> bool:
+    """True only for the room viewer of exactly this channel (`security.room`)."""
+    return bool(
+        viewer is not None and channel_id and viewer.public_only and not viewer.email
+        and viewer.channels == (channel_id,)
+    )
+
+
+def _connected_plan(question, org_id, workspace_id, viewer, routed):
+    """The web chat's graph plan, narrowed to the tools the question names
+    (`chat._stream_answer_body`), or ``None``. Never fails an answer."""
+    from ..config.settings import GraphSettings
+    from ..graph import plan as graph_plan
+    from .chat_stream import _graph_connected_enabled, _named_connected_tools
+
+    try:
+        settings = GraphSettings.from_env()
+        if not settings.retrieval_enabled:
+            return None
+        plan = graph_plan.build_plan(org_id, workspace_id, question, viewer, settings=settings)
+        if plan is not None and _graph_connected_enabled():
+            connected = graph_plan.connected_tools(
+                plan, routed, _named_connected_tools(question, org_id, workspace_id))
+            if connected:
+                plan = plan.connected(connected, search=connected - {routed})
+        return plan
+    except Exception:  # noqa: BLE001 - the graph may only ever add
+        logger.warning("slack: graph plan not built", exc_info=True)
+        return None
+
+
+def _with_conversation(question, org_id, workspace_id, viewer, routed, conversation):
+    """The routed tool's answer with the channel talk joined: like an attached file
+    for a searched tool (the pipeline's gate and strict prompt unchanged), as a
+    fenced CONVERSATION beside GitHub's live read. ``None`` for charts, which
+    answer as before."""
+    from ..agent.rag_pipeline_agent import RagPipelineAgent
+    from .chat_stream import AGENT_GITHUB, _agent_getters
+
+    agent = _agent_getters().get(routed, lambda: None)()
+    if routed == AGENT_GITHUB and agent is not None:
+        return agent.answer(question, org_id, workspace_id=workspace_id, viewer=viewer,
+                            conversation=conversation[1])
+    pipeline = getattr(agent, "pipeline", None)
+    if pipeline is None:
+        return None
+    result = pipeline.answer(question, org_id, workspace_id=workspace_id,
+                             attachments=[conversation], viewer=viewer)
+    return RagPipelineAgent._to_response(result)
 
 
 def _naming_channel(
@@ -478,23 +610,115 @@ _SEARCHING_LATE = "_Thank you for your patience. Searching your connected tools 
 DELAY_NOTICE_SECONDS = 15
 
 
-def _first_delivery(event_id: str) -> bool | None:
+def _first_delivery(event_id: str, team_id: str = "", event: dict | None = None) -> bool | None:
     """True for the first delivery of a Slack event, False for a repeat.
 
     None when the receipt cannot be written: the caller then falls back to
-    dropping Slack's resends, so a broken table never answers twice.
+    dropping Slack's resends, so a broken table never answers twice. With
+    ``event``, the receipt also keeps the question as 'pending' until it is
+    answered, so a restart mid-answer does not lose it (``replay_lost_questions``).
     """
     try:
         with get_connection() as conn:
             row = conn.execute(
-                "INSERT INTO slack_event_receipts (event_id) VALUES (%s) "
+                "INSERT INTO slack_event_receipts "
+                "(event_id, status, team_id, event, alive_at, attempts) "
+                "VALUES (%s, %s, %s, %s, now(), 1) "
                 "ON CONFLICT (event_id) DO NOTHING RETURNING 1",
-                (event_id,),
+                (event_id, "pending" if event is not None else "done", team_id or None,
+                 Json(event) if event is not None else None),
             ).fetchone()
         return row is not None
     except Exception:  # noqa: BLE001 - fall back to the resend rule
         logger.warning("slack.bot: could not record event %s", event_id, exc_info=True)
         return None
+
+
+#: The answering process beats this often; silent four times over, it died.
+QUESTION_HEARTBEAT_SECONDS = 30
+QUESTION_DEAD_AFTER_SECONDS = 120
+#: A lost question is re-answered within this window, at most this many times.
+REPLAY_WINDOW_MINUTES = 30
+MAX_QUESTION_ATTEMPTS = 3
+
+
+def _answer_durably(event_id: str, event: dict, team_id: str, *, waited: bool) -> None:
+    """``_handle`` with a heartbeat on its receipt, then marked done (its text
+    cleared) however it ended: only a process that DIED leaves it pending."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(QUESTION_HEARTBEAT_SECONDS):
+            try:
+                with get_connection() as conn:
+                    conn.execute(
+                        "UPDATE slack_event_receipts SET alive_at = now() "
+                        "WHERE event_id = %s AND status = 'pending'", (event_id,),
+                    )
+            except Exception:  # noqa: BLE001 - a missed beat, never a failed answer
+                logger.warning("slack.bot: heartbeat for %s failed", event_id, exc_info=True)
+
+    threading.Thread(target=beat, name=f"slack-alive-{event_id}", daemon=True).start()
+    try:
+        _handle(event, team_id, waited=waited)
+    finally:
+        stop.set()
+        try:
+            with get_connection() as conn:
+                conn.execute(
+                    "UPDATE slack_event_receipts SET status = 'done', event = NULL "
+                    "WHERE event_id = %s", (event_id,),
+                )
+        except Exception:  # noqa: BLE001 - at worst it is replayed once, as delayed
+            logger.warning("slack.bot: could not close receipt %s", event_id, exc_info=True)
+
+
+def replay_lost_questions(limit: int = 5) -> int:
+    """Re-answer questions whose answering process died; returns how many.
+
+    Pending, silent past ``QUESTION_DEAD_AFTER_SECONDS`` (a live answer keeps
+    beating, so it is never answered twice), received within the window, under
+    the attempt cap. Claimed in one statement (``SKIP LOCKED``), so two
+    instances never take the same one. Each runs on its own thread and says
+    the answer was delayed. Past the window or the cap it is given up, its
+    text cleared.
+    """
+    with get_connection() as conn:
+        given_up = conn.execute(
+            """
+            UPDATE slack_event_receipts SET status = 'done', event = NULL
+             WHERE status = 'pending'
+               AND alive_at < now() - make_interval(secs => %s)
+               AND (received_at < now() - make_interval(mins => %s) OR attempts >= %s)
+            """,
+            (QUESTION_DEAD_AFTER_SECONDS, REPLAY_WINDOW_MINUTES, MAX_QUESTION_ATTEMPTS),
+        ).rowcount
+        lost = conn.execute(
+            """
+            WITH lost AS (
+                SELECT event_id FROM slack_event_receipts
+                 WHERE status = 'pending'
+                   AND alive_at < now() - make_interval(secs => %s)
+                 ORDER BY received_at
+                 LIMIT %s
+                 FOR UPDATE SKIP LOCKED
+            )
+            UPDATE slack_event_receipts r
+               SET attempts = r.attempts + 1, alive_at = now()
+              FROM lost WHERE r.event_id = lost.event_id
+            RETURNING r.event_id, r.team_id, r.event
+            """,
+            (QUESTION_DEAD_AFTER_SECONDS, limit),
+        ).fetchall()
+    if given_up:
+        logger.warning("slack.bot: gave up on %s question(s) lost in a restart", given_up)
+    for event_id, team_id, event in lost:
+        logger.info("slack.bot: re-answering %s, lost in a restart", event_id)
+        threading.Thread(
+            target=_answer_durably, args=(event_id, event, team_id or ""),
+            kwargs={"waited": True}, name=f"slack-replay-{event_id}", daemon=True,
+        ).start()
+    return len(lost)
 
 
 def _waited(payload: dict) -> bool:
@@ -555,6 +779,15 @@ def _handle(event: dict, team_id: str, *, waited: bool = False) -> None:
     if is_dm and token_workspace_id is not None and not _in_a_slack_space(org_id, team_id, user.id):
         post_message(token, channel, _NO_DM_ACCESS, thread_ts)
         return
+    from ..config.settings import RequestBudgetSettings
+    from ..llm.openai_provider import start_call_cap
+
+    # The same ceiling on model requests as a web question (this thread's context).
+    start_call_cap(RequestBudgetSettings.from_env().max_model_calls)
+    if len(text) > MAX_SLACK_QUESTION_CHARS:
+        # The web app's cap: Slack allows ~40k characters, which went to the model whole.
+        post_message(token, channel, _TOO_LONG, thread_ts)
+        return
 
     # Slack has no model picker, so whose key pays decides the model: the
     # asker's own when they use it everywhere (a DM or a channel mention alike),
@@ -565,7 +798,7 @@ def _handle(event: dict, team_id: str, *, waited: bool = False) -> None:
         from ..security.rate_limit import no_model_message
 
         # Said in the thread, never a silent bot: the asker learns what to do.
-        post_message(token, channel, no_model_message(getattr(user, "role", None)), thread_ts)
+        post_message(token, channel, no_model_message(getattr(user, "role", None), org_id), thread_ts)
         return
     model = use_payer_keys(org_id, user.id)
     use_model(model, org_id=org_id, user_id=user.id)
@@ -629,6 +862,20 @@ def _handle(event: dict, team_id: str, *, waited: bool = False) -> None:
     placeholder_ts = post_message(token, channel, _SEARCHING_LATE if waited else _SEARCHING, thread_ts)
 
     try:
+        conversation = None
+        if is_dm:
+            # Viewer from the resolved Handbook user, not the Slack profile, so both
+            # surfaces agree on who is asking.
+            viewer = viewer_for_person(org_id, user.email)
+        else:
+            # The ROOM reads the reply: only what every member can open. Both are
+            # Slack reads, so they run side by side.
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                room = pool.submit(_channel_room, org_id, token, channel)
+                talk = pool.submit(_channel_conversation, token, channel, event)
+                viewer, conversation = room.result(), talk.result()
         reply = _answer(
             text,
             org_id,
@@ -636,14 +883,18 @@ def _handle(event: dict, team_id: str, *, waited: bool = False) -> None:
             tags,
             scope_label,
             user_id=user.id,
-            # Viewer from the resolved Handbook user, not the Slack profile, so both
-            # surfaces agree on who is asking.
-            viewer=viewer_for_person(org_id, user.email),
+            viewer=viewer,
             # The room the reply lands in, so a channel answer may read that
             # channel's own threads without being anybody.
             channel_id=channel,
             other_scopes=other_scopes,
+            conversation=conversation,
         )
+        if getattr(viewer, "room_note", None):
+            # Never a partial room that reads as whole.
+            import dataclasses
+
+            reply = dataclasses.replace(reply, text=reply.text + f"\n_{viewer.room_note}_")
     except Exception as exc:  # noqa: BLE001 - a failed answer must still reply
         logger.warning("slack.bot answer failed for org %s: %s", org_id, exc, exc_info=True)
         reply = SlackAnswer(_ERROR)
@@ -711,6 +962,43 @@ def _is_bot_traffic(event: dict, bot_users: set[str]) -> bool:
     return any(f"<@{u}>" in text for u in bot_users)
 
 
+def _visible_to_bot(payload: dict) -> bool:
+    """Slack names the installation an event was delivered for: the bot's means the
+    bot is in that conversation (a DM with it). A person's sign-in alone does not."""
+    return any(a.get("is_bot") for a in payload.get("authorizations") or [])
+
+
+#: ``(team, slack user) -> the bot's DM channel with them``; only successes are kept,
+#: so a failed lookup is tried again rather than silencing that person for good.
+_BOT_DMS: dict[tuple[str, str], str] = {}
+_BOT_DMS_MAX = 4096
+
+
+def _is_bot_dm(team_id: str, event: dict) -> bool:
+    """Whether a DM message is in the bot's own DM with its sender (a question to
+    us) rather than between two people. Unknown is False: a DM between people is
+    never answered, at worst a question waits for the sender to ask again."""
+    user, channel = event.get("user"), event.get("channel")
+    if not user or not channel:
+        return False
+    key = (team_id, user)
+    if key not in _BOT_DMS:
+        scope = _org_for_team(team_id)
+        if scope is None:
+            return False
+        try:
+            token = get_live_connection_token(scope[0], "slack", workspace_id=scope[1])
+        except ProviderError:
+            return False
+        found = open_dm(token, user)
+        if not found:
+            return False
+        if len(_BOT_DMS) >= _BOT_DMS_MAX:
+            _BOT_DMS.clear()
+        _BOT_DMS[key] = found
+    return _BOT_DMS[key] == channel
+
+
 def _is_channel_content(event: dict) -> bool:
     """A message posted, edited or deleted in a channel (not a DM, not a mention).
 
@@ -767,7 +1055,7 @@ async def slack_events_own_app(
     """
     from ..auth.org_apps import org_for_app_key
 
-    found = org_for_app_key("slack", app_key)
+    found = await asyncio.to_thread(org_for_app_key, "slack", app_key)
     if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     org_id, secret = found
@@ -788,8 +1076,8 @@ async def _receive(
     org_id: str | None = None,
 ):
     if not secret:
-        # Same posture as INTERNAL_TICK_SECRET: an unconfigured secret closes
-        # the route rather than leaving an unauthenticated one open.
+        # An unconfigured secret closes the route rather than leaving an
+        # unauthenticated one open.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
     body = await request.body()
@@ -804,12 +1092,30 @@ async def _receive(
 
     # A company's app holds its own signing secret, so its requests are trusted
     # only for a Slack workspace connected to that company.
+    scope = None
     if org_id is not None:
-        scope = _org_for_team(payload.get("team_id") or "")
+        # Off the event loop: a pool wait here froze every request on this worker
+        # and missed Slack's 3s ack, so Slack resent.
+        scope = await asyncio.to_thread(_org_for_team, payload.get("team_id") or "")
         if scope is None or scope[0] != org_id:
             return {"ok": True}
 
     event = payload.get("event") or {}
+
+    # Ask a friend's signed-in askers make Slack send their DMs with PEOPLE too.
+    # A colleague's reply to a note is recorded (never its text); any other DM
+    # the bot is not part of is dropped unread, never answered as a question.
+    if askfriend_replies.is_dm_message(event):
+        team = payload.get("team_id") or ""
+        if scope is None:
+            scope = await asyncio.to_thread(_org_for_team, team)
+        if scope is not None:
+            watches = await asyncio.to_thread(askfriend_replies.watching, scope[0], team, event)
+            if watches:
+                background.add_task(askfriend_replies.record_replies, scope[0], event, watches)
+                return {"ok": True}
+        if not _visible_to_bot(payload) and not await asyncio.to_thread(_is_bot_dm, team, event):
+            return {"ok": True}
 
     # A channel message is a content change: flag a sync of the connections
     # indexing it and never answer (questions arrive as `app_mention`). Edits and
@@ -836,12 +1142,16 @@ async def _receive(
     # resend is answered unless that event id already was. Without an id (or
     # when the receipt cannot be written), every resend is dropped as before.
     event_id = str(payload.get("event_id") or "")
-    first = _first_delivery(event_id) if event_id else None
+    team_id = payload.get("team_id") or ""
+    first = (await asyncio.to_thread(_first_delivery, event_id, team_id, event)
+             if event_id else None)
     if first is False or (first is None and x_slack_retry_num):
         logger.info("slack.bot ignoring a repeat delivery (retry #%s)", x_slack_retry_num or 0)
         return {"ok": True}
 
-    background.add_task(
-        _handle, event, payload.get("team_id") or "", waited=_waited(payload)
-    )
+    if first:
+        # Kept until answered: a restart mid-answer is re-answered, not lost.
+        background.add_task(_answer_durably, event_id, event, team_id, waited=_waited(payload))
+    else:
+        background.add_task(_handle, event, team_id, waited=_waited(payload))
     return {"ok": True}

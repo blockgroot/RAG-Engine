@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { BrandGlyph } from "@/components/BrandGlyph";
-import { ActIcon, AskIcon, ChartIcon, DeepIcon } from "@/components/ModeIcons";
+import { BrandGlyph } from "@/components/brand/BrandGlyph";
+import { ActIcon, AskIcon, ChartIcon, DeepIcon } from "@/components/brand/ModeIcons";
 import { HbLogo } from "@/components/site/HbLogo";
 
 const STEP_MS = 6000;

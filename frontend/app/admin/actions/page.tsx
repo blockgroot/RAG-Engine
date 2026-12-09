@@ -1,6 +1,6 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 /**
  * Admin-only: whether the company uses Agent mode, which tools it may use
  * (each through its MCP server), and where people may ask from.
@@ -11,10 +11,10 @@ import { PageLoader } from "@/components/PageLoader";
 
 import { useCallback, useEffect, useState } from "react";
 
-import { AppShell } from "@/components/AppShell";
-import { BrandGlyph } from "@/components/BrandGlyph";
-import { McpServersAdmin } from "@/components/McpServersAdmin";
-import { PageHeader } from "@/components/PageHeader";
+import { AppShell } from "@/components/shell/AppShell";
+import { BrandGlyph } from "@/components/brand/BrandGlyph";
+import { McpServersAdmin } from "@/components/admin/McpServersAdmin";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { useMe } from "@/lib/useMe";
 import { ApiError, api, type AdminActions } from "@/lib/api";
 

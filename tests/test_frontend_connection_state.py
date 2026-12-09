@@ -46,5 +46,5 @@ def test_the_sources_header_does_not_report_counts_before_they_are_known():
     """"0 linked" / "3 need attention" are derived from the unloaded list."""
     text = _PAGES[0].read_text()
     gate = text.index("loadingConnections ? (")
-    linked = text.index("{linkedCount} linked")
+    linked = text.index("{linkedCount}</b> of")
     assert gate < linked, "the linked/attention chips must sit inside the loaded branch"

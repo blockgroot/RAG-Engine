@@ -29,7 +29,7 @@ from app.auth import (
 from app.auth.users import invite_member
 from app.schedulers import store as sched_store
 
-from .conftest import requires_db, requires_llm
+from .conftest import requires_db
 
 
 @pytest.fixture(autouse=True)
@@ -235,187 +235,6 @@ def test_multiple_schedulers_on_the_same_service_are_allowed(client, member_org)
 
 # --------------------------------------------------------------------------
 # Chat-driven setup
-# --------------------------------------------------------------------------
-
-
-@requires_db
-def test_setup_chat_rejects_empty_and_overlong_conversations(client, member_org):
-    _, _, cookies = member_org
-
-    assert client.post(
-        "/schedulers/setup-chat", json={"messages": []}, cookies=cookies
-    ).status_code == 400
-    assert client.post(
-        "/schedulers/setup-chat",
-        json={"messages": [{"role": "user", "content": "hi"}] * 50},
-        cookies=cookies,
-    ).status_code == 400
-
-
-@requires_db
-def test_setup_chat_never_trusts_a_hallucinated_provider(
-    client, member_org, monkeypatch
-):
-    """The model's tool call is untrusted input — validate before writing.
-
-    Faked so the refusal is deterministic; the org has Slack connected, and
-    the model insists on Notion.
-    """
-    from app.llm.base import ChatResult, ToolCall
-
-    class _Hallucinating:
-        def generate_with_tools(self, messages, tools=None, tool_choice=None, timeout=None):
-            return ChatResult(
-                text=None,
-                tool_calls=[
-                    ToolCall(
-                        id="1",
-                        name="create_scheduler",
-                        arguments='{"provider": "notion", "frequency": "weekly", '
-                        '"prompt": "page changes"}',
-                    )
-                ],
-            )
-
-    monkeypatch.setattr("app.llm.build_aux_llm_provider", lambda *a, **k: _Hallucinating())
-    _, _, cookies = member_org
-
-    response = client.post(
-        "/schedulers/setup-chat",
-        json={"messages": [{"role": "user", "content": "weekly notion changes"}]},
-        cookies=cookies,
-    )
-
-    assert response.status_code == 400
-    assert client.get("/schedulers", cookies=cookies).json()["schedulers"] == []
-
-
-@requires_db
-def test_setup_chat_asks_a_follow_up_when_the_model_makes_no_tool_call(
-    client, member_org, monkeypatch
-):
-    from app.llm.base import ChatResult
-
-    class _Asking:
-        def generate_with_tools(self, messages, tools=None, tool_choice=None, timeout=None):
-            return ChatResult(text="How often should this run?", tool_calls=[])
-
-    monkeypatch.setattr("app.llm.build_aux_llm_provider", lambda *a, **k: _Asking())
-    _, _, cookies = member_org
-
-    body = client.post(
-        "/schedulers/setup-chat",
-        json={"messages": [{"role": "user", "content": "slack report please"}]},
-        cookies=cookies,
-    ).json()
-
-    assert body["done"] is False
-    assert body["reply"] == "How often should this run?"
-    assert client.get("/schedulers", cookies=cookies).json()["schedulers"] == []
-
-
-@requires_db
-def test_setup_chat_survives_a_malformed_tool_call(client, member_org, monkeypatch):
-    """A model failure should re-ask, not surface a JSON parse error."""
-    from app.llm.base import ChatResult, ToolCall
-
-    class _Broken:
-        def generate_with_tools(self, messages, tools=None, tool_choice=None, timeout=None):
-            return ChatResult(
-                text=None,
-                tool_calls=[
-                    ToolCall(id="1", name="create_scheduler", arguments="{not json")
-                ],
-            )
-
-    monkeypatch.setattr("app.llm.build_aux_llm_provider", lambda *a, **k: _Broken())
-    _, _, cookies = member_org
-
-    body = client.post(
-        "/schedulers/setup-chat",
-        json={"messages": [{"role": "user", "content": "weekly slack summary"}]},
-        cookies=cookies,
-    ).json()
-
-    assert body["done"] is False
-    assert body["reply"]
-
-
-@requires_db
-def test_setup_chat_degrades_when_the_llm_is_unreachable(
-    client, member_org, monkeypatch
-):
-    from app.core.exceptions import ProviderError
-
-    class _Down:
-        def generate_with_tools(self, *a, **k):
-            raise ProviderError("endpoint down")
-
-    monkeypatch.setattr("app.llm.build_aux_llm_provider", lambda *a, **k: _Down())
-    _, _, cookies = member_org
-
-    response = client.post(
-        "/schedulers/setup-chat",
-        json={"messages": [{"role": "user", "content": "weekly slack summary"}]},
-        cookies=cookies,
-    )
-    assert response.status_code == 503
-
-
-@requires_db
-@requires_llm
-@pytest.mark.live_llm
-def test_setup_chat_creates_a_scheduler_from_one_complete_message(client, member_org):
-    """REAL remote LLM: a fully-specified request should complete in one turn."""
-    org_id, member, cookies = member_org
-
-    response = client.post(
-        "/schedulers/setup-chat",
-        json={
-            "messages": [
-                {
-                    "role": "user",
-                    "content": (
-                        "Send me a weekly Slack report summarising what the team "
-                        "discussed and flag anything urgent."
-                    ),
-                }
-            ]
-        },
-        cookies=cookies,
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["done"] is True, f"expected a tool call, got: {body}"
-    assert body["scheduler"]["provider"] == "slack"
-    assert body["scheduler"]["frequency"] == "weekly"
-    assert body["scheduler"]["prompt"]
-
-    stored = sched_store.list_schedulers(org_id, member.id)
-    assert len(stored) == 1
-    assert stored[0].id == body["scheduler"]["id"]
-
-
-@requires_db
-@requires_llm
-@pytest.mark.live_llm
-def test_setup_chat_asks_before_creating_from_a_vague_request(client, member_org):
-    """REAL remote LLM: incomplete request must not silently invent the slots."""
-    org_id, member, cookies = member_org
-
-    body = client.post(
-        "/schedulers/setup-chat",
-        json={"messages": [{"role": "user", "content": "I want a report"}]},
-        cookies=cookies,
-    ).json()
-
-    assert body["done"] is False, f"should have asked, but created: {body}"
-    assert body["reply"].strip()
-    assert sched_store.list_schedulers(org_id, member.id) == []
-
-
-# --------------------------------------------------------------------------
-# Space scope (Workspace-within-a-Workspace)
 # --------------------------------------------------------------------------
 
 
@@ -824,9 +643,8 @@ def test_an_unclassifiable_prompt_asks_instead_of_guessing(
 
 @requires_db
 def test_an_explicit_provider_is_still_honoured(client, member_org):
-    """The setup-chat flow supplies one from an LLM tool call, and every test
-    that pins a source relies on it. Classification must be a fallback, not a
-    replacement."""
+    """Every test that pins a source relies on it. Classification must be a
+    fallback, not a replacement."""
     _, _, cookies = member_org
 
     created = client.post(
@@ -867,3 +685,34 @@ def test_reports_list_each_schedules_latest_and_say_how_many_exist(client, membe
     assert {r["runs_total"] for r in by_schedule[busy["id"]]} == {sched_reports.PER_SCHEDULE + 2}
     assert [r["runs_total"] for r in by_schedule[quiet["id"]]] == [1]
     assert [r["created_at"] for r in rows] == sorted((r["created_at"] for r in rows), reverse=True)
+
+
+@requires_db
+def test_a_report_page_lists_every_run_of_its_schedule_and_only_its_owners(client, member_org):
+    """Previous / Next on the report page: this schedule's runs, newest first;
+    another schedule's never; a stranger's id is a 404, as for the report."""
+    import uuid
+    from datetime import datetime, timedelta, timezone
+
+    from app.schedulers import reports as sched_reports
+
+    org_id, member, cookies = member_org
+    mine = client.post(
+        "/schedulers", json={"provider": "slack", "frequency": "daily", "prompt": "Daily digest"}, cookies=cookies
+    ).json()
+    other = client.post(
+        "/schedulers", json={"provider": "slack", "frequency": "weekly", "prompt": "Weekly recap"}, cookies=cookies
+    ).json()
+    now = datetime.now(timezone.utc)
+    ids = [str(_save_report(org_id, member.id, mine["id"], prompt="Daily digest",
+                            window_end=now - timedelta(days=d)).id) for d in range(3)]
+    _save_report(org_id, member.id, other["id"], prompt="Weekly recap", window_end=now)
+
+    got = client.get(f"/schedulers/reports/{ids[1]}/runs", cookies=cookies)
+    assert got.status_code == 200, got.text
+    order = [r["id"] for r in got.json()["runs"]]
+    assert sorted(order) == sorted(ids) and got.json()["truncated"] is False
+    assert sched_reports.list_runs(org_id, str(uuid.uuid4()), ids[0]) == ([], False)  # not theirs
+    assert client.get(f"/schedulers/reports/{uuid.uuid4()}/runs", cookies=cookies).status_code == 404
+    runs, cut = sched_reports.list_runs(org_id, member.id, ids[0], limit=2)
+    assert [r[0] for r in runs] == order[:2] and cut is True

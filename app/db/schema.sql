@@ -1,5 +1,8 @@
 -- Handbook database schema (Postgres + pgvector). Multi-tenant: every tenant
--- table carries org_id (tests/test_isolation.py). Idempotent: safe to rerun.
+-- table carries org_id (tests/test_isolation.py). Idempotent: it reruns on
+-- every deploy (`apply_schema()`), so everything is CREATE ... IF NOT EXISTS.
+-- A later column goes in as `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` right
+-- after its table's CREATE; a one-time data fix goes behind a `schema_marks` row.
 --
 -- The embedding dimension (1024) must match the embedding model and
 -- DatabaseSettings.embedding_dim. Embeddings are `halfvec` (half the table, a
@@ -7,213 +10,34 @@
 -- index is skipped.
 
 CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- Tenants. Everything else hangs off an organization.
+-- `email_domain` ("syvora.com") comes from the first admin's address; invites
+-- and email changes must use it (auth/users.assert_company_email).
+-- `memory_enabled`: personal memory (user_memory, below) on for the company.
 CREATE TABLE IF NOT EXISTS organizations (
-    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name       TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name           TEXT NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    email_domain   TEXT,
+    memory_enabled BOOLEAN NOT NULL DEFAULT TRUE
 );
--- The company's email domain ("syvora.com"), from its first admin's address.
--- Invites and email changes must use it (auth/users.assert_company_email).
-ALTER TABLE organizations ADD COLUMN IF NOT EXISTS email_domain TEXT;
-
--- Source documents (one policy file / page / upload). Org-scoped.
-CREATE TABLE IF NOT EXISTS documents (
-    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id     UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    title      TEXT NOT NULL,
-    source_uri TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_documents_org ON documents (org_id);
-
--- Incremental sync (source page id + last_edited): lets re-sync upsert only
--- changed pages instead of appending duplicates.
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_external_id TEXT;
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_last_modified TIMESTAMPTZ;
-
--- Sync state is per provider: otherwise a Google sync would see every Notion
--- page as removed and delete it.
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_provider TEXT;
-UPDATE documents SET source_provider = 'notion'
-    WHERE source_provider IS NULL AND source_external_id IS NOT NULL;
-
-DROP INDEX IF EXISTS idx_documents_org_external;
--- Superseded below (once workspace_id exists on documents) by two partial
--- unique indexes — see the Workspace-within-a-Workspace block further down.
-DROP INDEX IF EXISTS idx_documents_org_provider_external;
-
--- Generic tag filter (e.g. `slack:channel:<id>`); callers decide where tags
--- come from. NULL/empty never excludes a document from an unfiltered query.
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS tags TEXT[];
-
--- Backfill: tag each indexed Slack thread with its channel (the first half of
--- its `<channel>:<thread_ts>` id; no API call). Idempotent.
-UPDATE documents
-   SET tags = coalesce(tags, '{}') || ('slack:channel:' || split_part(source_external_id, ':', 1))
- WHERE source_provider = 'slack'
-   AND source_external_id IS NOT NULL
-   AND position(':' in source_external_id) > 1
-   AND NOT coalesce(tags, '{}') && ARRAY['slack:channel:' || split_part(source_external_id, ':', 1)];
-
--- Who last edited the source document, captured at ingest so "top editors" is
--- a GROUP BY. Not backfillable, so editor charts start at the first sync after
--- it shipped (`insights.store.first_fact_at`).
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_last_editor TEXT;
-CREATE INDEX IF NOT EXISTS idx_documents_tags ON documents USING gin (tags);
-
--- Document-level access, captured at sync from the source's sharing.
--- `doc_is_public` defaults TRUE (old rows and providers with no ACL, e.g.
--- Notion, keep "readable by the indexing scope"). `doc_viewers` holds ACL
--- entries (lowercased emails, `domain:<host>`, `channel:<id>`), not user ids,
--- since files are shared before people sign up; ignored when public.
--- Fail-closed happens at write time (app/ingestion/pipeline.py): no readable
--- sharing means the connected account only.
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS doc_is_public BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS doc_viewers TEXT[];
--- GIN, because the retrieval predicate is an array OVERLAP (`&&`) evaluated
--- per candidate row inside the same WHERE clause that already pins org_id.
-CREATE INDEX IF NOT EXISTS idx_documents_viewers ON documents USING gin (doc_viewers);
-
--- Backfill: a PRIVATE channel's threads carry `channel:<id>`, so a reply in
--- that channel (public_only plus the channel) can quote them. From the
--- external id, no API call; private rows only; idempotent.
-UPDATE documents
-   SET doc_viewers = coalesce(doc_viewers, '{}') || ('channel:' || split_part(source_external_id, ':', 1))
- WHERE source_provider = 'slack'
-   AND doc_is_public = FALSE
-   AND position(':' in source_external_id) > 1
-   AND NOT coalesce(doc_viewers, '{}') && ARRAY['channel:' || split_part(source_external_id, ':', 1)];
-
--- Knowledge-graph metadata an adapter saw while fetching (`sources.meta`), at
--- no extra API cost; the graph is rebuilt only from these rows. NULL = not
--- captured yet. `source_editor_key` is the editor's identity (`slack:U123`,
--- `email:ada@x.com`), never a display name.
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_meta JSONB;
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_editor_key TEXT;
-
-
--- A chunks table from before per-org partitioning is moved aside here and
--- copied into the partitioned table at the end of this file.
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_class WHERE oid = to_regclass('chunks') AND relkind = 'r') THEN
-        ALTER TABLE chunks RENAME TO chunks_unpartitioned;
-        ALTER INDEX chunks_pkey RENAME TO chunks_unpartitioned_pkey;
-        DROP INDEX IF EXISTS idx_chunks_embedding, idx_chunks_content_tsv,
-                             idx_chunks_workspace;
-    END IF;
-END $$;
-
--- Chunks of a document with their embedding. org_id is denormalized for the
--- tenant filter. One partition per organization (end of this file), so a
--- search walks only that org's vectors.
-CREATE TABLE IF NOT EXISTS chunks (
-    id          UUID NOT NULL DEFAULT gen_random_uuid(),
-    org_id      UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    document_id UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
-    chunk_index INT  NOT NULL,
-    content     TEXT NOT NULL,
-    embedding   halfvec(1024) NOT NULL,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (org_id, id)
-) PARTITION BY LIST (org_id);
-
--- No org_id index: within a partition every row has the same org_id, and
--- given one the planner preferred it to the vector index below.
-
--- `idx_chunks_embedding` is created after the halfvec conversion below:
--- Postgres checks the operator class before IF NOT EXISTS.
-
--- Generated full-text column for hybrid retrieval, fused with vector search by
--- RRF (app/rag/retrieval.py).
-ALTER TABLE chunks ADD COLUMN IF NOT EXISTS
-    content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED;
-CREATE INDEX IF NOT EXISTS idx_chunks_content_tsv ON chunks USING gin (content_tsv);
-
--- Prompt-injection score (app/guard/): the RAW probability (threshold changes
--- need no rescan) and the scoring model. NULL = unscored, never clean or flagged.
-ALTER TABLE chunks ADD COLUMN IF NOT EXISTS injection_score REAL;
-ALTER TABLE chunks ADD COLUMN IF NOT EXISTS injection_model TEXT;
-
--- Conversations: turns grouped for follow-ups; `summary` is the running
--- compression of older turns.
-CREATE TABLE IF NOT EXISTS conversations (
-    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id     UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    summary    TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_conversations_org ON conversations (org_id);
-
--- One question and its answer in a conversation (org_id denormalized).
-CREATE TABLE IF NOT EXISTS conversation_turns (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    conversation_id UUID NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
-    org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    turn_index      INT  NOT NULL,
-    question        TEXT NOT NULL,
-    answer          TEXT NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_turns_conversation ON conversation_turns (conversation_id);
-
--- Last turn's retrieved chunks, one row per conversation, as JSON. The pipeline
--- reuses them when the next question is close enough (no LLM call). No vectors
--- stored; recomputed from `content`. Cascades with its conversation.
-CREATE TABLE IF NOT EXISTS conversation_last_retrieval (
-    conversation_id UUID PRIMARY KEY REFERENCES conversations (id) ON DELETE CASCADE,
-    org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    chunks          TEXT NOT NULL,
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
--- Domain auto-join (org_domains) was removed in favour of explicit invites.
-DROP TABLE IF EXISTS org_domains;
 
 -- Application users. A NULL org_id user is never issued a session. `role`
--- gates admin-only endpoints.
+-- gates admin-only endpoints. `display_name` is what the person asked to be
+-- called; NULL until they say (a name guessed from the email was often wrong).
 CREATE TABLE IF NOT EXISTS users (
-    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    email      TEXT NOT NULL UNIQUE,
-    org_id     UUID REFERENCES organizations (id) ON DELETE CASCADE,
-    role       TEXT NOT NULL DEFAULT 'member',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email               TEXT NOT NULL UNIQUE,
+    org_id              UUID REFERENCES organizations (id) ON DELETE CASCADE,
+    role                TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sessions_revoked_at TIMESTAMPTZ,
+    display_name        TEXT,
+    memory_enabled      BOOLEAN NOT NULL DEFAULT TRUE
 );
 CREATE INDEX IF NOT EXISTS idx_users_org ON users (org_id);
-ALTER TABLE users ADD COLUMN IF NOT EXISTS sessions_revoked_at TIMESTAMPTZ;
--- What the person asked to be called. NULL until they say: a name guessed from
--- the email ("sana.asiwal" -> "Sana") was wrong for many addresses.
-ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT;
-
--- `owner_email_whitelist` was replaced by the signup-approval queue below.
-DROP TABLE IF EXISTS owner_email_whitelist;
-
--- Org-creation request queue: a new company's first user waits as `pending`
--- until the platform owner approves from the email (single-use possession
--- tokens, the only review surface).
-CREATE TABLE IF NOT EXISTS org_signup_requests (
-    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    email         TEXT NOT NULL,
-    company_name  TEXT NOT NULL,
-    status        TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected
-    reject_reason TEXT,
-    org_id        UUID REFERENCES organizations (id) ON DELETE SET NULL,
-    reviewed_at   TIMESTAMPTZ,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_org_signup_requests_status ON org_signup_requests (status);
-
--- Approve/reject tokens, stored as SHA-256 hashes only. The status guard
--- (status='pending') is the one-time-use gate.
-ALTER TABLE org_signup_requests ADD COLUMN IF NOT EXISTS approve_token_hash TEXT;
-ALTER TABLE org_signup_requests ADD COLUMN IF NOT EXISTS reject_token_hash TEXT;
-ALTER TABLE org_signup_requests ADD COLUMN IF NOT EXISTS action_expires_at TIMESTAMPTZ;
-
--- One PENDING request per email; re-submitting after a rejection is allowed.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_org_signup_requests_email_pending
-    ON org_signup_requests (email) WHERE status = 'pending';
 
 -- Spaces (sub-workspaces) nest inside their org: every row still carries
 -- org_id. created_by/invited_by are ON DELETE SET NULL because org delete
@@ -226,32 +50,71 @@ CREATE TABLE IF NOT EXISTS workspaces (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_workspaces_org ON workspaces (org_id);
-ALTER TABLE workspaces ALTER COLUMN created_by DROP NOT NULL;
-ALTER TABLE workspaces DROP CONSTRAINT IF EXISTS workspaces_created_by_fkey;
-ALTER TABLE workspaces ADD CONSTRAINT workspaces_created_by_fkey
-    FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL;
 
 -- Space membership. Same-org membership is enforced in app/workspaces/.
 -- owner = can invite and connect sources; member = can ask.
 CREATE TABLE IF NOT EXISTS workspace_members (
     workspace_id UUID NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     user_id      UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    role         TEXT NOT NULL DEFAULT 'member',
+    role         TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member')),
     invited_by   UUID REFERENCES users (id) ON DELETE SET NULL,
     joined_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_workspace_members_user ON workspace_members (user_id);
-ALTER TABLE workspace_members DROP CONSTRAINT IF EXISTS workspace_members_invited_by_fkey;
-ALTER TABLE workspace_members ADD CONSTRAINT workspace_members_invited_by_fkey
-    FOREIGN KEY (invited_by) REFERENCES users (id) ON DELETE SET NULL;
 
--- NULL = org-wide, else that space. Never query workspace_id alone; always
--- with org_id (app/rag/scope.py).
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE;
+-- Source documents (one policy file / page / upload). Org-scoped;
+-- workspace_id NULL = org-wide, else that space. Never query workspace_id
+-- alone; always with org_id (app/rag/scope.py).
+--
+-- Sync state (`source_external_id`, `source_last_modified`) is per
+-- `source_provider`: otherwise a Google sync would see every Notion page as
+-- removed. `tags` is a generic filter (`slack:channel:<id>`); NULL/empty
+-- never excludes a document from an unfiltered query. `source_last_editor` is
+-- who last edited it, captured at ingest so "top editors" is a GROUP BY.
+--
+-- Document-level access, captured at sync from the source's sharing.
+-- `doc_is_public` defaults TRUE (providers with no ACL, e.g. Notion, keep
+-- "readable by the indexing scope"). `doc_viewers` holds ACL entries
+-- (lowercased emails, `domain:<host>`, `channel:<id>`), not user ids, since
+-- files are shared before people sign up; ignored when public. Fail-closed
+-- happens at write time (app/ingestion/pipeline.py): no readable sharing means
+-- the connected account only.
+--
+-- `source_meta` is knowledge-graph metadata an adapter saw while fetching
+-- (`sources.meta`); the graph is rebuilt only from these rows. NULL = not
+-- captured. `source_editor_key` is the editor's identity (`slack:U123`,
+-- `email:ada@x.com`), never a display name.
+--
+-- `tables_checked_at`: when the dataset adapters last read the document.
+-- NULL = never; `backfill_tables` reads a bounded batch per sync.
+CREATE TABLE IF NOT EXISTS documents (
+    id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id               UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    title                TEXT NOT NULL,
+    source_uri           TEXT,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source_external_id   TEXT,
+    source_last_modified TIMESTAMPTZ,
+    source_provider      TEXT,
+    tags                 TEXT[],
+    source_last_editor   TEXT,
+    doc_is_public        BOOLEAN NOT NULL DEFAULT TRUE,
+    doc_viewers          TEXT[],
+    source_meta          JSONB,
+    source_editor_key    TEXT,
+    workspace_id         UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    tables_checked_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_documents_org ON documents (org_id);
+CREATE INDEX IF NOT EXISTS idx_documents_tags ON documents USING gin (tags);
+-- GIN, because the retrieval predicate is an array OVERLAP (`&&`) evaluated
+-- per candidate row inside the same WHERE clause that already pins org_id.
+CREATE INDEX IF NOT EXISTS idx_documents_viewers ON documents USING gin (doc_viewers);
 CREATE INDEX IF NOT EXISTS idx_documents_workspace ON documents (workspace_id);
-
--- Sync uniqueness must include workspace_id. NULLs are distinct in a plain
+CREATE INDEX IF NOT EXISTS idx_documents_tables_unchecked
+    ON documents (org_id, source_provider) WHERE tables_checked_at IS NULL;
+-- Sync uniqueness includes workspace_id. NULLs are distinct in a plain
 -- UNIQUE, so two partial unique indexes: org-wide and per space.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_org_provider_external_orgwide
     ON documents (org_id, source_provider, source_external_id)
@@ -260,44 +123,130 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_org_provider_external_workspace
     ON documents (org_id, source_provider, source_external_id, workspace_id)
     WHERE workspace_id IS NOT NULL AND source_external_id IS NOT NULL;
 
-ALTER TABLE chunks ADD COLUMN IF NOT EXISTS workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE;
+-- Chunks of a document with their embedding. org_id is denormalized for the
+-- tenant filter. One partition per organization (end of this file), so a
+-- search walks only that org's vectors.
+-- `content_tsv` is the full-text side of hybrid retrieval, fused with vector
+-- search by RRF (app/rag/retrieval.py). `injection_score` is the RAW
+-- prompt-injection probability (app/guard/; threshold changes need no rescan)
+-- and `injection_model` the scorer; NULL = unscored, never clean or flagged.
+CREATE TABLE IF NOT EXISTS chunks (
+    id              UUID NOT NULL DEFAULT gen_random_uuid(),
+    org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    document_id     UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+    chunk_index     INT  NOT NULL,
+    content         TEXT NOT NULL,
+    embedding   halfvec(1024) NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    content_tsv     tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
+    injection_score REAL,
+    injection_model TEXT,
+    workspace_id    UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    PRIMARY KEY (org_id, id)
+) PARTITION BY LIST (org_id);
+-- No org_id index: within a partition every row has the same org_id, and
+-- given one the planner preferred it to the vector index below.
+CREATE INDEX IF NOT EXISTS idx_chunks_content_tsv ON chunks USING gin (content_tsv);
 CREATE INDEX IF NOT EXISTS idx_chunks_workspace ON chunks (workspace_id);
+-- HNSW cosine index, per partition. Isolation does not depend on it: the
+-- org_id filter and row-level policy do.
+CREATE INDEX IF NOT EXISTS idx_chunks_embedding
+    ON chunks USING hnsw (embedding halfvec_cosine_ops);
 
-ALTER TABLE conversations ADD COLUMN IF NOT EXISTS workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE;
+-- Conversations: turns grouped for follow-ups. A conversation is PERSONAL
+-- (`user_id`). `summary` is the running compression of older turns and
+-- `folded_through` how far it has folded, as a `turn_index` (NULL = nothing
+-- yet); folded turns are marked, not deleted. `title` is one the person typed
+-- (NULL = the first question); `pinned_at` NULL = not pinned.
+CREATE TABLE IF NOT EXISTS conversations (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id         UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    summary        TEXT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    workspace_id   UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id        UUID REFERENCES users (id) ON DELETE CASCADE,
+    folded_through INT,
+    title          TEXT,
+    pinned_at      TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_conversations_org ON conversations (org_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_workspace ON conversations (workspace_id);
-
--- A conversation is PERSONAL. NULL = a row from before this column: still
--- resumable in scope (no owner can be invented).
-ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users (id) ON DELETE CASCADE;
-
--- How far `summary` has folded, as a `turn_index`; NULL = nothing yet.
--- Folded turns are marked, not deleted, so chat history stays complete;
--- `get_context` bounds what the model sees on its own.
-ALTER TABLE conversations ADD COLUMN IF NOT EXISTS folded_through INT;
-
--- A title the person typed (NULL = the first question, as before) and when
--- they pinned the chat to the top of their list (NULL = not pinned).
-ALTER TABLE conversations ADD COLUMN IF NOT EXISTS title TEXT;
-ALTER TABLE conversations ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations (org_id, user_id);
 
-ALTER TABLE conversation_turns ADD COLUMN IF NOT EXISTS workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE;
+-- One question and its answer in a conversation (org_id denormalized).
+-- `cited`: the sources shown under the answer (links already checked
+-- http(s)). `chart`: the chart as drawn, a SNAPSHOT, so a reopened chart never
+-- disagrees with the words beside it; NULL without a chart. `meta`: who
+-- answered (source, agent, tools, files, live reads, model, passage count).
+CREATE TABLE IF NOT EXISTS conversation_turns (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id UUID NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    turn_index      INT  NOT NULL,
+    question        TEXT NOT NULL,
+    answer          TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    workspace_id    UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    cited           JSONB,
+    chart           JSONB,
+    meta            JSONB
+);
+CREATE INDEX IF NOT EXISTS idx_turns_conversation ON conversation_turns (conversation_id);
+-- Ask a friend: the Slack DM ("TEAM:CHANNEL") a note went to. Every DM message of a
+-- signed-in asker is matched against it, so it is indexed; only sent notes have one.
+CREATE INDEX IF NOT EXISTS idx_turns_ask_friend_dm
+    ON conversation_turns ((meta->'ask_friend_sent'->>'dm'))
+    WHERE meta->'ask_friend_sent' ? 'dm';
+-- The asker's replied notes (the bell, on every page).
+CREATE INDEX IF NOT EXISTS idx_turns_ask_friend_replied
+    ON conversation_turns (conversation_id)
+    WHERE meta->'ask_friend_sent' ? 'replied_at';
 
+-- Last turn's retrieved chunks, one row per conversation, as JSON. The pipeline
+-- reuses them when the next question is close enough (no LLM call). No vectors
+-- stored; recomputed from `content`. Cascades with its conversation.
+CREATE TABLE IF NOT EXISTS conversation_last_retrieval (
+    conversation_id UUID PRIMARY KEY REFERENCES conversations (id) ON DELETE CASCADE,
+    org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    chunks          TEXT NOT NULL,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
--- The sources shown under the answer (links already checked http(s)). NULL
--- before this column.
-ALTER TABLE conversation_turns ADD COLUMN IF NOT EXISTS cited JSONB;
-
--- The chart as drawn: a SNAPSHOT, so a reopened chart never disagrees with the
--- words beside it. NULL without a chart.
-ALTER TABLE conversation_turns ADD COLUMN IF NOT EXISTS chart JSONB;
-
--- Who answered: the provenance pill's inputs (source, agent, tools, files,
--- live reads, model, passage count). NULL before this column.
-ALTER TABLE conversation_turns ADD COLUMN IF NOT EXISTS meta JSONB;
+-- Org-creation request queue: a new company's first user waits as `pending`
+-- until the platform owner approves from the email. Approve/reject tokens are
+-- single-use possession tokens stored as SHA-256 hashes only; the status
+-- guard (status = 'pending') is the one-time-use gate.
+CREATE TABLE IF NOT EXISTS org_signup_requests (
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email              TEXT NOT NULL,
+    company_name       TEXT NOT NULL,
+    status             TEXT NOT NULL DEFAULT 'pending'
+                       CHECK (status IN ('pending', 'approved', 'rejected')),
+    reject_reason      TEXT,
+    org_id             UUID REFERENCES organizations (id) ON DELETE SET NULL,
+    reviewed_at        TIMESTAMPTZ,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    approve_token_hash TEXT,
+    reject_token_hash  TEXT,
+    action_expires_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_org_signup_requests_status ON org_signup_requests (status);
+-- One PENDING request per email; re-submitting after a rejection is allowed.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_org_signup_requests_email_pending
+    ON org_signup_requests (email) WHERE status = 'pending';
 
 -- Per-org, per-provider OAuth credentials, encrypted at rest
 -- (app/security/crypto.py). Every lookup filters by org_id.
+-- workspace_id NULL = org-wide, else a space's connection: two partial unique
+-- indexes, since NULLs are distinct in a plain UNIQUE; ON CONFLICT targets one
+-- by its WHERE (app/auth/credentials.py::save_connection).
+-- `source_config`: provider-specific scope (Drive folder, Slack channels,
+-- Linear teams, Forms ids); NULL for providers that need none (Notion).
+-- `needs_reauth`: sticky "needs reconnect" for the Sources card, set on a
+-- failed refresh or an upstream 401, cleared on reconnect or a good live call.
+-- Automatic sync: a service flagged a change (`sync_requested_at`, from a
+-- webhook) or the interval passed (`last_sync_at`). The flag is not a queue:
+-- fifty pushes make one job. Webhooks never ingest inline.
 CREATE TABLE IF NOT EXISTS oauth_connections (
     id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id                  UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
@@ -307,41 +256,25 @@ CREATE TABLE IF NOT EXISTS oauth_connections (
     access_token_encrypted  TEXT NOT NULL,
     refresh_token_encrypted TEXT,
     expires_at              TIMESTAMPTZ,
-    connected_by_user_id    UUID REFERENCES users (id),
+    connected_by_user_id    UUID REFERENCES users (id) ON DELETE SET NULL,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (org_id, provider)
+    workspace_id            UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    source_config           JSONB,
+    needs_reauth            BOOLEAN NOT NULL DEFAULT false,
+    reauth_reason           TEXT,
+    sync_requested_at       TIMESTAMPTZ,
+    last_sync_at            TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_oauth_connections_org ON oauth_connections (org_id);
-ALTER TABLE oauth_connections ADD COLUMN IF NOT EXISTS external_workspace_name TEXT;
-
--- workspace_id NULL = org-wide, else a space's connection. Two partial unique
--- indexes, since NULLs are distinct in a plain UNIQUE; ON CONFLICT targets one
--- by its WHERE (app/auth/credentials.py::save_connection).
-ALTER TABLE oauth_connections ADD COLUMN IF NOT EXISTS workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE;
-ALTER TABLE oauth_connections DROP CONSTRAINT IF EXISTS oauth_connections_org_id_provider_key;
--- DROP + recreate: an earlier COALESCE index had this name, and IF NOT EXISTS
--- would keep it and break ON CONFLICT.
-DROP INDEX IF EXISTS idx_oauth_connections_org_provider_workspace;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_connections_org_provider_orgwide
     ON oauth_connections (org_id, provider) WHERE workspace_id IS NULL;
-CREATE UNIQUE INDEX idx_oauth_connections_org_provider_workspace
+CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_connections_org_provider_workspace
     ON oauth_connections (org_id, provider, workspace_id) WHERE workspace_id IS NOT NULL;
-
--- Provider-specific scope config (JSONB): Drive folder, Slack channels,
--- Linear teams, Forms ids. NULL for providers that need none (Notion).
-ALTER TABLE oauth_connections ADD COLUMN IF NOT EXISTS source_config JSONB;
-
--- Sticky "needs reconnect" for the Sources card. Set on a failed refresh or an
--- upstream 401; cleared on reconnect or a successful live call.
-ALTER TABLE oauth_connections ADD COLUMN IF NOT EXISTS needs_reauth BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE oauth_connections ADD COLUMN IF NOT EXISTS reauth_reason TEXT;
-
--- Automatic sync: a service flagged a change (`sync_requested_at`, from a
--- webhook) or the interval passed (`last_sync_at`). The poll is the floor
--- (Drive, and pushes lost while the box slept). The flag is not a queue: fifty
--- pushes make one job. Webhooks never ingest inline.
-ALTER TABLE oauth_connections ADD COLUMN IF NOT EXISTS sync_requested_at TIMESTAMPTZ;
-ALTER TABLE oauth_connections ADD COLUMN IF NOT EXISTS last_sync_at TIMESTAMPTZ;
+-- Partial: only rows actually waiting are scanned, and "waiting" is the
+-- common-case empty set.
+CREATE INDEX IF NOT EXISTS idx_oauth_connections_sync_requested
+    ON oauth_connections (sync_requested_at)
+    WHERE sync_requested_at IS NOT NULL;
 
 -- Drive push: one `changes.watch` channel per Google connection, re-watched
 -- before `expires_at` (channels expire within a week). `token_hash` is the
@@ -355,51 +288,41 @@ CREATE TABLE IF NOT EXISTS drive_watch_channels (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Partial: only rows actually waiting are scanned, and "waiting" is the
--- common-case empty set.
-CREATE INDEX IF NOT EXISTS idx_oauth_connections_sync_requested
-    ON oauth_connections (sync_requested_at)
-    WHERE sync_requested_at IS NOT NULL;
-
 -- Ingestion jobs: a durable, pollable record drained by a Postgres-backed
--- worker (app/jobs/), so a crashed worker never loses a job.
+-- worker (app/jobs/), so a crashed worker never loses a job. workspace_id is
+-- the space the fetched content belongs to (NULL = org-wide).
+-- `phase`/`total_documents`/`processed_documents`: live progress, so polling
+-- shows a moving sync. `attempts`: crash-loop breaker; after
+-- `INGEST_MAX_JOB_ATTEMPTS` a job that kills its process fails loudly.
+-- `progress_at`: heartbeat on every progress report. `alive_at`: process
+-- liveness, beaten every 30s while a worker holds the job; a restart requeues
+-- only jobs whose process stopped beating, never one another live instance is
+-- running. `permission_unreadable_documents`: files this run could not read
+-- the SHARING of (on the job, so the notification clears on a later 0).
 CREATE TABLE IF NOT EXISTS ingestion_jobs (
-    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id        UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    connection_id UUID NOT NULL REFERENCES oauth_connections (id) ON DELETE CASCADE,
-    status        TEXT NOT NULL DEFAULT 'queued',
-    doc_count     INT,
-    error         TEXT,
-    started_at    TIMESTAMPTZ,
-    finished_at   TIMESTAMPTZ,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id                          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    connection_id                   UUID NOT NULL REFERENCES oauth_connections (id) ON DELETE CASCADE,
+    status                          TEXT NOT NULL DEFAULT 'queued'
+                                    CHECK (status IN ('queued', 'running', 'succeeded', 'failed')),
+    doc_count                       INT,
+    error                           TEXT,
+    started_at                      TIMESTAMPTZ,
+    finished_at                     TIMESTAMPTZ,
+    created_at                      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    workspace_id                    UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    phase                           TEXT,
+    total_documents                 INT,
+    processed_documents             INT NOT NULL DEFAULT 0,
+    attempts                        INT NOT NULL DEFAULT 0,
+    progress_at                     TIMESTAMPTZ,
+    alive_at                        TIMESTAMPTZ,
+    permission_unreadable_documents INT NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_org ON ingestion_jobs (org_id);
 CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_status ON ingestion_jobs (status);
-
--- The space the fetched content belongs to (NULL = org-wide). After the CREATE
--- TABLE, or a fresh database fails.
-ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE;
-
--- Live progress, so polling shows a moving sync instead of a spinner that
--- looks hung. ALTER after CREATE, as above.
-ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS phase TEXT;
-ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS total_documents INT;
-ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS processed_documents INT NOT NULL DEFAULT 0;
-
--- Crash-loop breaker: orphaned `running` jobs are requeued on worker start,
--- but a job that kills its process (OOM) would loop forever. After
--- `INGEST_MAX_JOB_ATTEMPTS` it fails loudly instead.
-ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAULT 0;
-
--- Liveness heartbeat, written on every progress report: `reap_stuck()` judges
--- a job dead by silence, not by how long it has run.
-ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS progress_at TIMESTAMPTZ;
-
--- Files this run could not read the SHARING of. On the job, not the
--- connection, so the notification (latest job only) clears itself on a later 0.
-ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS permission_unreadable_documents INT NOT NULL DEFAULT 0;
-
+-- Each connection's latest job: Setup shows it, retention keeps it (jobs/retention.py).
+CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_connection_time ON ingestion_jobs (connection_id, created_at DESC);
 -- At most one queued/running job per connection (two parallel POST /ingest
 -- calls both passed has_active_job()).
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ingestion_jobs_one_active_per_connection
@@ -443,20 +366,21 @@ CREATE INDEX IF NOT EXISTS idx_email_change_requests_user ON email_change_reques
 
 -- Single-use OAuth `state` (CSRF/replay), consumed on lookup and scoped to the
 -- admin's org_id at issue, so the callback trusts nothing from the client.
+-- `workspace_id`: the space a connect flow is for (NULL = org-wide).
+-- `user_id`: the PERSON who started a person-bound flow ("Link your GitHub
+-- account"); NULL for connect flows. Read from here, never the request.
+-- `code_verifier`: an MCP sign-in's PKCE verifier (encrypted).
 CREATE TABLE IF NOT EXISTS oauth_states (
-    state       TEXT PRIMARY KEY,
-    org_id      UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    provider    TEXT NOT NULL,
-    expires_at  TIMESTAMPTZ NOT NULL,
-    consumed_at TIMESTAMPTZ,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    state         TEXT PRIMARY KEY,
+    org_id        UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    provider      TEXT NOT NULL,
+    expires_at    TIMESTAMPTZ NOT NULL,
+    consumed_at   TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    workspace_id  UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id       UUID REFERENCES users (id) ON DELETE CASCADE,
+    code_verifier TEXT
 );
-
--- The space a connect flow is for (NULL = org-wide).
-ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE;
--- The PERSON who started a person-bound flow ("Link your GitHub account");
--- NULL for connect flows. Read from here, never the request.
-ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users (id) ON DELETE CASCADE;
 
 -- GitHub connect: the user token parked while they choose which installation
 -- to bind. Single-use, short TTL, Fernet-encrypted; holding the random
@@ -475,45 +399,33 @@ CREATE TABLE IF NOT EXISTS github_install_pending (
 CREATE INDEX IF NOT EXISTS idx_github_install_pending_expires
     ON github_install_pending (expires_at);
 
-
--- The old answer cache. Only standalone (Slack) questions ever used it, for
--- five minutes; removed, so Redis holds rate limits only.
-DROP TABLE IF EXISTS query_answer_cache;
-
--- The old Postgres rate-limit counters. Rate limits are token buckets in
--- Redis now (app/ratelimit); the counters held nothing worth keeping.
-DROP TABLE IF EXISTS api_rate_counters;
-
 -- Recurring activity reports: a member's question against one connected
 -- service. The row is also the queue entry (definition + run state).
 -- Provider is validated by the app, not a CHECK. Personal: every read and
--- write filters on BOTH org_id and user_id.
+-- write filters on BOTH org_id and user_id. workspace_id NULL = org-wide, else
+-- a space's connection (always with org_id). `claimed_at`: when the running
+-- run was claimed; a restart requeues only runs old enough to be dead.
 CREATE TABLE IF NOT EXISTS schedulers (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id        UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     user_id       UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     connection_id UUID NOT NULL REFERENCES oauth_connections (id) ON DELETE CASCADE,
     provider      TEXT NOT NULL,
-    frequency     TEXT NOT NULL,           -- 'weekly' | 'monthly'
+    frequency     TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly', 'monthly')),
     prompt        TEXT NOT NULL,
-    status        TEXT NOT NULL DEFAULT 'active',  -- active | failed
+    status        TEXT NOT NULL DEFAULT 'active'
+                  CHECK (status IN ('active', 'running', 'failed')),
     last_run_at   TIMESTAMPTZ,
     next_run_at   TIMESTAMPTZ NOT NULL,
     attempts      INT NOT NULL DEFAULT 0,
     last_error    TEXT,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    workspace_id  UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    claimed_at    TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_schedulers_org ON schedulers (org_id);
 CREATE INDEX IF NOT EXISTS idx_schedulers_user ON schedulers (user_id);
 CREATE INDEX IF NOT EXISTS idx_schedulers_due ON schedulers (next_run_at) WHERE status = 'active';
-
--- The scope a scheduler targets: NULL = org-wide, else a space's connection
--- (always with org_id).
-ALTER TABLE schedulers ADD COLUMN IF NOT EXISTS workspace_id UUID
-    REFERENCES workspaces (id) ON DELETE CASCADE;
-
--- A `schedulers.model` column briefly existed and was removed (reports run on
--- the configured model); old databases keep an unused nullable column.
 
 -- One generated report, so the email is a short "ready" note and a failed send
 -- loses nothing. Labels are SNAPSHOTTED: a report is an immutable record, not
@@ -524,7 +436,7 @@ CREATE TABLE IF NOT EXISTS scheduler_reports (
     org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     user_id      UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     provider     TEXT NOT NULL,
-    frequency    TEXT NOT NULL,
+    frequency    TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly', 'monthly')),
     prompt       TEXT NOT NULL,
     space_name   TEXT,                     -- NULL = company-wide
     report_text  TEXT NOT NULL,
@@ -535,8 +447,9 @@ CREATE TABLE IF NOT EXISTS scheduler_reports (
     delivered_to TEXT,                     -- NULL until the mail is accepted
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
--- `scheduler_reports.model` was removed with `schedulers.model`.
+-- Each schedule's latest report: retention keeps it (jobs/retention.py).
+CREATE INDEX IF NOT EXISTS idx_scheduler_reports_schedule_time
+    ON scheduler_reports (scheduler_id, created_at DESC);
 -- Every read is "this person's reports, newest first".
 CREATE INDEX IF NOT EXISTS idx_scheduler_reports_owner
     ON scheduler_reports (org_id, user_id, created_at DESC);
@@ -547,6 +460,11 @@ CREATE INDEX IF NOT EXISTS idx_scheduler_reports_owner
 -- `value` is the one number a fact may carry (NULL for counts). Scoped by
 -- org_id, workspace_id nested. GitHub writes facts here through a facts-only
 -- path; "GitHub embeds nothing" is about vectors.
+-- `actor_key`: stable identity of `actor` (`github:<login>`, `slack:U123`) for
+-- the graph, which never matches on names; NULL where the source gave none.
+-- `attrs`: every other simple field the source returned (labels, priority,
+-- project...), so a chart can group, filter or sum by it with no new column.
+-- The chartable set is discovered (`insights/attr_catalog.py`).
 CREATE TABLE IF NOT EXISTS activity_facts (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
@@ -560,16 +478,16 @@ CREATE TABLE IF NOT EXISTS activity_facts (
     value        NUMERIC,                -- lead-time seconds, score; NULL = count-only
     url          TEXT,
     external_id  TEXT,                   -- for idempotent re-ingest, see below
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor_key    TEXT,
+    attrs        JSONB NOT NULL DEFAULT '{}'::jsonb
 );
-
 -- Every read is "this scope, this provider, this window" -- the indexes mirror
 -- that exactly rather than being general-purpose.
 CREATE INDEX IF NOT EXISTS idx_activity_facts_scope
     ON activity_facts (org_id, provider, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_facts_space
     ON activity_facts (org_id, workspace_id, provider, occurred_at DESC);
-
 -- Re-syncing must not double counts. Partial unique indexes (NULL
 -- workspace_id = org-wide); a NULL external_id cannot be deduplicated.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_activity_facts_org
@@ -579,61 +497,110 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_activity_facts_space
     ON activity_facts (org_id, workspace_id, provider, kind, external_id)
     WHERE workspace_id IS NOT NULL AND external_id IS NOT NULL;
 
--- Stable identity of `actor` (`github:<login>`, `slack:U123`) for the graph,
--- which never matches on names. NULL where the source gave none.
-ALTER TABLE activity_facts ADD COLUMN IF NOT EXISTS actor_key TEXT;
+-- In-chat file attachments: a file a person drops into one conversation.
+-- Never embedded (it is not corpus, and `documents` is shared by the scope).
+-- The bytes and text live in the object store (`storage_key`: the original
+-- plus a plaintext companion); `content` is a fallback for rows without one.
+-- `user_id` is checked on every read. Cascades from the conversation.
+-- `truncated`: longer than the char budget, told to the asker and stated in
+-- the prompt. `injection_score`: scored at upload (app/guard/live.py), NULL =
+-- unscored; a flagged file is accepted but its prompt text leads with a
+-- warning. `figures_read_at`: when figures were last read from its prose
+-- (Chart mode); NULL = never, set even when none were found.
+CREATE TABLE IF NOT EXISTS conversation_attachments (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id UUID NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    user_id         UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    filename        TEXT NOT NULL,
+    content_type    TEXT NOT NULL,
+    char_count      INT  NOT NULL,
+    truncated       BOOLEAN NOT NULL DEFAULT false,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    injection_score REAL,
+    figures_read_at TIMESTAMPTZ,
+    storage_key     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_attachments_owner
+    ON conversation_attachments (conversation_id, org_id, user_id, created_at);
 
--- Every other simple field the source returned (labels, priority, project...),
--- so a chart can group, filter or sum by it with no new column. The chartable
--- set is discovered (`insights/attr_catalog.py`). `{}` = nothing captured yet.
-ALTER TABLE activity_facts ADD COLUMN IF NOT EXISTS attrs JSONB NOT NULL DEFAULT '{}'::jsonb;
+-- Stored files whose row is gone, until the object store confirms they are.
+-- Filled by trigger on EVERY delete of an attachment row, the cascades from a
+-- chat, a user or a company included, in the same transaction as the delete.
+-- Drained by upkeep (`attachments.store.drain_storage_deletions`). Only keys
+-- that were ours: no folder is ever listed and swept, which could take
+-- another environment's.
+CREATE TABLE IF NOT EXISTS storage_deletions (
+    storage_key  TEXT PRIMARY KEY,
+    attempts     INT NOT NULL DEFAULT 0,
+    last_error   TEXT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE OR REPLACE FUNCTION queue_storage_deletion() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO storage_deletions (storage_key) VALUES (OLD.storage_key)
+    ON CONFLICT (storage_key) DO NOTHING;
+    RETURN OLD;
+END $$;
+DROP TRIGGER IF EXISTS conversation_attachments_queue_storage ON conversation_attachments;
+CREATE TRIGGER conversation_attachments_queue_storage
+    AFTER DELETE ON conversation_attachments
+    FOR EACH ROW WHEN (OLD.storage_key IS NOT NULL)
+    EXECUTE FUNCTION queue_storage_deletion();
 
 -- Tables found inside documents, kept as typed rows so charts sum with SQL
 -- (app/doctables). Cascades with `documents`, so access is the document's
 -- (`visibility_predicate` on the JOIN). `columns` is the profile
 -- `[{key: "c0", name, type, unit, ...}]`; only `key` is ever spliced into SQL.
+-- `origin` is the adapter that wrote it (`app/doctables/base.py`): `table`
+-- (exact) or `text` (figures read from sentences, kept only when the quote
+-- holds every cell); each adapter replaces only its own tables.
+-- Tables inside an UPLOADED file have `attachment_id` set and `document_id`
+-- NULL (exactly one). Access is the attachment's (uploader, that
+-- conversation); `list_tables` joins documents, so uploads never reach anyone
+-- else's chart. Cascades with the attachment.
 CREATE TABLE IF NOT EXISTS doc_tables (
-    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE,
-    document_id  UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
-    position     INT NOT NULL,
-    name         TEXT NOT NULL,
-    columns      JSONB NOT NULL,
-    row_count    INT NOT NULL,
-    truncated    BOOLEAN NOT NULL DEFAULT FALSE,
-    notes        TEXT[] NOT NULL DEFAULT '{}',
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id        UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    workspace_id  UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    document_id   UUID REFERENCES documents (id) ON DELETE CASCADE,
+    position      INT NOT NULL,
+    name          TEXT NOT NULL,
+    columns       JSONB NOT NULL,
+    row_count     INT NOT NULL,
+    truncated     BOOLEAN NOT NULL DEFAULT FALSE,
+    notes         TEXT[] NOT NULL DEFAULT '{}',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    origin        TEXT NOT NULL DEFAULT 'table' CHECK (origin IN ('table', 'text')),
+    attachment_id UUID REFERENCES conversation_attachments (id) ON DELETE CASCADE,
+    CONSTRAINT doc_tables_one_source CHECK ((document_id IS NULL) <> (attachment_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_doc_tables_scope ON doc_tables (org_id, workspace_id);
-
--- Which adapter wrote it (`app/doctables/base.py`): `table` (exact) or `text`
--- (figures read from sentences, kept only when the quote holds every cell).
--- Each adapter replaces only its own tables.
-ALTER TABLE doc_tables ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'table';
-ALTER TABLE doc_tables DROP CONSTRAINT IF EXISTS doc_tables_document_id_position_key;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_doc_tables_origin
     ON doc_tables (document_id, origin, position);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_doc_tables_attachment_origin
+    ON doc_tables (attachment_id, origin, position) WHERE attachment_id IS NOT NULL;
 
 -- One row per table row: `cells` normalized by column key (unparseable cells
--- absent), `raw` as the document wrote it.
+-- absent), `raw` as the document wrote it. `quote`: the exact sentence a
+-- `text` row was read from, shown on hover; NULL for a real table's rows.
 CREATE TABLE IF NOT EXISTS doc_table_rows (
     table_id UUID NOT NULL REFERENCES doc_tables (id) ON DELETE CASCADE,
     row_no   INT NOT NULL,
     cells    JSONB NOT NULL,
     raw      JSONB NOT NULL,
+    quote    TEXT,
     PRIMARY KEY (table_id, row_no)
 );
--- The exact sentence a `text` row was read from, shown on hover so a reader
--- can check the figure against the document. NULL for a real table's rows.
-ALTER TABLE doc_table_rows ADD COLUMN IF NOT EXISTS quote TEXT;
 -- Rows named by a typed cell ("L-1008") are found through this index
 -- (`store.rows_naming`), never a scan.
 CREATE INDEX IF NOT EXISTS doc_table_rows_cells_lower
     ON doc_table_rows USING gin ((lower(raw::text)::jsonb));
 
--- Was the background queue for prose figures; prose is now read inline at
--- ingest, so this is only a read marker (`done`). Cascades with the document.
+-- A read marker for prose figures (`app/doctables/queue.py`): `done` = read,
+-- no series; `unreadable` = the reply could not be used, retried by later
+-- syncs up to a cap (`attempts`). Cascades with the document.
 CREATE TABLE IF NOT EXISTS doc_text_queue (
     document_id  UUID PRIMARY KEY REFERENCES documents (id) ON DELETE CASCADE,
     org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
@@ -641,20 +608,10 @@ CREATE TABLE IF NOT EXISTS doc_text_queue (
     origin       TEXT NOT NULL,
     external_id  TEXT NOT NULL,
     title        TEXT NOT NULL,
-    text         TEXT,
-    status       TEXT NOT NULL DEFAULT 'pending',   -- done (read, no series) | unreadable (retried)
+    status       TEXT NOT NULL CHECK (status IN ('done', 'unreadable')),
     attempts     INT NOT NULL DEFAULT 0,
-    claimed_at   TIMESTAMPTZ,
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS idx_doc_text_queue_pending
-    ON doc_text_queue (updated_at) WHERE status = 'pending';
-
--- When the dataset adapters last read a document. NULL = never (indexed
--- before charts read tables); `backfill_tables` reads a bounded batch per sync.
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS tables_checked_at TIMESTAMPTZ;
-CREATE INDEX IF NOT EXISTS idx_documents_tables_unchecked
-    ON documents (org_id, source_provider) WHERE tables_checked_at IS NULL;
 
 -- Releases this server has already emailed its admins about
 -- (app/updates/announce.py). Not tenant data.
@@ -664,274 +621,31 @@ CREATE TABLE IF NOT EXISTS update_notices (
 );
 
 -- One-time data fixes: this file reruns on every deploy, so each fix is
--- guarded by its own row here.
+-- guarded by its own row here. Also `boot:<hash>` (scripts/boot.py).
 CREATE TABLE IF NOT EXISTS schema_marks (
     name       TEXT PRIMARY KEY,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Companies made before email_domain existed take their earliest admin's domain.
+-- Upload text lives only in the object store (no keys = uploads off). Uploads
+-- whose text was kept in Postgres lose it with the column below, so they are
+-- removed once rather than left reading as empty; an hour old at least, so an
+-- upload in flight is never taken.
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'org_email_domain_backfill') THEN
-        UPDATE organizations o SET email_domain = (
-            SELECT lower(split_part(u.email, '@', 2)) FROM users u
-             WHERE u.org_id = o.id AND u.role = 'admin'
-             ORDER BY u.created_at LIMIT 1)
-         WHERE o.email_domain IS NULL;
-        INSERT INTO schema_marks (name) VALUES ('org_email_domain_backfill');
+    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'attachments_text_out_of_postgres') THEN
+        IF EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'conversation_attachments' AND column_name = 'content') THEN
+            DELETE FROM conversation_attachments
+             WHERE storage_key IS NULL AND created_at < now() - interval '1 hour';
+        END IF;
+        INSERT INTO schema_marks (name) VALUES ('attachments_text_out_of_postgres');
     END IF;
 END $$;
+ALTER TABLE conversation_attachments DROP COLUMN IF EXISTS content;
 
--- Notion tables (no header separator) and inline databases were not read
--- before 2026-10; unstamp those pages so `backfill_tables` re-reads them. The
--- mark is named for the last fix it covers.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'notion_tables_recheck_databases') THEN
-        UPDATE documents d SET tables_checked_at = NULL
-         WHERE d.source_provider = 'notion'
-           AND d.tables_checked_at IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM doc_tables t WHERE t.document_id = d.id);
-        INSERT INTO schema_marks (name) VALUES ('notion_tables_recheck_databases');
-    END IF;
-END $$;
-
--- Prose figures were read only by a queue that was off by default; unstamp
--- prose pages never read so `backfill_tables` reads them inline. The old
--- queue's unfinished rows are dropped.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'prose_figures_read_at_ingest') THEN
-        UPDATE documents d SET tables_checked_at = NULL
-         WHERE d.source_provider IN ('notion', 'google', 'slack', 'linear')
-           AND d.tables_checked_at IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM doc_tables t
-                            WHERE t.document_id = d.id AND t.origin = 'text')
-           AND NOT EXISTS (SELECT 1 FROM doc_text_queue q
-                            WHERE q.document_id = d.id AND q.status = 'done');
-        DELETE FROM doc_text_queue WHERE status <> 'done';
-        INSERT INTO schema_marks (name) VALUES ('prose_figures_read_at_ingest');
-    END IF;
-END $$;
-
--- Once more, for pages deploys in between still stamped checked.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'prose_figures_inline_recheck') THEN
-        UPDATE documents d SET tables_checked_at = NULL
-         WHERE d.tables_checked_at IS NOT NULL
-           AND EXISTS (SELECT 1 FROM doc_text_queue q
-                        WHERE q.document_id = d.id AND q.status <> 'done')
-           AND NOT EXISTS (SELECT 1 FROM doc_tables t
-                            WHERE t.document_id = d.id AND t.origin = 'text');
-        DELETE FROM doc_text_queue WHERE status <> 'done';
-        INSERT INTO schema_marks (name) VALUES ('prose_figures_inline_recheck');
-    END IF;
-END $$;
-
--- Text tables read before code built one table per measure, unit, breakdown
--- and period (the model mixed measures): read once more.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'prose_figures_as_facts') THEN
-        UPDATE documents d SET tables_checked_at = NULL
-         WHERE EXISTS (SELECT 1 FROM doc_tables t
-                        WHERE t.document_id = d.id AND t.origin = 'text');
-        INSERT INTO schema_marks (name) VALUES ('prose_figures_as_facts');
-    END IF;
-END $$;
-
--- An unparseable reply was marked `done` for good; now retried, so pages
--- marked done with no figures are read once more.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'prose_done_reread') THEN
-        UPDATE documents d SET tables_checked_at = NULL
-         WHERE EXISTS (SELECT 1 FROM doc_text_queue q
-                        WHERE q.document_id = d.id AND q.status = 'done')
-           AND NOT EXISTS (SELECT 1 FROM doc_tables t
-                            WHERE t.document_id = d.id AND t.origin = 'text');
-        DELETE FROM doc_text_queue q WHERE q.status = 'done'
-           AND NOT EXISTS (SELECT 1 FROM doc_tables t
-                            WHERE t.document_id = q.document_id AND t.origin = 'text');
-        INSERT INTO schema_marks (name) VALUES ('prose_done_reread');
-    END IF;
-END $$;
-
--- Category columns kept five samples until 2026-11 ("Won" fell off a Stage
--- column). New tables keep twelve (`extract.CATEGORY_SAMPLES`); stored ones are
--- re-sampled from their rows here, in Python's sorted() order.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'category_samples_twelve') THEN
-        -- category_samples_twelve:begin
-        UPDATE doc_tables t
-           SET columns = (
-               SELECT jsonb_agg(
-                        CASE WHEN e.col->>'type' = 'category'
-                              AND jsonb_array_length(COALESCE(e.col->'samples', '[]'::jsonb))
-                                  < LEAST(COALESCE((e.col->>'distinct')::int, 0), 12)
-                        THEN jsonb_set(e.col, '{samples}', COALESCE((
-                               SELECT jsonb_agg(v ORDER BY v COLLATE "C")
-                                 FROM (SELECT d.v FROM (
-                                         SELECT DISTINCT r.cells->>(e.col->>'key') AS v
-                                           FROM doc_table_rows r
-                                          WHERE r.table_id = t.id
-                                            AND r.cells ? (e.col->>'key')) d
-                                        ORDER BY d.v COLLATE "C"
-                                        LIMIT 12) s), e.col->'samples'))
-                        ELSE e.col END
-                      ORDER BY e.ord)
-                 FROM jsonb_array_elements(t.columns) WITH ORDINALITY AS e(col, ord))
-         WHERE EXISTS (
-               SELECT 1 FROM jsonb_array_elements(t.columns) c
-                WHERE c->>'type' = 'category'
-                  AND jsonb_array_length(COALESCE(c->'samples', '[]'::jsonb))
-                      < LEAST(COALESCE((c->>'distinct')::int, 0), 12));
-        -- category_samples_twelve:end
-        INSERT INTO schema_marks (name) VALUES ('category_samples_twelve');
-    END IF;
-    -- A date column's first and last day, for tables stored before
-    -- `extract.Column.first/last`: which table holds "November" is read off them.
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'date_column_span') THEN
-        -- date_column_span:begin
-        UPDATE doc_tables t
-           SET columns = (
-               SELECT jsonb_agg(
-                        CASE WHEN e.col->>'type' = 'date' AND NOT e.col ? 'first'
-                        THEN COALESCE((
-                               SELECT e.col || jsonb_build_object(
-                                        'first', min(left(r.cells->>(e.col->>'key'), 10)),
-                                        'last', max(left(r.cells->>(e.col->>'key'), 10)))
-                                 FROM doc_table_rows r
-                                WHERE r.table_id = t.id AND r.cells ? (e.col->>'key')
-                               HAVING count(*) > 0), e.col)
-                        ELSE e.col END
-                      ORDER BY e.ord)
-                 FROM jsonb_array_elements(t.columns) WITH ORDINALITY AS e(col, ord))
-         WHERE EXISTS (
-               SELECT 1 FROM jsonb_array_elements(t.columns) c
-                WHERE c->>'type' = 'date' AND NOT c ? 'first');
-        -- date_column_span:end
-        INSERT INTO schema_marks (name) VALUES ('date_column_span');
-    END IF;
-    -- Figures "read" from a sheet's own column description ("12500 rows") by
-    -- Chart mode's live prose read, before it skipped those pages.
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'no_prose_tables_from_sheets') THEN
-        DELETE FROM doc_tables t
-         WHERE t.origin = 'text'
-           AND EXISTS (SELECT 1 FROM chunks c
-                        WHERE c.document_id = t.document_id AND c.org_id = t.org_id
-                          AND c.chunk_index = 0
-                          AND starts_with(c.content, 'Spreadsheet table "'));
-        INSERT INTO schema_marks (name) VALUES ('no_prose_tables_from_sheets');
-    END IF;
-END $$;
-
--- A chart a member kept: personal `(org_id, user_id)`, never shared. Stores
--- the SPEC, so it stays current (unlike `scheduler_reports`, a snapshot).
-CREATE TABLE IF NOT EXISTS insight_pins (
-    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    user_id      UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE,
-    metric       TEXT NOT NULL,
-    group_by     TEXT,
-    period       TEXT NOT NULL,
-    title        TEXT NOT NULL,
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS idx_insight_pins_owner
-    ON insight_pins (org_id, user_id, created_at DESC);
-
--- Pinning twice is a no-op. Partial indexes: NULL workspace_id = the company.
-CREATE UNIQUE INDEX IF NOT EXISTS uq_insight_pins_org
-    ON insight_pins (org_id, user_id, metric, period, coalesce(group_by, ''))
-    WHERE workspace_id IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS uq_insight_pins_space
-    ON insight_pins (org_id, user_id, workspace_id, metric, period,
-                     coalesce(group_by, ''))
-    WHERE workspace_id IS NOT NULL;
-
----------------------------------------------------------------------------
--- In-chat file attachments: a file a person drops into one conversation.
--- Never embedded (it is not corpus, and `documents` is shared by the scope).
--- The bytes and text live in the object store (see below); `user_id` is
--- checked on every read. Cascades from the conversation.
-CREATE TABLE IF NOT EXISTS conversation_attachments (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    conversation_id UUID NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
-    org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    user_id         UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    filename        TEXT NOT NULL,
-    content_type    TEXT NOT NULL,
-    content         TEXT NOT NULL,
-    char_count      INT  NOT NULL,
-    -- True when the file was longer than the char budget: told to the asker and
-    -- stated in the prompt.
-    truncated       BOOLEAN NOT NULL DEFAULT false,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS idx_conversation_attachments_owner
-    ON conversation_attachments (conversation_id, org_id, user_id, created_at);
-
--- Injection score at upload (app/guard/live.py); NULL = unscored. A flagged
--- file is still accepted, but its prompt text leads with a warning.
-ALTER TABLE conversation_attachments ADD COLUMN IF NOT EXISTS injection_score REAL;
-
--- Tables inside an UPLOADED file: `attachment_id` set, `document_id` NULL
--- (exactly one). Access is the attachment's (uploader, that conversation);
--- `list_tables` joins documents, so uploads never reach anyone else's chart.
--- Cascades with the attachment.
-ALTER TABLE doc_tables ADD COLUMN IF NOT EXISTS attachment_id UUID
-    REFERENCES conversation_attachments (id) ON DELETE CASCADE;
-ALTER TABLE doc_tables ALTER COLUMN document_id DROP NOT NULL;
-ALTER TABLE doc_tables DROP CONSTRAINT IF EXISTS doc_tables_one_source;
-ALTER TABLE doc_tables ADD CONSTRAINT doc_tables_one_source
-    CHECK ((document_id IS NULL) <> (attachment_id IS NULL));
-CREATE UNIQUE INDEX IF NOT EXISTS uq_doc_tables_attachment_origin
-    ON doc_tables (attachment_id, origin, position) WHERE attachment_id IS NOT NULL;
--- When figures were last read from this upload's prose (Chart mode). NULL =
--- never; set even when none were found.
-ALTER TABLE conversation_attachments ADD COLUMN IF NOT EXISTS figures_read_at TIMESTAMPTZ;
-
----------------------------------------------------------------------------
--- Feedback and documentation gaps. `refusal = true, rating NULL` is written
--- automatically for an ungrounded answer; `rating = +1/-1` is a thumb with an
--- optional reason and comment. Question and answer are snapshotted (turns may
--- be swept, and some paths write none). `normalized_question` comes from the
--- resolved question. `user_id` is SET NULL (a gap outlives the person) and
--- kept so counts are distinct people. `gate_score` NULL = nothing matched;
--- below RAG_SIMILARITY_THRESHOLD = close but not close enough.
-CREATE TABLE IF NOT EXISTS feedback_and_gaps (
-    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id              UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    workspace_id        UUID REFERENCES workspaces (id) ON DELETE CASCADE,
-    user_id             UUID REFERENCES users (id) ON DELETE SET NULL,
-    conversation_id     UUID REFERENCES conversations (id) ON DELETE CASCADE,
-    question            TEXT NOT NULL,
-    normalized_question TEXT NOT NULL,
-    answer              TEXT,
-    -- Which agent answered and where ('web' | 'slack'): a gap on one surface only
-    -- is a routing bug.
-    agent               TEXT,
-    surface             TEXT NOT NULL DEFAULT 'web',
-    refusal             BOOLEAN NOT NULL DEFAULT false,
-    gate_score          REAL,
-    rating              SMALLINT CHECK (rating IN (-1, 1)),
-    reason              TEXT,
-    comment             TEXT,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS idx_feedback_org_recent
-    ON feedback_and_gaps (org_id, created_at DESC);
--- The gap view groups by normalized question within an org and a window.
-CREATE INDEX IF NOT EXISTS idx_feedback_org_question
-    ON feedback_and_gaps (org_id, normalized_question);
+-- Pinned charts had no screen left to use them; dropped with their routes.
+DROP TABLE IF EXISTS insight_pins;
 
 -- Gaps grouped by MEANING (`app/feedback/topics.py`). A topic is its first
 -- question and embedding; later questions join the nearest in the same scope.
@@ -947,42 +661,40 @@ CREATE TABLE IF NOT EXISTS gap_topics (
 );
 CREATE INDEX IF NOT EXISTS idx_gap_topics_scope ON gap_topics (org_id, workspace_id);
 
--- Convert `vector(1024)` embeddings to halfvec in place (a cast, no
--- re-embedding) and rebuild the HNSW index; the ALTER locks `chunks`.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'embeddings_halfvec') THEN
-        IF format_type((SELECT atttypid FROM pg_attribute
-                         WHERE attrelid = 'chunks'::regclass AND attname = 'embedding'),
-                       NULL) = 'vector' THEN
-            DROP INDEX IF EXISTS idx_chunks_embedding;
-            ALTER TABLE chunks
-                ALTER COLUMN embedding TYPE halfvec(1024) USING embedding::halfvec(1024);
-        END IF;
-        IF format_type((SELECT atttypid FROM pg_attribute
-                         WHERE attrelid = 'gap_topics'::regclass AND attname = 'embedding'),
-                       NULL) = 'vector' THEN
-            ALTER TABLE gap_topics
-                ALTER COLUMN embedding TYPE halfvec(1024) USING embedding::halfvec(1024);
-        END IF;
-        INSERT INTO schema_marks (name) VALUES ('embeddings_halfvec');
-    END IF;
-END $$;
-
--- HNSW cosine index, per partition. Isolation does not depend on it: the
--- org_id filter and row-level policy do.
-CREATE INDEX IF NOT EXISTS idx_chunks_embedding
-    ON chunks USING hnsw (embedding halfvec_cosine_ops);
-
-ALTER TABLE feedback_and_gaps
-    ADD COLUMN IF NOT EXISTS topic_id UUID REFERENCES gap_topics (id) ON DELETE SET NULL;
+-- Feedback and documentation gaps. `refusal = true, rating NULL` is written
+-- automatically for an ungrounded answer; `rating = +1/-1` is a thumb with an
+-- optional reason and comment. Question and answer are snapshotted (turns may
+-- be swept, and some paths write none). `normalized_question` comes from the
+-- resolved question. `user_id` is SET NULL (a gap outlives the person) and
+-- kept so counts are distinct people. `gate_score` NULL = nothing matched;
+-- below RAG_SIMILARITY_THRESHOLD = close but not close enough. `agent` and
+-- `surface` say who answered and where: a gap on one surface only is a
+-- routing bug.
+CREATE TABLE IF NOT EXISTS feedback_and_gaps (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id              UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    workspace_id        UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id             UUID REFERENCES users (id) ON DELETE SET NULL,
+    conversation_id     UUID REFERENCES conversations (id) ON DELETE CASCADE,
+    question            TEXT NOT NULL,
+    normalized_question TEXT NOT NULL,
+    answer              TEXT,
+    agent               TEXT,
+    surface             TEXT NOT NULL DEFAULT 'web' CHECK (surface IN ('web', 'slack')),
+    refusal             BOOLEAN NOT NULL DEFAULT false,
+    gate_score          REAL,
+    rating              SMALLINT CHECK (rating IN (-1, 1)),
+    reason              TEXT,
+    comment             TEXT,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    topic_id            UUID REFERENCES gap_topics (id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_org_recent
+    ON feedback_and_gaps (org_id, created_at DESC);
+-- The gap view groups by normalized question within an org and a window.
+CREATE INDEX IF NOT EXISTS idx_feedback_org_question
+    ON feedback_and_gaps (org_id, normalized_question);
 CREATE INDEX IF NOT EXISTS idx_feedback_topic ON feedback_and_gaps (topic_id);
-
--- Attachment bytes and text moved to the object store (original plus a
--- plaintext companion); the row keeps what finds them. `content` stays,
--- NULLABLE, so older rows keep answering (`load_attachment_texts` falls back).
-ALTER TABLE conversation_attachments ADD COLUMN IF NOT EXISTS storage_key TEXT;
-ALTER TABLE conversation_attachments ALTER COLUMN content DROP NOT NULL;
 
 -- One row per person as each CONNECTOR knows them (Slack member, Drive editor,
 -- GitHub login). `user_id` is set ONLY on proof: provider_email (same email in
@@ -997,7 +709,7 @@ CREATE TABLE IF NOT EXISTS person_identities (
     email        TEXT,
     display_name TEXT,
     user_id      UUID REFERENCES users (id) ON DELETE SET NULL,
-    verified_by  TEXT,
+    verified_by  TEXT CHECK (verified_by IN ('provider_email', 'oauth')),
     first_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (org_id, provider, external_id)
@@ -1010,8 +722,7 @@ CREATE INDEX IF NOT EXISTS idx_person_identities_email
 -- The knowledge graph: one per scope, filtered per viewer at read. IDs and
 -- relationships only, so nothing outlives a revocation; document evidence is
 -- checked with the ONE visibility predicate on every walk.
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-
+--
 -- `key` is stable across re-syncs (`<provider>:<external id>`, not
 -- `documents.id`, which changes). People are per connector identity; a linked
 -- member gets a `user:<id>` entity joined by `same_person` edges.
@@ -1067,20 +778,39 @@ CREATE INDEX IF NOT EXISTS idx_kg_evidence_edge ON kg_evidence (edge_id);
 CREATE INDEX IF NOT EXISTS idx_kg_evidence_document ON kg_evidence (document_id);
 CREATE INDEX IF NOT EXISTS idx_kg_evidence_fact ON kg_evidence (fact_id);
 
--- Live-read audit: one row per live read. Never the token, never the result text.
 -- Slack event ids already answered (app/api/slack_events.py). A cold start
 -- can miss Slack's 3-second ack, and Slack resends the event; this answers each
--- event once, also when only a resend reached us. No content, no tenant: just
--- Slack's id. Rows older than a day are deleted by the upkeep pass.
+-- event once, also when only a resend reached us. Rows older than a day are
+-- deleted by the upkeep pass.
+-- A question survives a restart: the event waits here as 'pending' (its text
+-- in `event` ONLY until it is answered, then cleared), the answering process
+-- beats `alive_at`, and the worker re-answers one whose process stopped
+-- beating (`replay_lost_questions`), at most `attempts` times.
 CREATE TABLE IF NOT EXISTS slack_event_receipts (
     event_id    TEXT PRIMARY KEY,
-    received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status      TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('pending', 'done')),
+    team_id     TEXT,
+    event       JSONB,
+    alive_at    TIMESTAMPTZ,
+    attempts    INT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_slack_event_receipts_pending
+    ON slack_event_receipts (alive_at) WHERE status = 'pending';
+
+-- Secrets of the whole deployment (not a company's), encrypted like every
+-- credential. First: the Notion webhook's verification token, which Notion
+-- shows nowhere and which used to reach the logs (app/api/webhooks.py).
+CREATE TABLE IF NOT EXISTS deployment_secrets (
+    name            TEXT PRIMARY KEY,
+    value_encrypted TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- A person's OWN model and key (app/llm/own_model.py): answers on it are paid
 -- by them and never counted against Handbook's or the admin's limits, only the
--- ones they set themselves. The key is encrypted
--- like OAuth tokens and is never returned by any route. One per person.
+-- ones they set themselves. The key is encrypted like OAuth tokens and is never
+-- returned by any route. One per person.
 CREATE TABLE IF NOT EXISTS user_llm_models (
     org_id            UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     user_id           UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -1103,11 +833,9 @@ ALTER TABLE user_llm_models ADD COLUMN IF NOT EXISTS models TEXT[];
 -- reports) runs on their key; off, the company's key does and theirs is unused.
 ALTER TABLE user_llm_models ADD COLUMN IF NOT EXISTS use_everywhere BOOLEAN NOT NULL DEFAULT true;
 
--- The limits a company's admin sets (app/security/ai_spend.py), in tokens,
--- input and output together; 0 = no limit. No row = Handbook's defaults
--- (RateLimitSettings.org_default_limits). They narrow Handbook's own limits
--- on Handbook's key and are the only limits on the company's key. A person's
--- own key is never limited.
+-- The limits a company's admin sets on its OWN key (Admin > Model;
+-- app/security/ai_spend.py), in tokens, input and output together; 0 = no
+-- limit. Handbook's own model keeps Handbook's limits.
 CREATE TABLE IF NOT EXISTS org_ai_limits (
     org_id                    UUID PRIMARY KEY REFERENCES organizations (id) ON DELETE CASCADE,
     person_tokens_per_minute  INTEGER NOT NULL DEFAULT 0 CHECK (person_tokens_per_minute >= 0),
@@ -1117,6 +845,7 @@ CREATE TABLE IF NOT EXISTS org_ai_limits (
     updated_at                TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Live-read audit: one row per live read. Never the token, never the result text.
 CREATE TABLE IF NOT EXISTS live_tool_calls (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
@@ -1136,9 +865,8 @@ CREATE INDEX IF NOT EXISTS idx_live_tool_calls_org_time
 
 -- Personal memory: a few facts per person, written only from their own
 -- questions, used to read the question, never as evidence. Private to
--- (org_id, user_id). Dies with its chat unless pinned.
-ALTER TABLE organizations ADD COLUMN IF NOT EXISTS memory_enabled BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+-- (org_id, user_id). Dies with its chat unless pinned. Switched by
+-- `organizations.memory_enabled` and `users.memory_enabled`.
 CREATE TABLE IF NOT EXISTS user_memory (
     id                     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id                 UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
@@ -1147,17 +875,18 @@ CREATE TABLE IF NOT EXISTS user_memory (
     text                   TEXT NOT NULL,
     source_conversation_id UUID REFERENCES conversations (id) ON DELETE CASCADE,
     pinned                 BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    announced              BOOLEAN NOT NULL DEFAULT FALSE
 );
-ALTER TABLE user_memory ADD COLUMN IF NOT EXISTS announced BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_memory_text
     ON user_memory (org_id, user_id, lower(text));
 CREATE INDEX IF NOT EXISTS idx_user_memory_owner ON user_memory (org_id, user_id, created_at DESC);
 
 -- Agent mode (Act): tables no read path touches.
 --
--- A person's OWN token for acting in a tool; never used for reads or sync.
--- Cascades with the person.
+-- A person's OWN token for acting in a tool (MCP sign-ins, `mcp:<id>`, and
+-- Ask a friend's `slack_user`); never used for reads or sync. Cascades with
+-- the person.
 CREATE TABLE IF NOT EXISTS user_connections (
     id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id                  UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
@@ -1189,46 +918,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_action_policies_orgwide
 CREATE UNIQUE INDEX IF NOT EXISTS idx_action_policies_workspace
     ON action_policies (org_id, workspace_id, action) WHERE workspace_id IS NOT NULL;
 
--- One proposed write, proposal to outcome: the approval queue and the audit
--- log in one. The stored payload is what runs. A public exposure is refused by
--- a CHECK.
-CREATE TABLE IF NOT EXISTS actions (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id          UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    workspace_id    UUID REFERENCES workspaces (id) ON DELETE SET NULL,
-    user_id         UUID REFERENCES users (id) ON DELETE SET NULL,
-    conversation_id UUID,
-    surface         TEXT NOT NULL CHECK (surface IN ('web', 'slack')),
-    action          TEXT NOT NULL,
-    target          JSONB NOT NULL,
-    payload         JSONB NOT NULL,
-    payload_hash    TEXT NOT NULL,
-    sources         JSONB NOT NULL DEFAULT '[]',
-    exposure        TEXT NOT NULL DEFAULT 'none'
-                    CHECK (exposure IN ('none', 'narrower', 'wider', 'unknown')),
-    acknowledged    BOOLEAN NOT NULL DEFAULT false,
-    status          TEXT NOT NULL DEFAULT 'proposed'
-                    CHECK (status IN ('proposed', 'executing', 'succeeded', 'failed',
-                                      'unknown', 'rejected', 'expired')),
-    expires_at      TIMESTAMPTZ NOT NULL,
-    decided_at      TIMESTAMPTZ,
-    executed_at     TIMESTAMPTZ,
-    result          JSONB,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_actions_org_time ON actions (org_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_actions_user_status ON actions (org_id, user_id, status);
-CREATE INDEX IF NOT EXISTS idx_actions_proposed_expiry
-    ON actions (expires_at) WHERE status = 'proposed';
--- Act from Slack: where a proposal was made decides what it may read
--- and where it may post, and an admin switches each Slack surface on apart.
-ALTER TABLE actions DROP CONSTRAINT IF EXISTS actions_surface_check;
-ALTER TABLE actions ADD CONSTRAINT actions_surface_check
-    CHECK (surface IN ('web', 'slack_dm', 'slack_channel'));
--- Editable drafts: the model's draft as first proposed, kept on the first
--- edit so the log shows both what the model wrote and what was approved.
-ALTER TABLE actions ADD COLUMN IF NOT EXISTS original_payload JSONB;
-
 -- Chains: a request whose next step needs an approved card's result. The
 -- model's conversation waits for the cards; pinned to org and user, and
 -- lives no longer than its cards.
@@ -1253,10 +942,57 @@ CREATE TABLE IF NOT EXISTS act_runs (
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_act_runs_owner ON act_runs (org_id, user_id, status);
-ALTER TABLE act_runs DROP CONSTRAINT IF EXISTS act_runs_status_check;
-ALTER TABLE act_runs ADD CONSTRAINT act_runs_status_check
-    CHECK (status IN ('waiting', 'standby', 'resuming', 'done'));
-ALTER TABLE actions ADD COLUMN IF NOT EXISTS run_id UUID REFERENCES act_runs (id) ON DELETE SET NULL;
+
+-- One proposed write, proposal to outcome: the approval queue and the audit
+-- log in one. The stored payload is what runs. A public exposure is refused by
+-- a CHECK. `surface`: where a proposal was made decides what it may read and
+-- where it may post, and an admin switches each Slack surface on apart.
+-- `original_payload`: the model's draft as first proposed, kept on the first
+-- edit so the log shows both what the model wrote and what was approved.
+CREATE TABLE IF NOT EXISTS actions (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id           UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    workspace_id     UUID REFERENCES workspaces (id) ON DELETE SET NULL,
+    user_id          UUID REFERENCES users (id) ON DELETE SET NULL,
+    conversation_id  UUID,
+    surface          TEXT NOT NULL CHECK (surface IN ('web', 'slack_dm', 'slack_channel')),
+    action           TEXT NOT NULL,
+    target           JSONB NOT NULL,
+    payload          JSONB NOT NULL,
+    payload_hash     TEXT NOT NULL,
+    sources          JSONB NOT NULL DEFAULT '[]',
+    exposure         TEXT NOT NULL DEFAULT 'none'
+                     CHECK (exposure IN ('none', 'narrower', 'wider', 'unknown')),
+    acknowledged     BOOLEAN NOT NULL DEFAULT false,
+    status           TEXT NOT NULL DEFAULT 'proposed'
+                     CHECK (status IN ('proposed', 'executing', 'succeeded', 'failed',
+                                       'unknown', 'rejected', 'expired')),
+    expires_at       TIMESTAMPTZ NOT NULL,
+    decided_at       TIMESTAMPTZ,
+    executed_at      TIMESTAMPTZ,
+    result           JSONB,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    original_payload JSONB,
+    run_id           UUID REFERENCES act_runs (id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_actions_org_time ON actions (org_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_actions_user_status ON actions (org_id, user_id, status);
+CREATE INDEX IF NOT EXISTS idx_actions_proposed_expiry
+    ON actions (expires_at) WHERE status = 'proposed';
+-- A deleted space must not turn its pending drafts company-wide: the FK sets
+-- workspace_id NULL, and a NULL draft is then checked against the company's
+-- switches only. Expired first, so no one can approve them.
+CREATE OR REPLACE FUNCTION expire_space_drafts() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE actions SET status = 'expired'
+     WHERE workspace_id = OLD.id AND status = 'proposed';
+    RETURN OLD;
+END $$;
+DROP TRIGGER IF EXISTS workspaces_expire_drafts ON workspaces;
+CREATE TRIGGER workspaces_expire_drafts
+    BEFORE DELETE ON workspaces
+    FOR EACH ROW EXECUTE FUNCTION expire_space_drafts();
 
 -- MCP servers, added by admins only. Tools start OFF; ``tool_modes`` holds
 -- each tool's mode ("lookup" or "write") with its schema hash, so a changed
@@ -1276,20 +1012,56 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_servers_org_url ON mcp_servers (org_id, url);
--- An MCP sign-in uses PKCE; its verifier (encrypted) waits on the state row.
-ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS code_verifier TEXT;
 
--- Writes go only through MCP since 2026-10-22: remove the old built-in
--- actions' tokens and switches once. MCP sign-ins and Agent switches stay.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_marks WHERE name = 'act_mcp_only') THEN
-        DELETE FROM user_connections WHERE provider NOT LIKE 'mcp:%';
-        DELETE FROM action_policies
-         WHERE action <> 'act' AND action NOT LIKE 'surface:%';
-        INSERT INTO schema_marks (name) VALUES ('act_mcp_only');
-    END IF;
-END $$;
+-- A company's own Google or Slack app (`app/auth/org_apps.py`). `app_key`
+-- exists before the keys (it goes into the Slack template), so client_id NULL
+-- means not set up; it only picks a Slack signing secret.
+CREATE TABLE IF NOT EXISTS org_connector_apps (
+    org_id                   UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    provider                 TEXT NOT NULL CHECK (provider IN ('google', 'slack')),
+    app_key                  TEXT NOT NULL UNIQUE,
+    client_id                TEXT,
+    client_secret_encrypted  TEXT,
+    signing_secret_encrypted TEXT,
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org_id, provider)
+);
+
+-- Ask a friend: a colleague's answer suggested for everyone. Indexed (provider
+-- 'handbook', external id = this id) only once the colleague agreed and the admin
+-- (company) or the space's owner (space) approved. One suggestion per turn.
+-- `question_embedding`: a new suggestion is compared question to question with
+-- the approved ones in its scope (`similar_to`; the approver may replace a
+-- close one). `from_reply`: offered to the colleague the moment they replied;
+-- their Share re-reads the reply. `files`: files in the reply, named until
+-- they press Share, then read (text or the reason it could not be).
+CREATE TABLE IF NOT EXISTS ask_friend_answers (
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id             UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    workspace_id       UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    conversation_id    UUID NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    turn_index         INTEGER NOT NULL,
+    asker_id           UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    friend_id          UUID REFERENCES users (id) ON DELETE SET NULL,
+    friend_name        TEXT NOT NULL,
+    question           TEXT NOT NULL,
+    answer             TEXT NOT NULL,
+    status             TEXT NOT NULL DEFAULT 'awaiting_friend' CHECK (status IN
+                       ('awaiting_friend', 'awaiting_review', 'approved', 'declined', 'rejected', 'removed')),
+    -- The colleague's Slack user id: only that account's Share click counts.
+    friend_slack       TEXT,
+    similar_to         UUID REFERENCES ask_friend_answers (id) ON DELETE SET NULL,
+    edited             BOOLEAN NOT NULL DEFAULT false,
+    decided_by         UUID REFERENCES users (id) ON DELETE SET NULL,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    question_embedding halfvec(1024),
+    from_reply         BOOLEAN NOT NULL DEFAULT false,
+    files              JSONB,
+    UNIQUE (conversation_id, turn_index)
+);
+CREATE INDEX IF NOT EXISTS idx_ask_friend_answers_waiting
+    ON ask_friend_answers (org_id, status) WHERE status IN ('awaiting_friend', 'awaiting_review');
 
 -- One chunks partition per org in its own schema, readable only through
 -- `chunks` and its row-level policy. SECURITY DEFINER: only the owner of
@@ -1334,35 +1106,6 @@ CREATE TRIGGER organizations_chunk_partition_delete
 -- Every organization has its partition, including one created by a process
 -- still running code from before the trigger.
 SELECT create_chunk_partition(id) FROM organizations;
-
--- The one-time copy out of the table moved aside at the top of this file.
-DO $$
-BEGIN
-    IF to_regclass('chunks_unpartitioned') IS NOT NULL THEN
-        INSERT INTO chunks (id, org_id, document_id, chunk_index, content, embedding,
-                            created_at, injection_score, injection_model, workspace_id)
-        SELECT id, org_id, document_id, chunk_index, content, embedding::halfvec(1024),
-               created_at, injection_score, injection_model, workspace_id
-          FROM chunks_unpartitioned;
-        DROP TABLE chunks_unpartitioned;
-        INSERT INTO schema_marks (name) VALUES ('chunks_partitioned_by_org')
-            ON CONFLICT DO NOTHING;
-    END IF;
-END $$;
-
--- A company's own Google or Slack app (`app/auth/org_apps.py`). `app_key`
--- exists before the keys (it goes into the Slack template), so client_id NULL
--- means not set up; it only picks a Slack signing secret.
-CREATE TABLE IF NOT EXISTS org_connector_apps (
-    org_id                   UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-    provider                 TEXT NOT NULL CHECK (provider IN ('google', 'slack')),
-    app_key                  TEXT NOT NULL UNIQUE,
-    client_id                TEXT,
-    client_secret_encrypted  TEXT,
-    signing_secret_encrypted TEXT,
-    updated_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (org_id, provider)
-);
 
 -- Row-level security on chunks. Pooled connections act as `handbook_app` and
 -- see only the transaction's org (`get_connection(org_id=...)`), none if

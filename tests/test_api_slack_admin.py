@@ -146,7 +146,7 @@ def test_put_slack_config_saves_selected_channels(client, admin_org, monkeypatch
     # C2 is public and wasn't a member yet -> auto-joined (decision D7).
     assert joined == ["C2"]
 
-    got = client.get(f"/admin/connections/{connection_id}/config", cookies=cookies).json()
+    got = {"config": next(c for c in client.get("/admin/connections", cookies=cookies).json() if c["id"] == connection_id)["source_config"]}
     assert got["config"]["channel_ids"] == ["C1", "C2"]
 
 

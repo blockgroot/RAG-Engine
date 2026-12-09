@@ -26,6 +26,14 @@ class DatabaseSettings:
     # Keyword matches BM25 scores per query. With any-word matching, 200 kept the
     # most right documents in the candidates (94% vs 92% at 500, Benchmark 2) and is faster.
     keyword_candidate_limit: int = 200
+    #: Server-side cap on one statement, every pooled connection. A runaway chart
+    #: or table query held a connection forever; ten of them were the whole pool.
+    #: 0 turns it off. Schema apply uses its own connection, so is never capped.
+    statement_timeout_seconds: int = 120
+    #: A transaction left open (a crash between statements) frees its locks.
+    idle_in_transaction_seconds: int = 300
+    #: How long a caller waits for a free pooled connection before failing.
+    pool_wait_seconds: float = 15.0
 
     @classmethod
     def from_env(cls) -> "DatabaseSettings":
@@ -37,6 +45,13 @@ class DatabaseSettings:
             keyword_candidate_limit=_env_positive_int(
                 "KEYWORD_CANDIDATE_LIMIT", cls.keyword_candidate_limit
             ),
+            statement_timeout_seconds=int(
+                os.getenv("DB_STATEMENT_TIMEOUT_SECONDS") or cls.statement_timeout_seconds
+            ),
+            idle_in_transaction_seconds=int(
+                os.getenv("DB_IDLE_IN_TRANSACTION_SECONDS") or cls.idle_in_transaction_seconds
+            ),
+            pool_wait_seconds=float(os.getenv("DB_POOL_WAIT_SECONDS") or cls.pool_wait_seconds),
         )
 
 
@@ -335,6 +350,10 @@ class MemorySettings:
 
     recent_turns: int = 3
     fold_wait_seconds: float = 2.0
+    #: Earlier turns the ANSWER prompt sees, to read the question in context
+    #: and not repeat itself; an answer only while its sources are readable.
+    #: 0 = off (the prompt is unchanged). Never evidence.
+    answer_turns: int = 2
 
     @classmethod
     def from_env(cls) -> "MemorySettings":
@@ -343,6 +362,7 @@ class MemorySettings:
             fold_wait_seconds=float(
                 os.getenv("MEMORY_FOLD_WAIT_SECONDS") or cls.fold_wait_seconds
             ),
+            answer_turns=int(os.getenv("MEMORY_ANSWER_TURNS") or cls.answer_turns),
         )
 
 
@@ -351,7 +371,11 @@ class ReuseSettings:
     """Retrieval-reuse settings for conversation follow-ups."""
 
     enabled: bool = True
-    threshold: float = 0.72
+    #: Tuned on Jina v3, which scores a DIFFERENT follow-up high ("part-timers" 0.81
+    #: and "sick days" 0.78 against a full-time annual-leave passage) while an exact
+    #: repeat scores 0.91+. Erring high is safe: a missed reuse costs one retrieval,
+    #: a wrong one a wrong refusal. (0.72 was BGE-M3's.)
+    threshold: float = 0.85
 
     @classmethod
     def from_env(cls) -> "ReuseSettings":
@@ -446,7 +470,7 @@ class AuditSettings:
     lettuce_url: str | None = None
     lettuce_token: str | None = None
     # Best balanced-accuracy cutoff measured on 60 RAGTruth-QA examples
-    # (scripts/bench_answer_check.py) was 0.61; re-measure on your own labels.
+    # (scripts/dev/bench_answer_check.py) was 0.61; re-measure on your own labels.
     lettuce_threshold: float = 0.6
     lettuce_timeout: float = 8.0
 

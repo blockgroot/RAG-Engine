@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.api.chat import _with_progress
+from app.api.chat_stream import _with_progress
 from app.rag import progress
 from app.vectorstore.base import RetrievedChunk
 
@@ -56,7 +56,7 @@ def test_stream_carries_status_lines_before_the_answer_and_reraises():
 def test_deep_hint_only_when_reading_deeper_could_help():
     from types import SimpleNamespace as R
 
-    from app.api.chat import _deep_would_help
+    from app.api.chat_stream import _deep_would_help
 
     refused = dict(grounded=False, access_restricted=False)
     assert _deep_would_help(R(top_score=0.6, **refused))  # relevant documents were found
@@ -71,7 +71,7 @@ def test_deep_hint_only_when_reading_deeper_could_help():
 def test_deep_hint_on_a_partial_answer():
     from types import SimpleNamespace as R
 
-    from app.api.chat import _deep_would_help
+    from app.api.chat_stream import _deep_would_help
 
     base = dict(grounded=True, access_restricted=False, top_score=0.6)
     partial = "The budget is $2.4M. [1]\nNot covered: which customers are in wave 2."
@@ -82,7 +82,7 @@ def test_deep_hint_on_a_partial_answer():
 def test_deep_hint_on_a_broad_answer_and_no_bare_refusal_when_material_exists():
     from types import SimpleNamespace as R
 
-    from app.api.chat import DEEP_SUGGESTION, _deep_would_help, _shown_answer
+    from app.api.chat_stream import DEEP_SUGGESTION, _deep_would_help, _shown_answer
 
     ok = dict(grounded=True, access_restricted=False, top_score=0.6, answer="Done. [1]")
     assert _deep_would_help(R(wide_read=True, **ok))  # spread over several documents

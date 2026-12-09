@@ -28,7 +28,13 @@ function VerifyRedirect() {
     apiFetch("/api/health", { cache: "no-store" }).then(go, go);
   }, [token]);
 
-  if (!token) return <p>This link is missing a token.</p>;
+  if (!token) {
+    return (
+      <p>
+        This sign-in link is incomplete. <a href="/login">Ask for a new one</a>.
+      </p>
+    );
+  }
   return (
     <>
       <p>{connecting ? "Connecting…" : "Signing you in…"}</p>

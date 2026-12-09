@@ -209,39 +209,3 @@ def test_factory_still_rejects_unknown_providers():
     # provider we genuinely do not implement, or this stops testing anything.
     with pytest.raises(ConfigurationError):
         build_oauth_provider("discord")
-
-
-def test_resolve_installation_prefers_user_account_for_workspace_connect(monkeypatch):
-    _wire(
-        monkeypatch,
-        token_payload={"access_token": "ghu_x"},
-        installations_payload={
-            "installations": [
-                {
-                    "id": 111,
-                    "account": {"login": "acme-inc", "type": "Organization"},
-                },
-                {
-                    "id": 222,
-                    "account": {"login": "18-sana", "type": "User"},
-                },
-            ]
-        },
-    )
-    tokens, iid = GitHubAppProvider(_settings()).exchange_code_resolve_installation(
-        "code", prefer_user_account=True
-    )
-    assert iid == "222"
-    assert tokens.external_workspace_id == "18-sana"
-
-
-def test_resolve_installation_returns_none_when_app_not_installed(monkeypatch):
-    _wire(
-        monkeypatch,
-        token_payload={"access_token": "ghu_x"},
-        installations_payload={"installations": []},
-    )
-    assert (
-        GitHubAppProvider(_settings()).exchange_code_resolve_installation("code")
-        is None
-    )

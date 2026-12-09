@@ -9,9 +9,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { AppShell } from "@/components/AppShell";
-import { PageHeader } from "@/components/PageHeader";
-import { PageLoader } from "@/components/PageLoader";
+import { AppShell } from "@/components/shell/AppShell";
+import { PageHeader } from "@/components/shell/PageHeader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import {
   FormFooter,
   Icon,
@@ -23,8 +23,8 @@ import {
   TypedModelIds,
   Step,
   UseTile,
-} from "@/components/ModelSetup";
-import { useMe } from "@/lib/useMe";
+} from "@/components/admin/ModelSetup";
+import { clearMeCache, useMe } from "@/lib/useMe";
 import { ApiError, api, type ModelPreset, type OwnLimits, type OwnModel } from "@/lib/api";
 
 const NO_LIMITS: OwnLimits = { tokens_per_minute: 0, tokens_per_day: 0 };
@@ -79,6 +79,7 @@ export default function OwnModelPage() {
     setNotice(null);
     try {
       setNotice(await action());
+      clearMeCache(); // `/me.ai` changed: the "connect a model" card must follow
     } catch (err) {
       // The provider's own words: a wrong key and a wrong model id need different fixes.
       setError(err instanceof ApiError ? err.message : "Could not save that.");

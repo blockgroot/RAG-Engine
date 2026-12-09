@@ -139,7 +139,7 @@ def test_document_chips_never_quote_a_slack_thread(store, embedder, org_cleanup)
     see ``_document_titles_for_scope``'s docstring). This test only needs to
     prove Slack rows are excluded from whatever's left in that legacy bucket.
     """
-    from app.api.chat import _document_titles_for_scope
+    from app.api.chat_starters import _document_titles_for_scope
 
     org_id = store.create_organization(f"Chip Scope {uuid.uuid4().hex[:8]}")
     org_cleanup.append(org_id)

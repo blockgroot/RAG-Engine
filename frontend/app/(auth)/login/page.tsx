@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AuthShell } from "@/components/AuthShell";
+import { AuthShell } from "@/components/shell/AuthShell";
 import { api, MagicLinkResponse } from "@/lib/api";
 import { useServerSubmit } from "@/lib/useServerSubmit";
 
@@ -79,15 +79,9 @@ export default function LoginPage() {
         </div>
       ) : result?.status === "no_account" ? (
         /*
-          The case this whole change exists for. Previously this rendered the
-          same "check your inbox" as a success, so someone whose company had
-          not onboarded waited for an email that was never sent.
-
-          Note the wording: "no account for this email", NOT "your organisation
-          is not registered". The backend cannot tell those apart — there is no
-          domain-to-org mapping — and the common case is a new hire at a company
-          that IS a customer but has not invited them yet. Both remedies are
-          offered because either may apply.
+          No account for this email: said plainly, never as "check your inbox".
+          The company may not be on Handbook or may not have invited them yet,
+          so both remedies are offered.
         */
         <div className="auth-v2-notfound stack" role="status">
           <div className="auth-v2-notfound-headline">

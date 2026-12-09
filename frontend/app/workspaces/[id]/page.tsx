@@ -1,13 +1,13 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { AppShell } from "@/components/AppShell";
-import { ConnectionCard } from "@/components/ConnectionCard";
-import { SpaceActPanel } from "@/components/SpaceActPanel";
-import { SourceLogos, SpaceMark, spaceSources, spaceStyle } from "@/components/SpaceMark";
+import { AppShell } from "@/components/shell/AppShell";
+import { ConnectionCard } from "@/components/admin/ConnectionCard";
+import { SpaceActPanel } from "@/components/admin/SpaceActPanel";
+import { SourceLogos, SpaceMark, spaceSources, spaceStyle } from "@/components/brand/SpaceMark";
 import { useMe } from "@/lib/useMe";
 import {
   api,
@@ -20,7 +20,7 @@ import {
 } from "@/lib/api";
 import { ACTIVE_JOB_STATUSES, useJobPolling } from "@/lib/jobPoll";
 import { clearedSyncChanges } from "@/lib/syncChanges";
-import { syncPagesDetail, syncPhaseHeadline, updateCompleteMessage } from "@/lib/syncProgress";
+import { latestJobByConnection, syncPagesDetail, syncPhaseHeadline, updateCompleteMessage } from "@/lib/syncProgress";
 import { invalidateSuggestionsCache } from "@/lib/suggestionsCache";
 
 const PROVIDERS: ("notion" | "google" | "github" | "slack" | "linear")[] = [
@@ -31,15 +31,6 @@ const PROVIDERS: ("notion" | "google" | "github" | "slack" | "linear")[] = [
   "linear",
 ];
 const ACTIVE_STATUSES = ACTIVE_JOB_STATUSES;
-
-function latestJobByConnection(jobs: JobRecord[]): Record<string, JobRecord> {
-  const latest: Record<string, JobRecord> = {};
-  for (const job of jobs) {
-    const current = latest[job.connection_id];
-    if (!current || job.created_at > current.created_at) latest[job.connection_id] = job;
-  }
-  return latest;
-}
 
 export default function WorkspaceDetailPage() {
   return (
@@ -597,6 +588,7 @@ function WorkspaceDetailPageInner() {
               <a href="#space-people-title">People</a>
               <a href="#space-sources">Sources</a>
               <a href="#space-act-title">Agent mode</a>
+              <Link href={`/workspaces/${workspaceId}/answers`}>Colleague answers</Link>
             </nav>
           )}
         </header>

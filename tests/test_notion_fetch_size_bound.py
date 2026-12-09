@@ -16,7 +16,6 @@ serves an arbitrarily wide/deep block tree from in-memory dicts.
 
 from __future__ import annotations
 
-import pytest
 
 from app.config.settings import NotionSettings
 from app.sources.notion import NotionAdapter, _TRUNCATION_MARKER
@@ -71,7 +70,7 @@ def _make_adapter(monkeypatch, children_by_parent: dict[str, list[dict]]) -> Not
     monkeypatch.setattr(
         notion_client,
         "Client",
-        lambda auth: _FakeClient(auth, children_by_parent),
+        lambda auth, retry=None: _FakeClient(auth, children_by_parent),
     )
     return NotionAdapter(NotionSettings(token="fake-token"))
 

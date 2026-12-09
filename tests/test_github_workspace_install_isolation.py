@@ -4,17 +4,14 @@
 invites colleagues, connects *their personal* GitHub account, and the workspace
 answers only about the repos they shared. What actually happened is that a
 workspace could end up bound to the **company organization's** installation —
-so the workspace saw every company repo. Two independent causes:
+so the workspace saw every company repo. The cause:
 
-1. When GitHub's install redirect carried an ``installation_id``, the callback
-   accepted it via ``exchange_code_with_installation``, which verifies the id
-   belongs to the authorizing user but says nothing about *whose* account it is.
-   ``prefer_user_account`` was only consulted on the other branch.
-2. ``_pick_installation`` fell back to ``installations[0]`` when no installation
-   of the preferred type existed, so a workspace connect with only an
-   Organization installation silently bound that one.
+When GitHub's install redirect carried an ``installation_id``, the callback
+accepted it via ``exchange_code_with_installation``, which verifies the id
+belongs to the authorizing user but says nothing about *whose* account it is.
+``prefer_user_account`` was only consulted on the other branch.
 
-Both end the same way: the workspace row points at the *same installation id* as
+It ended this way: the workspace row points at the *same installation id* as
 the org-wide row — identical repos behind two connections. That is the "repos
 getting mixed" symptom, and it is what these tests forbid.
 
@@ -33,7 +30,6 @@ from fastapi.testclient import TestClient
 from app.auth import (
     OAuthTokens,
     create_admin,
-    create_session_token,
     save_connection,
     set_connection_config,
 )
@@ -197,54 +193,3 @@ def test_a_workspace_may_bind_a_different_personal_installation(
     assert {r.full_name for r in ws_scope.repos} == {"sana/my-side-project"}
     # The company installation is untouched and still separate.
     assert load_scope(org_id).installation_id == "ORG-INSTALL-1"
-
-
-# -- cause 2: the silent fallback in installation picking --------------------
-
-
-def test_a_workspace_connect_never_falls_back_to_an_organization_installation():
-    """No personal installation -> return None (send them to install), not the org's.
-
-    Falling back is how a "personal space" silently became a window onto the
-    company org.
-    """
-    provider = GitHubAppProvider.__new__(GitHubAppProvider)
-    installations = [
-        {"id": 1, "account": {"login": "acme-inc", "type": "Organization"}},
-    ]
-
-    chosen = provider._pick_installation(installations, prefer_user_account=True)
-
-    assert chosen is None
-
-
-def test_a_workspace_connect_picks_the_user_installation_when_one_exists():
-    provider = GitHubAppProvider.__new__(GitHubAppProvider)
-    installations = [
-        {"id": 1, "account": {"login": "acme-inc", "type": "Organization"}},
-        {"id": 2, "account": {"login": "sana", "type": "User"}},
-    ]
-
-    chosen = provider._pick_installation(installations, prefer_user_account=True)
-
-    assert chosen["id"] == 2
-
-
-def test_an_org_connect_still_prefers_the_organization_but_may_fall_back():
-    """Unchanged for the admin flow: a solo founder may only have a User install."""
-    provider = GitHubAppProvider.__new__(GitHubAppProvider)
-
-    org_first = provider._pick_installation(
-        [
-            {"id": 1, "account": {"login": "sana", "type": "User"}},
-            {"id": 2, "account": {"login": "acme-inc", "type": "Organization"}},
-        ],
-        prefer_user_account=False,
-    )
-    only_user = provider._pick_installation(
-        [{"id": 3, "account": {"login": "sana", "type": "User"}}],
-        prefer_user_account=False,
-    )
-
-    assert org_first["id"] == 2
-    assert only_user["id"] == 3

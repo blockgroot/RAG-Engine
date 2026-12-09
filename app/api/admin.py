@@ -20,11 +20,10 @@ from ..auth import (
     list_members,
     promote_to_admin,
     remove_member,
-    revoke_user_sessions,
     send_magic_link_email_safe,
     set_connection_config,
 )
-from ..config.settings import ApiSettings, EmailSettings, GoogleSettings
+from ..config.settings import ApiSettings, EmailSettings
 from ..core.exceptions import AuthError, ConfigurationError, OAuthReauthRequiredError, SourceError
 from ..githublive import refresh_installation_scope
 from ..githublive.scope import with_manage_url
@@ -47,12 +46,10 @@ from .connection_ops import (
     drive_sharing_report,
     find_slack_channel_conflict,
     folder_id_changed,
-    list_google_forms,
     list_linear_teams,
     note_live_success,
     purge_provider_documents,
     raise_token_http,
-    set_google_form_ids,
     set_linear_teams,
     slack_channels_changed,
 )
@@ -147,16 +144,6 @@ def get_members(session: SessionClaims = Depends(require_admin)):
     ]
 
 
-@router.post("/members/{user_id}/revoke-sessions")
-def revoke_member_sessions(user_id: str, session: SessionClaims = Depends(require_admin)):
-    """Force-log-out a member (or admin) by invalidating all their sessions."""
-    try:
-        revoke_user_sessions(user_id, session.org_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return {"status": "revoked", "user_id": user_id}
-
-
 @router.post("/members/{user_id}/promote")
 def promote_org_member(user_id: str, session: SessionClaims = Depends(require_admin)):
     """Promote a member to admin so succession is possible before someone leaves."""
@@ -212,16 +199,6 @@ def get_connections(session: SessionClaims = Depends(require_admin)):
         }
         for c in list_connections(session.org_id)
     ]
-
-
-@router.get("/connections/{connection_id}/config")
-def get_connection_config_route(
-    connection_id: str, session: SessionClaims = Depends(require_admin)
-):
-    """Return this connection's stored ingestion-scope config (non-secret)."""
-    conn = _owned_connection(session.org_id, connection_id)
-    config = get_connection_config(session.org_id, conn.provider)
-    return {"connection_id": connection_id, "provider": conn.provider, "config": config or {}}
 
 
 @router.get("/connections/{connection_id}/drive-folders")
@@ -292,75 +269,6 @@ def list_connection_linear_teams(
         return {"teams": list_linear_teams(session.org_id)}
     except (SourceError, ConfigurationError, OAuthReauthRequiredError) as exc:
         raise_token_http(exc, org_id=session.org_id, provider=conn.provider)
-
-
-# -- Google Forms survey sentiment ------------------------------------------
-# A token sees every form, so reading one is an explicit choice
-# (`connection_ops.set_google_form_ids`). `enabled` is reported, not a 400,
-# when GOOGLE_FORMS_ENABLED is off, so the picker can say so.
-
-
-def _google_connection(org_id: str, connection_id: str):
-    conn = _owned_connection(org_id, connection_id)
-    if conn.provider != "google":
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Survey reading is only supported for Google "
-                f"(this connection is {conn.provider!r})."
-            ),
-        )
-    return conn
-
-
-@router.get("/connections/{connection_id}/forms")
-def list_connection_forms(
-    connection_id: str, session: SessionClaims = Depends(require_admin)
-):
-    """The forms this connection can see, plus which are already selected."""
-    _google_connection(session.org_id, connection_id)
-    settings = GoogleSettings.from_env()
-    config = get_connection_config(session.org_id, "google") or {}
-    payload = {
-        "enabled": settings.forms_enabled,
-        "selected": list(config.get("form_ids") or []),
-        "forms": [],
-    }
-    if not settings.forms_enabled:
-        return payload
-    try:
-        payload["forms"] = list_google_forms(session.org_id)
-        note_live_success(session.org_id, "google")
-    except (SourceError, ConfigurationError, OAuthReauthRequiredError) as exc:
-        raise_token_http(exc, org_id=session.org_id, provider="google")
-    return payload
-
-
-@router.put("/connections/{connection_id}/forms")
-def put_connection_forms(
-    connection_id: str,
-    body: dict,
-    session: SessionClaims = Depends(require_admin),
-):
-    """Set which surveys may be read. An empty list switches reading off."""
-    _google_connection(session.org_id, connection_id)
-    if not GoogleSettings.from_env().forms_enabled:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Survey reading is not switched on for this deployment "
-                "(GOOGLE_FORMS_ENABLED)."
-            ),
-        )
-    try:
-        config = set_google_form_ids(session.org_id, body.get("form_ids") or [])
-    except (SourceError, ConfigurationError, OAuthReauthRequiredError) as exc:
-        raise_token_http(exc, org_id=session.org_id, provider="google")
-    return {
-        "connection_id": connection_id,
-        "provider": "google",
-        "selected": config.get("form_ids") or [],
-    }
 
 
 @router.put("/connections/{connection_id}/config")

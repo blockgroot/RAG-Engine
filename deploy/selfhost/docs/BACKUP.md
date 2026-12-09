@@ -4,9 +4,9 @@
 
 | What | Where | Why |
 | --- | --- | --- |
-| **The database** | The `db` service | Everything Handbook knows: your company, users, synced documents, chats, chat file uploads and settings |
+| **The database** | The `db` service | Everything Handbook knows: your company, users, synced documents, chats and settings |
 | **The `.env` file** | Next to `docker-compose.yml` | Your settings, and the key that unlocks every connected tool's sign-in (`AUTH_ENCRYPTION_KEYS`). A database backup is of little use without it. |
-| Chat file uploads, only if you set up Cloudinary | Cloudinary | Backed up by Cloudinary, under your account |
+| Chat file uploads | Cloudinary | Backed up by Cloudinary, under your account |
 
 Keep `.env` apart from the database backups, somewhere access is limited: it holds every secret.
 

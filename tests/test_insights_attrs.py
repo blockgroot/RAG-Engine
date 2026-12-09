@@ -20,7 +20,6 @@ be charted. Now the writers keep every SIMPLE field (`insights/fields.py`) and
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -113,6 +112,9 @@ def test_linear_feed_keeps_every_simple_field_in_one_call():
     calls = []
 
     class Adapter:
+        def _team_filter(self):  # no teams picked: every team the token reads
+            return {}
+
         def _query(self, text, variables):
             calls.append(text)
             return {"issues": {
@@ -147,9 +149,9 @@ def test_hints_are_bare_identifiers():
         assert KEY_RE.match(a.key) and a.type in registry.ATTR_TYPES, a
 
 
-def test_sentiment_reads_no_attributes_even_when_offered():
-    metric = registry.get("sentiment_by_theme")
-    fake = (registry.Attr("team", "forms", ("sentiment",), "category", "team"),)
+def test_a_protected_metric_reads_no_attributes_even_when_offered(protected_metric):
+    metric = protected_metric
+    fake = (registry.Attr("team", "survey", ("survey",), "category", "team"),)
     assert query.readable_attrs(metric, fake) == ()
 
 

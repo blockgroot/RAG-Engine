@@ -265,7 +265,6 @@ def _stamp_attempted(connection_id: str) -> None:
 #: Providers whose adapters need a picked scope, and its ``source_config`` key.
 #: A first connect does not ingest; saving the scope calls ``sync_now``.
 SCOPE_KEYS: dict[str, str] = {"google": "folder_id", "slack": "channel_ids", "linear": "team_ids"}
-SCOPED_PROVIDERS = tuple(SCOPE_KEYS)
 
 
 def scope_is_configured(

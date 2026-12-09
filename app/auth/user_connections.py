@@ -191,11 +191,6 @@ def list_user_connections(org_id: str, user_id: str) -> list[UserConnectionInfo]
     ]
 
 
-def connected_providers(org_id: str, user_id: str) -> set[str]:
-    """Providers this person can act in right now (connected, not broken)."""
-    return {c.provider for c in list_user_connections(org_id, user_id) if not c.needs_reauth}
-
-
 def delete_user_connection(org_id: str, user_id: str, provider: str) -> bool:
     """Forget a person's token. Returns whether there was one. Revoking it in
     the tool's own settings is theirs to do; this stops Handbook using it."""

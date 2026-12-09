@@ -1,0 +1,264 @@
+/* —— Ask page, redesigned (components/chat/AskHome.tsx) ——
+   Greeting and suggestions in the page; connected tools in the top bar, and
+   only those actually connected. Deep carries Extra effort beside it.
+   Last in the file so it wins over the earlier Ask styles. */
+.chat-topbar { border-bottom: 0; padding-bottom: 0.4rem; }
+.chat-topbar-copy { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.5rem; }
+/* The marketing page's ground (site.css: --s-bg, its mint wash) and its dots,
+   instead of the grey gradient and straight line grid. */
+.app-main:has(.chat-page, .spaces-page, .space-page, .reports-page, .studio-page) {
+  background:
+    radial-gradient(70rem 32rem at 85% -8rem, color-mix(in srgb, var(--accent-soft) 70%, transparent), transparent 70%),
+    #f5faf8;
+}
+.app-main:has(.chat-page, .spaces-page, .space-page, .reports-page, .studio-page)::before {
+  background-image: radial-gradient(circle at 1px 1px, rgba(15, 118, 110, 0.16) 1.15px, transparent 0);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse at 50% 20%, black 6%, transparent 72%);
+  opacity: 0.95;
+}
+.ask-scope {
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  padding: 0; border: 0; background: none;
+  font: inherit; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--accent-strong);
+}
+button.ask-scope { cursor: pointer; }
+button.ask-scope:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ask-scope-dot { width: 7px; height: 7px; border-radius: 50%; background: #14b8a6; box-shadow: 0 0 0 3px color-mix(in srgb, #14b8a6 22%, transparent); }
+
+.ask-empty { justify-content: center; gap: 1.6rem; }
+.ask-hello { display: grid; justify-items: center; gap: 0.7rem; text-align: center; animation: rise-in 0.5s var(--ease) both; }
+.ask-hello h1 { margin: 0; font-size: clamp(1.85rem, 3.6vw, 2.45rem); letter-spacing: -0.04em; line-height: 1.08; }
+.ask-hello h1 span {
+  background: linear-gradient(120deg, #14b8a6, var(--accent-strong) 60%, #0b4f4a);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.ask-hello-copy { margin: 0; max-width: 40rem; font-size: 1rem; line-height: 1.55; color: var(--ink-muted); }
+
+.ask-starters { align-items: stretch; width: 100%;
+}
+.ask-starter { text-align: left; cursor: pointer;
+  font: inherit; color: var(--ink); border: 1px solid color-mix(in srgb, var(--border) 60%, white);
+  transition: transform 0.2s var(--ease), box-shadow 0.2s var(--ease), border-color 0.2s var(--ease), background 0.2s var(--ease);
+}
+.ask-starter:hover { transform: translateY(-2px); background: rgba(255,255,255,0.92); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); box-shadow: 0 16px 30px -22px rgba(15,118,110,0.45); }
+.ask-starter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ask-starter-mark { display: grid; place-items: center; flex: none; background: #fff; border: 1px solid var(--border); color: var(--accent-strong); }
+.ask-starter-text { font-weight: 550; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* —— Spaces (app/workspaces) and Reports (app/schedulers), in the Ask page's
+   look: mint dotted ground, teal gradient headings, white cards on the
+   marketing page's green line (#dce8e3), pill inputs. —— */
+.spaces-page, .space-page, .reports-page {
+  width: 100%; max-width: 920px; margin: 0 auto; padding: 3rem var(--space-4) 4rem;
+  display: flex; flex-direction: column; gap: 1.6rem;
+}
+.spaces-hero { display: grid; justify-items: center; gap: 0.8rem; text-align: center; animation: rise-in 0.5s var(--ease) both; }
+.spaces-hero h1, .space-hero h1 { margin: 0; font-size: clamp(1.85rem, 3.6vw, 2.45rem); letter-spacing: -0.04em; line-height: 1.08; }
+.spaces-hero h1 span, .space-hero h1 {
+  background: linear-gradient(120deg, #14b8a6, var(--accent-strong) 60%, #0b4f4a);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.spaces-hero h1 { color: var(--ink); }
+.spaces-new {
+  display: flex; align-items: center; gap: 0.4rem; width: 100%; max-width: 36rem; margin-top: 0.4rem;
+  padding: 0.35rem 0.35rem 0.35rem 1.1rem; border-radius: 999px;
+  background: #fff; border: 1px solid var(--border); box-shadow: 0 14px 30px -22px rgba(15,118,110,0.55);
+}
+.spaces-new:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent), 0 14px 30px -22px rgba(15,118,110,0.55); }
+.spaces-new input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 0.92rem; color: var(--ink); }
+.spaces-new .button { border-radius: 999px; white-space: nowrap; }
+
+.spaces-section { display: grid; gap: 0.85rem; }
+.spaces-section-head { display: flex; align-items: center; gap: 0.5rem; }
+.spaces-section-head h2 { margin: 0; font-size: 1.05rem; letter-spacing: -0.02em; }
+.spaces-count {
+  min-width: 1.5rem; padding: 0.05rem 0.45rem; border-radius: 999px; text-align: center;
+  font-size: 0.72rem; font-weight: 700; color: var(--accent-strong); background: var(--accent-soft);
+}
+.spaces-grid {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr)); gap: 0.85rem;
+}
+.spaces-role {
+  padding: 0.18rem 0.6rem; border-radius: 999px; font-size: 0.7rem; font-weight: 700;
+  color: var(--ink-muted); background: #f2f4f7;
+}
+.spaces-role.is-owner { color: var(--accent-strong); background: var(--accent-soft); }
+.spaces-card-new { padding: 0; background: transparent; border: 1.5px dashed color-mix(in srgb, var(--accent) 35%, var(--border)); box-shadow: none; }
+.spaces-card-new button {
+  flex: 1; display: grid; place-content: center; justify-items: center; gap: 0.3rem; padding: 1rem;
+  font: inherit; color: var(--ink); background: none; border: 0; border-radius: inherit; cursor: pointer;
+}
+.spaces-card-new .muted { font-size: 0.8rem; }
+.spaces-card-new:hover { background: rgba(240,253,250,0.6); }
+.spaces-plus {
+  display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 999px; margin-bottom: 0.2rem;
+  font-size: 1.3rem; font-weight: 500; color: var(--accent-strong); background: var(--accent-soft);
+}
+
+/* One space's settings page. */
+.space-back { align-self: flex-start; font-size: 0.82rem; font-weight: 600; color: var(--ink-muted); text-decoration: none; margin-bottom: -0.6rem; }
+.space-back:hover { color: var(--accent-strong); }
+.space-hero {
+  display: flex; align-items: flex-start; gap: 1.1rem; padding: 1.5rem; border-radius: 24px;
+  background:
+    radial-gradient(420px 200px at 100% 0%, rgba(45,212,191,0.18), transparent 70%),
+    rgba(255,255,255,0.88);
+  border: 1px solid #dce8e3;
+  box-shadow: 0 18px 40px -32px rgba(15,118,110,0.6);
+  animation: rise-in 0.5s var(--ease) both;
+}
+.space-hero-copy { flex: 1; min-width: 0; display: grid; gap: 0.45rem; }
+.space-hero h1 { font-size: clamp(1.6rem, 3vw, 2.1rem); overflow-wrap: anywhere; }
+.space-hero .ask-hello-copy { font-size: 0.92rem; }
+.space-hero-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.2rem; }
+.space-hero-ask { flex: none; border-radius: 999px; text-decoration: none; }
+.space-page .studio-panel, .reports-page .studio-panel, .studio-page .studio-panel {
+  border-radius: 22px; padding: 1.3rem 1.4rem;
+  background: rgba(255,255,255,0.9); border-color: #dce8e3;
+  box-shadow: 0 1px 2px rgba(12,17,29,0.04), 0 10px 28px -20px rgba(12,17,29,0.22);
+}
+:is(.space-page, .reports-page, .studio-page) .studio-section-head h2 { display: flex; align-items: center; gap: 0.55rem; }
+:is(.space-page, .reports-page, .studio-page) .studio-section-head h2::before {
+  content: ""; width: 0.55rem; height: 0.55rem; border-radius: 3px; flex: none;
+  background: linear-gradient(145deg, #2dd4bf, var(--accent-strong));
+}
+.space-invite { max-width: none; margin: 0; }
+:is(.space-page, .reports-page) .roster-scroll { padding: 0; min-height: 0; max-height: 26rem; }
+:is(.space-page, .reports-page, .studio-page) .people-card { box-shadow: none; background: #f8fcfa; border-color: #dce8e3; }
+:is(.space-page, .reports-page, .studio-page) .people-card:hover { border-color: color-mix(in srgb, var(--accent) 35%, #dce8e3); }
+/* Reports: rounded fields, mint rows, the report read as a document. */
+:is(.reports-page, .studio-page) .input { border-radius: 12px; border-color: #dce8e3; background: #fff; }
+:is(.reports-page, .studio-page) .input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent); }
+:is(.reports-page, .studio-page) .field label { font-weight: 650; color: var(--ink); }
+:is(.reports-page, .studio-page) .button { border-radius: 999px; }
+
+/* Every other app page (Sources, Model, People, Actions, Updates, Account,
+   Feedback): `studio-page` + the PageHeader card. */
+.studio-page.page-wide { padding-top: 2.5rem; padding-bottom: 4rem; }
+.page-hero-actions { flex: none; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.page-hero-actions .button { text-decoration: none; }
+.studio-page .source-row, .studio-page .card {
+  border-color: #dce8e3; background: rgba(255,255,255,0.9);
+  box-shadow: 0 1px 2px rgba(12,17,29,0.04), 0 10px 28px -20px rgba(12,17,29,0.22);
+}
+.studio-page .source-row:hover, .studio-page .card:hover { border-color: color-mix(in srgb, var(--accent) 35%, #dce8e3); }
+.studio-page .studio-empty { border-color: #cfe3da; background: #f8fcfa; }
+.reports-page .people-avatar { color: var(--ink); background: #fff; border: 1px solid #dce8e3; }
+.reports-page .report-body { padding: 1.6rem 1.8rem; font-size: 0.97rem; }
+.reports-page .report-items li { border-radius: 14px; border-color: #dce8e3; background: #f8fcfa; }
+/* A report's heading reads as a document title: dark, one size, not the
+   gradient display type of a space; its runs bar sits inside the header card. */
+.reports-page .space-hero h1 {
+  font-size: clamp(1.3rem, 2.2vw, 1.65rem); line-height: 1.3; letter-spacing: -0.02em;
+  background: none; color: var(--ink); -webkit-text-fill-color: currentColor;
+}
+.reports-page .space-hero .studio-chip { text-transform: none; letter-spacing: 0; font-weight: 600; }
+.reports-page .space-hero .report-runs { margin: 1.1rem 0 0; padding-top: 0.9rem; border-top: 1px solid #eef3f1; }
+.reports-page .report-items li:hover { background: #fff; border-color: color-mix(in srgb, var(--accent) 40%, #dce8e3); }
+.reports-page .report-coverage { border-radius: 0 14px 14px 0; background: #edf6f2; border-left-color: var(--accent); }
+.reports-page .studio-empty { border-color: #cfe3da; }
+.space-danger-button {
+  align-self: flex-start; border-radius: 999px; color: #b42318; background: #fff; border: 1px solid #fda29b; box-shadow: none;
+}
+.space-danger-button:hover:not(:disabled) { color: #fff; background: #d92d20; border-color: #d92d20; }
+@media (max-width: 760px) {
+  .space-hero { flex-direction: column; }
+}
+
+/* The space details drawer opened from Ask (components/chat/SpacePanel.tsx). */
+.space-panel-head { border-bottom-color: color-mix(in srgb, var(--accent) 14%, var(--border)); }
+.space-panel-head h2 {
+  font-size: 1.3rem; letter-spacing: -0.03em;
+  -webkit-background-clip: text; background-clip: text;
+}
+.space-panel-close { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 999px; font-size: 1.25rem; }
+.space-panel-close:hover { background: var(--accent-soft); color: var(--accent-strong); }
+.space-panel-person { padding: 0.55rem 0.65rem; border-radius: 14px; background: #fff; border: 1px solid color-mix(in srgb, var(--border) 70%, white); }
+.space-panel-invite-row {
+  padding: 0.3rem 0.3rem 0.3rem 0.9rem; border-radius: 999px; background: #fff; border: 1px solid var(--border);
+}
+.space-panel-invite-row:focus-within { border-color: var(--accent); }
+.space-panel-invite-row .input { border: 0; padding: 0; background: none; box-shadow: none; min-height: 0; }
+.space-panel-invite-row .button { border-radius: 999px; }
+.space-panel-settings {
+  display: flex; justify-content: space-between; align-items: center;
+  color: var(--accent-strong); font-weight: 650; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 20%, white);
+}
+.space-panel-settings:hover { color: var(--accent-strong); background: color-mix(in srgb, var(--accent-soft) 70%, #ccfbf1); }
+
+.ask-compose-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 0.45rem; margin: 0.35rem auto 0.55rem;
+}
+.ask-effort {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  padding: 0.42rem 0.8rem; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 0.78rem; font-weight: 650; color: #1d4ed8;
+  background: rgba(255,255,255,0.72);
+  border: 1px dashed color-mix(in srgb, #2563eb 55%, var(--border));
+}
+.ask-effort:hover:not(:disabled):not([aria-pressed="true"]) { background: #eff6ff; border-style: solid; }
+.ask-effort[aria-pressed="true"]:hover:not(:disabled) { background: linear-gradient(145deg, #3b82f6, #1d4ed8); }
+.ask-effort[aria-pressed="true"] {
+  color: #fff; border-style: solid; border-color: transparent;
+  background: linear-gradient(145deg, #60a5fa, #2563eb);
+  box-shadow: 0 6px 14px -8px #2563eb;
+}
+.ask-effort:disabled { cursor: not-allowed; opacity: 0.6; }
+.ask-effort:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.ask-modes {
+  position: relative; align-self: center; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  margin: 0; padding: 4px; border-radius: 999px;
+  background: rgba(255,255,255,0.8); border: 1px solid var(--border);
+  box-shadow: 0 8px 22px -18px rgba(16,24,40,0.45);
+  animation: rise-in 0.5s var(--ease) 0.08s both;
+}
+.ask-modes-thumb {
+  position: absolute; top: 4px; bottom: 4px; left: 4px;
+  width: calc((100% - 8px) / var(--n));
+  transform: translateX(calc(100% * var(--at)));
+  border-radius: 999px; background: linear-gradient(145deg, #14b8a6, var(--accent-strong));
+  box-shadow: 0 6px 14px -8px var(--accent-strong);
+  transition: transform 0.35s var(--ease);
+}
+.ask-modes button {
+  all: unset; position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+  padding: 0.42rem 0.95rem; border-radius: 999px; cursor: pointer;
+  font-size: 0.82rem; font-weight: 650; color: var(--ink-muted); transition: color 0.25s;
+}
+.ask-modes button:hover:not(:disabled) { color: var(--ink); }
+.ask-modes button[aria-checked="true"] { color: #fff; }
+.ask-modes button:disabled { cursor: not-allowed; opacity: 0.6; }
+.ask-modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The box takes the mode's tint, so it is clear what Send will do. */
+.chat-composer.is-deep::before { background: linear-gradient(120deg, #60a5fa, transparent 40%, #2563eb); }
+.chat-composer.is-extra::before { background: linear-gradient(120deg, #2563eb, transparent 42%, #1e3a8a); }
+.chat-composer.is-chart::before { background: linear-gradient(120deg, #f59e0b, transparent 40%, #d97706); }
+.chat-composer.is-act::before { background: linear-gradient(120deg, #a78bfa, transparent 40%, #7c3aed); }
+.chat-composer.is-deep::before, .chat-composer.is-chart::before, .chat-composer.is-act::before { opacity: 0.8; }
+
+@media (max-width: 640px) {
+  .ask-starter { flex-basis: 100%; max-width: none; }
+  .ask-modes button { padding: 0.42rem 0.6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-modes-thumb { transition: none; }
+}
+
+/* —— Sidebar, lighter ——
+   Fewer boxes: the nav sits on the rail itself, rows are tighter, and the
+   active row is a soft tint with the accent bar rather than a framed card. */
+.rail-nav { background: transparent; border-color: transparent; box-shadow: none; padding: 0.2rem 0; }
+.rail-link { padding: 0.5rem 0.6rem; border-radius: 12px; }
+.rail-link:hover { background: rgba(255,255,255,0.7); transform: none; }
+.rail-link[data-active="true"] {
+  background: color-mix(in srgb, var(--accent-soft) 55%, white);
+  border-color: transparent; box-shadow: none; padding-left: 0.85rem;
+}
+.rail-ico { width: 1.95rem; height: 1.95rem; border-radius: 10px; background: transparent; }
+.rail-link[data-active="true"] .rail-ico { background: #fff; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
+.rail-link-title { font-size: 0.9rem; font-weight: 650; }

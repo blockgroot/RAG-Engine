@@ -43,6 +43,7 @@ from ..jobs.autosync import sync_after_connect
 from ..security.client_ip import resolve_client_ip
 from ..security.rate_limit import limit_email
 from ..vectorstore import build_vector_store
+from ..askfriend import slack_link
 from ..auth.oauth_state import LINK_GITHUB, peek_state_provider
 from ..workspaces import assert_member
 from .deps import SESSION_COOKIE_FLAGS, SESSION_COOKIE_NAME, get_session, public_api_url
@@ -489,6 +490,15 @@ def callback(
 
         return finish_github_link(oauth_provider, code, state, settings)
 
+    if provider.lower() == "slack" and peek_state_provider(state) == slack_link.PROVIDER:
+        # Ask a friend's personal Slack sign-in shares this callback the same way.
+        try:
+            slack_link.finish(code, state)
+        except (OAuthError, ConfigurationError) as exc:
+            logger.info("ask-friend: Slack sign-in failed: %s", exc)
+            return _frontend_redirect(settings, "/account?link_error=slack")
+        return _frontend_redirect(settings, "/account?linked=slack")
+
     try:
         org_id, workspace_id = consume_state(state, provider=provider)
 
@@ -551,102 +561,117 @@ def callback(
 
 _PAGE_STYLE = """
 :root {
-  --font-ui: "Avenir Next", "Segoe UI", sans-serif;
-  --bg: #e8eef0; --surface: #f7faf9; --surface-elevated: #ffffff;
-  --ink: #12201e; --ink-muted: #5a6d69;
-  --border: #d3dedb; --border-strong: #b4c4bf;
-  --accent: #0f7a74; --accent-strong: #0b5f5a; --accent-soft: #d4efec; --accent-ink: #f4fffd;
-  --accent-glow: rgba(15, 122, 116, 0.22);
+  --font-ui: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --bg: #f5faf8; --surface: #ffffff; --tint: #eef3f2;
+  --ink: #0c111d; --ink-muted: #5d6675;
+  --line: #dce8e3;
+  --accent: #0f766e; --accent-strong: #0d5c56; --accent-ink: #f0fdfa;
   --ok: #1a7a52; --warn: #9a5b18;
-  --radius: 16px; --radius-sm: 11px;
-  --shadow-soft: 0 12px 28px -20px rgba(18, 32, 30, 0.45);
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; color: var(--ink); font-family: var(--font-ui); }
 body {
-  min-height: 100vh; display: grid; place-items: center; padding: 3rem 1.25rem;
-  background:
-    radial-gradient(900px 520px at 12% -8%, rgba(15, 122, 116, 0.14), transparent 55%),
-    linear-gradient(165deg, #eef3f2 0%, #e4ebea 55%, #dde7e5 100%);
-  background-attachment: fixed;
+  min-height: 100vh; display: grid; place-items: center; padding: 2.5rem 1rem;
+  background: radial-gradient(60rem 28rem at 85% -6rem, #e3f0ec, transparent 70%), var(--bg);
 }
-.panel { width: min(100%, 440px); animation: rise-in 0.45s var(--ease) both; }
-@keyframes rise-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-.brand-lockup { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 1.5rem; }
+.panel { width: min(100%, 27rem); animation: rise-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes rise-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .panel { animation: none; } }
+.brand { display: flex; align-items: center; justify-content: center; gap: 0.55rem; margin-bottom: 1.4rem;
+  font-weight: 700; font-size: 1.1rem; letter-spacing: -0.01em; }
 .brand-mark {
-  width: 1.9rem; height: 1.9rem; flex: none; display: block; object-fit: contain;
+  position: relative; width: 2.2rem; height: 2.2rem; display: inline-grid; place-items: center;
+  overflow: hidden; border-radius: 0.72rem;
+  background: linear-gradient(145deg, #10201e 0%, #0f766e 100%);
+  box-shadow: 0 9px 20px -13px rgba(15, 118, 110, 0.75), inset 0 0 0 1px rgba(216, 243, 107, 0.22);
 }
-.brand-name { font-weight: 650; font-size: 1.2rem; letter-spacing: -0.02em; }
-.eyebrow {
-  margin: 0 0 0.4rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.11em;
-  text-transform: uppercase; color: var(--accent-strong);
+.brand-mark::before { content: ""; position: absolute; width: 1.7rem; height: 1.7rem; top: -0.75rem; right: -0.6rem;
+  border: 1px solid rgba(216, 243, 107, 0.35); border-radius: 50%; }
+.brand-mark::after { content: ""; position: absolute; right: 0.32rem; bottom: 0.3rem; width: 0.25rem; height: 0.25rem;
+  border-radius: 50%; background: #ff8c75; }
+.brand-mark b { position: relative; font-weight: 800; font-size: 1.05rem; letter-spacing: -0.1em; line-height: 1; transform: translateX(-0.04em); }
+.brand-mark b span:first-child { color: #f4fff8; }
+.brand-mark b span:last-child { color: #d8f36b; margin-left: -0.04em; }
+.sheet {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 20px; overflow: hidden;
+  box-shadow: 0 30px 60px -36px rgba(12, 17, 29, 0.35), 0 2px 6px rgba(12, 17, 29, 0.04);
 }
-h1 { font-size: 1.6rem; font-weight: 650; letter-spacing: -0.03em; margin: 0 0 0.35rem; line-height: 1.15; }
-.muted { color: var(--ink-muted); font-size: 0.92rem; line-height: 1.5; margin: 0; }
-.card {
-  background: color-mix(in srgb, var(--surface) 94%, white);
-  border: 1px solid color-mix(in srgb, var(--border) 85%, white);
-  border-radius: var(--radius); padding: 1.25rem 1.35rem; box-shadow: var(--shadow-soft);
-  margin-top: 1.25rem;
+.sheet-head { padding: 1.5rem 1.75rem 1.3rem; background: var(--tint); border-bottom: 1px solid var(--line); }
+.sheet-body { padding: 1.4rem 1.75rem 1.6rem; }
+.sheet-body > * + * { margin-top: 1rem; }
+.kicker {
+  display: inline-block; margin: 0 0 0.65rem; padding: 0.22rem 0.7rem; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--accent-strong);
+  font-size: 0.78rem; font-weight: 600;
 }
-.stack > * + * { margin-top: 1.1rem; }
+h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em; margin: 0; line-height: 1.2; }
+.lead { color: var(--ink-muted); font-size: 0.92rem; line-height: 1.55; margin: 0.45rem 0 0; }
+.title { display: flex; align-items: center; gap: 0.75rem; }
+.status { flex: none; display: inline-grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%;
+  color: #fff; }
+.status svg { width: 1.1rem; height: 1.1rem; }
+.status-ok { background: var(--ok); box-shadow: 0 0 0 5px rgba(26, 122, 82, 0.12); }
+.status-warn { background: var(--warn); box-shadow: 0 0 0 5px rgba(154, 91, 24, 0.12); }
+.message { margin: 0; font-size: 0.95rem; line-height: 1.55; overflow-wrap: anywhere; }
+.rows { margin: 0; }
+.row { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.92rem; padding: 0.65rem 0; }
+.row + .row { border-top: 1px solid var(--line); }
+.row dt { color: var(--ink-muted); }
+.row dd { margin: 0; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+form > * + * { margin-top: 1rem; }
 .field { display: flex; flex-direction: column; gap: 0.4rem; }
-.field label { font-size: 0.8rem; font-weight: 650; color: var(--ink-muted); }
+.field label { font-size: 0.85rem; font-weight: 600; }
 .input {
-  font: inherit; font-size: 1rem; padding: 0.75rem 0.9rem; border: 1px solid var(--border);
-  border-radius: var(--radius-sm); background: var(--surface-elevated); color: var(--ink);
-  width: 100%;
+  font: inherit; font-size: 0.95rem; height: 2.8rem; padding: 0 0.9rem; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--bg); color: var(--ink); width: 100%;
 }
-.input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+.input:focus { outline: none; background: #fff; border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.14); }
 .button {
-  font: inherit; font-size: 0.95rem; font-weight: 650; padding: 0.75rem 1.2rem;
-  border-radius: var(--radius-sm); border: 1px solid transparent; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; width: 100%;
-  background: linear-gradient(145deg, #14938c 0%, var(--accent-strong) 100%); color: var(--accent-ink);
-  box-shadow: 0 10px 20px -14px rgba(15, 122, 116, 0.85);
+  font: inherit; font-size: 0.95rem; font-weight: 650; height: 2.85rem; padding: 0 1.2rem;
+  border-radius: 999px; border: 0; cursor: pointer; text-decoration: none;
+  display: inline-flex; align-items: center; justify-content: center; width: 100%;
+  background: var(--accent-strong); color: var(--accent-ink);
+  transition: background 0.15s, transform 0.15s;
 }
-.button-danger { background: linear-gradient(145deg, #c4622f 0%, #9a4620 100%); box-shadow: 0 10px 20px -14px rgba(154, 70, 32, 0.6); }
-.summary-row { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.92rem; padding: 0.5rem 0; }
-.summary-row + .summary-row { border-top: 1px solid var(--border); }
-.summary-label { color: var(--ink-muted); }
-.summary-value { font-weight: 650; text-align: right; }
-.banner {
-  padding: 0.95rem 1.1rem; border-radius: var(--radius-sm); border: 1px solid var(--border);
-  background: var(--surface-elevated); font-size: 0.94rem; box-shadow: var(--shadow-soft);
-}
-.banner-ok {
-  border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
-  background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 12%, var(--surface)), var(--surface));
-}
-.banner-warn {
-  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
-  background: color-mix(in srgb, var(--warn) 10%, var(--surface));
-  color: var(--warn);
-}
+.button:hover { background: #0a4a45; transform: translateY(-1px); }
+.button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.button-danger { background: #9a4620; }
+.button-danger:hover { background: #7f3818; }
+.banner { padding: 0.8rem 1rem; border-radius: 12px; font-size: 0.92rem;
+  background: rgba(26, 122, 82, 0.08); border: 1px solid rgba(26, 122, 82, 0.25); }
+code { font-size: 0.88em; background: var(--tint); padding: 0.1em 0.35em; border-radius: 5px; }
+.foot { margin: 1.1rem 0 0; text-align: center; color: var(--ink-muted); font-size: 0.8rem; }
 """
 
-
-def _brand_logo_url() -> str:
-    """The Handbook mark, served by the frontend by absolute URL (this page cannot import assets).
-
-    No image when ``FRONTEND_URL`` is unset, rather than a broken one.
-    """
-    base = (ApiSettings.from_env().frontend_url or "").rstrip("/")
-    return f"{base}/brand/handbook-mark-192.png" if base else ""
+_STATUS_ICONS = {
+    "ok": '<path d="M5 12.5 10 17l9-10" />',
+    "warn": '<path d="M12 7v6" /><path d="M12 17h.01" />',
+}
 
 
-def _page(title: str, body: str) -> str:
-    logo_url = _brand_logo_url()
-    logo_html = (
-        f'<img class="brand-mark" src="{logo_url}" alt="" aria-hidden="true" '
-        f'onerror="this.style.display=\'none\'">'
-        if logo_url
+def _page(
+    title: str,
+    *,
+    kicker: str,
+    heading: str,
+    content: str,
+    lead: str = "",
+    status: str | None = None,
+) -> str:
+    """One card in the app's sign-in look. These pages are served by the API from
+    links in emails, so they carry their own styles and draw the HB mark in HTML
+    (the frontend's assets may live on another origin or not be set)."""
+    icon = (
+        f'<span class="status status-{status}" aria-hidden="true"><svg viewBox="0 0 24 24" '
+        f'fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" '
+        f'stroke-linejoin="round">{_STATUS_ICONS[status]}</svg></span>'
+        if status
         else ""
     )
+    lead_html = f'<p class="lead">{lead}</p>' if lead else ""
     return f"""
 <!doctype html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -654,16 +679,33 @@ def _page(title: str, body: str) -> str:
   <style>{_PAGE_STYLE}</style>
 </head>
 <body>
-  <div class="panel">
-    <div class="brand-lockup">
-      {logo_html}
-      <span class="brand-name">Handbook</span>
+  <main class="panel">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><b><span>H</span><span>B</span></b></span>
+      <span>Handbook</span>
     </div>
-    {body}
-  </div>
+    <section class="sheet">
+      <div class="sheet-head">
+        <span class="kicker">{html.escape(kicker)}</span>
+        <div class="title">{icon}<h1>{html.escape(heading)}</h1></div>
+        {lead_html}
+      </div>
+      <div class="sheet-body">
+        {content}
+      </div>
+    </section>
+  </main>
 </body>
 </html>
 """.strip()
+
+
+def _rows(*pairs: tuple[str, str]) -> str:
+    items = "".join(
+        f'<div class="row"><dt>{html.escape(k)}</dt><dd>{html.escape(v)}</dd></div>'
+        for k, v in pairs
+    )
+    return f'<dl class="rows">{items}</dl>'
 
 
 def _confirm_page(action: str, email: str, company_name: str, token: str) -> str:
@@ -671,64 +713,53 @@ def _confirm_page(action: str, email: str, company_name: str, token: str) -> str
     verb = "Approve" if action == "approve" else "Reject"
     button_class = "button" if action == "approve" else "button button-danger"
     extra_field = (
-        f"""<div class="field">
+        """<div class="field">
       <label for="reason">Reason (optional, shown to the requester)</label>
       <input class="input" id="reason" name="reason" placeholder="e.g. duplicate of an existing tenant">
     </div>"""
         if action == "reject"
         else ""
     )
-    body = f"""
-    <p class="eyebrow">Organization request</p>
-    <h1>{verb} this request?</h1>
-    <p class="muted">Review the details below before you decide.</p>
-    <div class="card stack">
-      <div>
-        <div class="summary-row">
-          <span class="summary-label">Email</span>
-          <span class="summary-value">{html.escape(email)}</span>
-        </div>
-        <div class="summary-row">
-          <span class="summary-label">Company</span>
-          <span class="summary-value">{html.escape(company_name)}</span>
-        </div>
-      </div>
-      <form method="post" class="stack">
+    content = f"""
+      {_rows(("Company", company_name), ("Email", email))}
+      <form method="post">
         <input type="hidden" name="token" value="{html.escape(token)}">
         {extra_field}
         <button class="{button_class}" type="submit">{verb} request</button>
       </form>
-    </div>
     """
-    return _page(f"{verb} organization request", body)
+    return _page(
+        f"{verb} organization request",
+        kicker="Organization request",
+        heading=f"{verb} this request?",
+        lead="Review the details below before you decide.",
+        content=content,
+    )
 
 
 def _expired_link_page(settings: ApiSettings) -> str:
     """Shown when a magic-link token is invalid, expired, or already used."""
     base = (settings.frontend_url or "").rstrip("/")
     login_url = f"{base}/login" if base else "/login"
-    body = f"""
-    <p class="eyebrow">Sign-in link</p>
-    <h1>This link has expired</h1>
-    <p class="muted">
-      Magic links are single-use and expire a short time after they're sent.
-      Request a new one to sign back in.
-    </p>
-    <a class="button" href="{html.escape(login_url)}" style="margin-top: 1.25rem">Sign in again</a>
-    """
-    return _page("Sign-in link expired", body)
+    return _page(
+        "Sign-in link expired",
+        kicker="Sign-in link",
+        heading="This link has expired",
+        status="warn",
+        lead="Sign-in links work once and expire shortly after they are sent. "
+        "Request a new one to sign in.",
+        content=f'<a class="button" href="{html.escape(login_url)}">Sign in again</a>',
+    )
 
 
-def _result_page(message: str, *, ok: bool = True) -> str:
-    banner_class = "banner banner-ok" if ok else "banner banner-warn"
-    body = f"""
-    <p class="eyebrow">Organization request</p>
-    <h1>{"Done" if ok else "Heads up"}</h1>
-    <div class="{banner_class}">{html.escape(message)}</div>
-    """
-    return _page("Signup request", body)
-
-
+def _result_page(message: str, *, ok: bool = True, heading: str = "") -> str:
+    return _page(
+        "Organization request",
+        kicker="Organization request",
+        heading=heading or ("Done" if ok else "This could not be completed"),
+        status="ok" if ok else "warn",
+        content=f'<p class="message">{html.escape(message)}</p>',
+    )
 
 
 # -- creating a self-hosted copy's GitHub App (apps/github-app.html) ---------
@@ -738,10 +769,7 @@ _MANIFEST_CODE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
 def _github_app_page(heading: str, body: str) -> str:
-    return _page("GitHub App", f'''
-    <p class="eyebrow">GitHub App</p>
-    <h1>{html.escape(heading)}</h1>
-    {body}''')
+    return _page("GitHub App", kicker="GitHub App", heading=heading, content=body)
 
 
 @router.get("/github/app-created", response_class=HTMLResponse)
@@ -815,13 +843,13 @@ def github_app_created(request: Request, code: str = ""):
 
 
 def _email_change_page(message: str, *, ok: bool) -> str:
-    banner_class = "banner banner-ok" if ok else "banner banner-warn"
-    body = f"""
-    <p class="eyebrow">Sign-in email</p>
-    <h1>{"Done" if ok else "Heads up"}</h1>
-    <div class="{banner_class}">{html.escape(message)}</div>
-    """
-    return _page("Sign-in email", body)
+    return _page(
+        "Sign-in email",
+        kicker="Sign-in email",
+        heading="Done" if ok else "This could not be completed",
+        status="ok" if ok else "warn",
+        content=f'<p class="message">{html.escape(message)}</p>',
+    )
 
 
 @router.get("/email-change/confirm", response_class=HTMLResponse)
@@ -833,29 +861,21 @@ def confirm_email_change_page(token: str):
         return HTMLResponse(
             _email_change_page("This link is invalid, expired, or already used.", ok=False)
         )
-    body = f"""
-    <p class="eyebrow">Sign-in email</p>
-    <h1>Change your sign-in email?</h1>
-    <p class="muted">You will sign in with the new address from now on. Documents
-    shared with the old one stay readable to you.</p>
-    <div class="card stack">
-      <div>
-        <div class="summary-row">
-          <span class="summary-label">From</span>
-          <span class="summary-value">{html.escape(pending.old_email)}</span>
-        </div>
-        <div class="summary-row">
-          <span class="summary-label">To</span>
-          <span class="summary-value">{html.escape(pending.new_email)}</span>
-        </div>
-      </div>
-      <form method="post" class="stack">
+    content = f"""
+      {_rows(("From", pending.old_email), ("To", pending.new_email))}
+      <form method="post">
         <input type="hidden" name="token" value="{html.escape(token)}">
         <button class="button" type="submit">Change email</button>
       </form>
-    </div>
     """
-    return HTMLResponse(_page("Change sign-in email", body))
+    return HTMLResponse(_page(
+        "Change sign-in email",
+        kicker="Sign-in email",
+        heading="Change your sign-in email?",
+        lead="You will sign in with the new address from now on. Documents "
+        "shared with the old one stay readable to you.",
+        content=content,
+    ))
 
 
 @router.post("/email-change/confirm", response_class=HTMLResponse)
@@ -912,7 +932,10 @@ def do_approve_signup_request(token: str = Form(...)):
     link = _build_magic_link(request.email)
     send_signup_approved_email_safe(request.email, link)
     return HTMLResponse(
-        _result_page(f"Approved. {request.company_name} ({request.email}) can now sign in.")
+        _result_page(
+            f"{request.company_name} ({request.email}) can now sign in.",
+            heading="Request approved",
+        )
     )
 
 
@@ -934,4 +957,4 @@ def do_reject_signup_request(token: str = Form(...), reason: str = Form("")):
         return HTMLResponse(_result_page(str(exc), ok=False))
 
     send_signup_rejected_email_safe(request.email, reason or None)
-    return HTMLResponse(_result_page(f"Rejected the request from {request.email}."))
+    return HTMLResponse(_result_page(f"The request from {request.email} was rejected.", heading="Request rejected"))

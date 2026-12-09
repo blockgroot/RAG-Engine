@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
 import { HbLogo } from "@/components/site/HbLogo";
 
 const TOOLS: BrandName[] = ["notion", "drive", "slack", "linear", "github"];

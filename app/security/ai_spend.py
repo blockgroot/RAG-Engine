@@ -4,12 +4,11 @@
   person and the company (``token_buckets``).
 * Dollars a day for the person and the company (``spend_buckets``), one
   wallet whichever model answers.
-* The limits a company's admin sets (``admin_buckets``): tokens a minute and
-  a day, person and company, input and output together.
-
-Whose key answers decides which apply (``own_model.billing_of``): on ours,
-all of them (an admin's can only narrow ours); on the company's key, only
-the admin's; on a person's own key, only the ones they set (``own_buckets``).
+* On the company's OWN key (Admin > Model), none of those: only the limits
+  its admin sets (``admin_buckets``), in tokens a minute and a day, person
+  and company, input and output together. Their key, their bill.
+* On a person's own key (Account > Model), only the limits they set
+  (``own_buckets``). Whose key answers is ``own_model.billing_of``.
 
 One question can cost ten times another and models differ twentyfold in
 price, so every paid call is charged its real cost and a question is
@@ -29,7 +28,7 @@ from contextvars import ContextVar
 
 from ..config.settings import RateLimitSettings
 from ..core.exceptions import RateLimiterError
-from ..llm.own_model import COMPANY, OURS, OWN
+from ..llm.own_model import COMPANY, OURS, OWN, billing_of  # noqa: F401  (re-exported)
 from ..ratelimit import Bucket, build_rate_limiter
 
 logger = logging.getLogger(__name__)
@@ -125,9 +124,8 @@ _NO_LIMITS = (0, 0, 0, 0)
 
 def org_limits(org_id: str) -> tuple[int, int, int, int]:
     """``(person a minute, person a day, company a minute, company a day)``
-    tokens the admin set (0 = none), or the defaults until they have set any
-    (``RateLimitSettings.org_default_limits``). A read fault means none: the
-    limiter must never be what takes the product down."""
+    tokens the admin set; 0 = none. A read fault means none: the limiter must
+    never be what takes the product down."""
     now = time.monotonic()
     cached = _org_limits.get(org_id)
     if cached and now - cached[0] < _ORG_LIMITS_TTL_SECONDS:
@@ -145,7 +143,7 @@ def org_limits(org_id: str) -> tuple[int, int, int, int]:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not read the AI limits of org %s: %s", org_id, exc)
         return _NO_LIMITS
-    limits = tuple(int(v) for v in row) if row else RateLimitSettings.from_env().org_default_limits
+    limits = tuple(int(v) for v in row) if row else _NO_LIMITS
     _org_limits[org_id] = (now, limits)
     return limits
 
@@ -155,16 +153,16 @@ def forget_org_limits(org_id: str) -> None:
     _org_limits.pop(org_id, None)
 
 
-def admin_buckets(user_id: str | None, org_id: str | None) -> list[Bucket]:
-    """The admin's token buckets: a minute's worth at once, and a day's
-    refilling evenly over the day."""
+def admin_buckets(user_id: str | None, org_id: str | None, *, daily_only: bool = False) -> list[Bucket]:
+    """The admin's token buckets on the company's key: a minute's worth at
+    once, and a day's refilling evenly over the day."""
     if not org_id:
         return []
     person_min, person_day, company_min, company_day = org_limits(org_id)
     buckets = []
     for who, scope, per_min, per_day in ((user_id, "user", person_min, person_day),
                                          (org_id, "org", company_min, company_day)):
-        if who and per_min:
+        if who and per_min and not daily_only:
             buckets.append(Bucket(f"ai:{scope}:amin:{who}", per_min, per_min))
         if who and per_day:
             buckets.append(Bucket(f"ai:{scope}:aday:{who}", per_day, per_day / _MINUTES_PER_DAY))
@@ -193,24 +191,28 @@ def charge_call(
     settings: RateLimitSettings | None = None,
     billing: str = OURS,
 ) -> float:
-    """Charge one finished call to the limits of whoever's key answered
-    (``billing``). Returns dollars charged to our credit. A store fault is
-    logged and the call stands."""
+    """Charge one finished call to the limits of whoever's key answered:
+    ours (the model's minute buckets and the dollar buckets), the company's
+    (only its admin's token buckets) or the person's own (only theirs).
+    Returns dollars charged to our credit. A store fault is logged and the
+    call stands."""
     user_id, org_id = _SPENDER.get()
     if not (user_id or org_id):
         return 0.0
     settings = settings or RateLimitSettings.from_env()
     if not settings.enabled:
         return 0.0
-    tokens = (input_tokens or 0) + (output_tokens or 0)
-    # Their key, their bill: only the limits they set themselves.
-    charges = [(own_buckets(user_id, org_id) if billing == OWN else admin_buckets(user_id, org_id), tokens)]
     cost, dollars = 0.0, []
-    if billing == OURS:
+    tokens = (input_tokens or 0) + (output_tokens or 0)
+    if billing == COMPANY:
+        charges = [(admin_buckets(user_id, org_id), tokens)]
+    elif billing == OWN:
+        charges = [(own_buckets(user_id, org_id), tokens)]
+    else:
         ins, outs = token_buckets(user_id, org_id, model, settings)
         cost = cost_of(model, input_tokens, output_tokens, settings)
         dollars = spend_buckets(user_id, org_id, settings) if cost > 0 else []
-        charges += [(ins, input_tokens or 0), (outs, output_tokens or 0), (dollars, cost)]
+        charges = [(ins, input_tokens or 0), (outs, output_tokens or 0), (dollars, cost)]
     charges = [(b, n) for b, n in charges if b and n > 0]
     try:
         limiter = build_rate_limiter(settings)

@@ -188,7 +188,7 @@ def replace_attachment_tables(
 @dataclass(frozen=True)
 class UploadScope:
     """Whose uploads may be charted: this person's files in this chat. The
-    only key to an upload's tables, built from the session in ``api/chat.py``."""
+    only key to an upload's tables, built from the session in ``api/chat_stream.py``."""
 
     conversation_id: str
     user_id: str

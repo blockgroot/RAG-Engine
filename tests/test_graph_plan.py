@@ -411,7 +411,7 @@ def _response(grounded, answer):
 
 @pytest.fixture
 def chat_edge(monkeypatch):
-    from app.api import chat
+    from app.api import chat_stream
 
     seen = {"plans": [], "dropped": [], "gaps": []}
     responses: list = []
@@ -421,19 +421,19 @@ def chat_edge(monkeypatch):
             seen["plans"].append(gp.current_plan())
             return {"response": responses.pop(0)}
 
-    monkeypatch.setattr(chat, "use_model", lambda *a, **k: None)
-    monkeypatch.setattr(chat, "_conversation_attachments", lambda *a, **k: [])
-    monkeypatch.setattr(chat, "_previous_question", lambda *a, **k: None)
-    monkeypatch.setattr(chat, "_agent_graph", lambda: _Graph())
-    monkeypatch.setattr(chat, "viewer_for", lambda s: Viewer(email="a@x.io"))
-    monkeypatch.setattr(chat, "record_gap", lambda **k: seen["gaps"].append(k))
-    monkeypatch.setattr(chat, "_stream_word_delay_seconds", lambda: 0)
-    monkeypatch.setattr(chat, "choose_agent",
+    monkeypatch.setattr(chat_stream, "use_model", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "_conversation_attachments", lambda *a, **k: [])
+    monkeypatch.setattr(chat_stream, "_last_turn", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "_agent_graph", lambda: _Graph())
+    monkeypatch.setattr(chat_stream, "viewer_for", lambda s: Viewer(email="a@x.io"))
+    monkeypatch.setattr(chat_stream, "record_gap", lambda **k: seen["gaps"].append(k))
+    monkeypatch.setattr(chat_stream, "_stream_word_delay_seconds", lambda: 0)
+    monkeypatch.setattr(chat_stream, "choose_agent",
                         lambda *a, **k: routing.RoutingDecision("notion", "best-match"))
-    monkeypatch.setattr(chat, "_drop_refusal_turn",
+    monkeypatch.setattr(chat_stream, "_drop_refusal_turn",
                         lambda *a: seen["dropped"].append(a))
     monkeypatch.setenv("GRAPH_CONNECTED_ENABLED", "true")
-    monkeypatch.setattr(chat, "_connected_providers",
+    monkeypatch.setattr(chat_stream, "_connected_providers",
                         lambda *a, **k: {"notion", "slack", "linear", "google"})
 
     def run(question, plan):
@@ -441,8 +441,8 @@ def chat_edge(monkeypatch):
         if plan is not None:
             fut = Future()
             fut.set_result(plan)
-        monkeypatch.setattr(chat, "_start_graph_plan", lambda *a, **k: fut)
-        out = list(chat._stream_answer(question, ORG, "conv-1"))
+        monkeypatch.setattr(chat_stream, "_start_graph_plan", lambda *a, **k: fut)
+        out = list(chat_stream._stream_answer(question, ORG, "conv-1"))
         done = json.loads(out[-1].split("data: ", 1)[1])
         return done
 
@@ -516,9 +516,9 @@ def test_a_named_tool_connects_even_when_the_graph_never_reached_it(chat_edge):
 
 
 def test_a_named_tool_that_is_not_connected_changes_nothing(chat_edge, monkeypatch):
-    from app.api import chat
+    from app.api import chat_stream
 
-    monkeypatch.setattr(chat, "_connected_providers", lambda *a, **k: {"notion"})
+    monkeypatch.setattr(chat_stream, "_connected_providers", lambda *a, **k: {"notion"})
     chat_edge.responses.append(_response(True, "An answer."))
     done = chat_edge.run("was it discussed in slack?", _plan())
     assert done["connected_providers"] is None

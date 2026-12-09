@@ -12,7 +12,7 @@ _MAX = 4
 _MAX_COMBINED = 6
 
 # Fixed order so chips do not reshuffle. Documents first; GitHub (live reads) last.
-_COMBINED_ORDER = ("notion", "google", "policy", "slack", "linear", "github", "forms")
+_COMBINED_ORDER = ("notion", "google", "policy", "slack", "linear", "github")
 
 _GITHUB_TEMPLATES = (
     "What does the {name} repository do?",
@@ -266,21 +266,6 @@ def build_policy_suggestions(
         shown = _trim_at_word(title, 30) if deep else _display_title(title)
         questions.append(template.format(title=shown))
     return questions
-
-
-#: Survey-sentiment chips: fixed questions, since no response text is stored.
-#: Shown only to people allowed to see the metric; a chip that then refuses
-#: would reveal sentiment is collected.
-_FORMS_SUGGESTIONS = (
-    "Chart how people feel by topic from our survey responses.",
-    "Show survey sentiment for the last quarter.",
-    "Which survey topics lean most negative?",
-)
-
-
-def build_forms_suggestions() -> list[str]:
-    """Chips for survey sentiment. Callers gate on scope and role."""
-    return list(_FORMS_SUGGESTIONS)
 
 
 def build_combined_suggestions(

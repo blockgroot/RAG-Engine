@@ -1,4 +1,4 @@
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
 import { HbLogo } from "@/components/site/HbLogo";
 
 /** How each tool reaches Handbook; mirrors app/jobs/autosync.py. */

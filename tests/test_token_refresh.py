@@ -311,6 +311,3 @@ def test_refresh_response_without_new_refresh_token_keeps_previous_one(
     get_live_connection_token(org_id, "google")
 
     assert second_calls == ["original-refresh-token"]
-
-
-from app.db.connection import get_connection  # noqa: E402  (kept near use above for clarity)

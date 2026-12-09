@@ -1,9 +1,9 @@
-"""What needs the viewer's attention, in one list.
+"""What needs the viewer's attention, in one list: broken connections, gaps,
+flagged documents, their own Act sign-ins, and Ask a friend (a reply, an ask to
+share, answers to review).
 
-An expired token stops syncing silently, so it is surfaced here. Scoped to
-what the viewer can FIX (org-wide: admins; a space: its owner), so it leaks
-nothing. Derived from the connection rows, not stored, so an item disappears
-once fixed.
+Scoped to what the viewer can FIX (org-wide: admins; a space: its owner), so it
+leaks nothing. Derived from rows, not stored, so an item disappears once fixed.
 """
 
 from __future__ import annotations
@@ -84,9 +84,10 @@ def _items_in(org_id: str, workspace_id: str | None, scope: str, href: str,
                     "href": href,
                 }
             )
-    return items + _flagged_items(org_id, workspace_id, scope, href) + _gap_items(
-        org_id, workspace_id, scope, feedback_href
-    )
+    answers_href = feedback_href.replace("/feedback", "/answers")
+    return items + _flagged_items(org_id, workspace_id, scope, href) + _review_items(
+        org_id, workspace_id, scope, answers_href
+    ) + _gap_items(org_id, workspace_id, scope, feedback_href)
 
 
 def _model_items(org_id: str) -> list[dict]:
@@ -99,6 +100,20 @@ def _model_items(org_id: str) -> list[dict]:
             return []
     except Exception:  # noqa: BLE001 - a missing item, never a broken bell
         return []
+    from ..security.rate_limit import company_key_saved
+
+    if company_key_saved(org_id):
+        # The key is saved but its list started all off: nobody can ask yet.
+        return [{
+            "kind": "model",
+            "severity": "high",
+            "provider": "",
+            "scope": "Company",
+            "title": "Choose which models your team can use",
+            "detail": "Your key is connected, but no model is turned on, so nobody can ask yet.",
+            "action": "Choose models",
+            "href": "/admin/model#models",
+        }]
     return [{
         "kind": "model",
         "severity": "high",
@@ -182,6 +197,52 @@ def _act_items(org_id: str, user_id: str) -> list[dict]:
     ]
 
 
+def _reply_items(org_id: str, user_id: str) -> list[dict]:
+    """A colleague answered the caller's Ask a friend note. Their own notes only;
+    the bell drops one once opened. Never fails the bell."""
+    try:
+        from ..askfriend.service import reply_items
+
+        return reply_items(org_id, user_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+
+
+def _share_items(org_id: str, user_id: str) -> list[dict]:
+    """A colleague asked to save the caller's answer for everyone; only they decide.
+    Never fails the bell."""
+    try:
+        from ..askfriend.answers import waiting_on_me
+
+        asks = waiting_on_me(org_id, user_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    return [{
+        "kind": "answer", "severity": "medium", "provider": "", "scope": "Ask a friend",
+        "title": f"{a['asker_name']} would like to save your answer for {a['audience']}",
+        "detail": a["question"] if len(a["question"]) <= 140 else a["question"][:139] + "\u2026",
+        "action": "Review", "href": f"/answers/{a['id']}",
+    } for a in asks]
+
+
+def _review_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
+    """Suggested answers waiting for the person who approves this scope. Never fails the bell."""
+    try:
+        from ..askfriend.answers import review_count
+
+        waiting = review_count(org_id, workspace_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    if not waiting:
+        return []
+    return [{
+        "kind": "answer", "severity": "medium", "provider": "", "scope": scope,
+        "title": f"{waiting} suggested answer{'s' if waiting > 1 else ''} to review",
+        "detail": "A colleague's answer to a question Handbook couldn't answer. Approve it and Handbook answers it next time.",
+        "action": "Review", "href": href,
+    }]
+
+
 def _gap_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
     """Topics enough different people could not get answered. Never fails the bell."""
     try:
@@ -254,8 +315,9 @@ def _flagged_items(org_id: str, workspace_id: str | None, scope: str, href: str)
 
 @router.get("")
 def list_notifications(session: SessionClaims = Depends(get_session)):
-    """Everything wrong that this caller can fix, highest severity first."""
-    items: list[dict] = _act_items(session.org_id, session.user_id)
+    """Everything this caller can fix or decide, highest severity first."""
+    items: list[dict] = _act_items(session.org_id, session.user_id) + _reply_items(
+        session.org_id, session.user_id) + _share_items(session.org_id, session.user_id)
     owned =[s for s in list_my_workspaces(session.org_id, session.user_id) if s.role == "owner"]
     if session.role == "admin" or owned:
         assign_topics_soon(session.org_id)

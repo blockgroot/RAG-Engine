@@ -165,7 +165,10 @@ def payer_choice(org_id: str | None, user_id: str | None = None) -> str | None:
         if own:
             return own["id"]
         company = get_org_model_summary(org_id)
-        return COMPANY_PREFIX + company["model"] if company else None
+        # The first model the admin turned ON: a saved key with none on is no
+        # model (the first LISTED one may be off, and off is usable in no mode).
+        on = company["models"] if company else []
+        return COMPANY_PREFIX + on[0] if on else None
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not read whose key pays for org %s: %s", org_id, exc)
         return None
@@ -279,10 +282,11 @@ class RoutedLLMProvider(LLMProvider):
 
     # -- dispatch ---------------------------------------------------------
     def _client_for(self, model_id: str) -> LLMProvider:
-        """Build (once) the OpenRouter client for one model id.
+        """Build (once) the client for one model id, on its catalogued backend.
 
-        Falls back to the default provider when OpenRouter is not configured, so
-        a stray ``model`` cannot take chat down; the label stays truthful.
+        A backend with no key falls back to the default provider, so a stray
+        ``model`` cannot take chat down; the label stays truthful. An id we do
+        not catalogue is the org's own model (``_org_client``).
         """
         org_id = selected_org()
         choice = catalog.get(model_id)
@@ -376,7 +380,7 @@ class RoutedLLMProvider(LLMProvider):
             timeout=self._custom_timeout,
             extra_body=extra_body,
             extra_body_optional=extra_optional,
-            billing="company",
+            billing="company",  # their key: only their admin's limits
         )
         self._clients[cache_key] = client
         return client
@@ -463,11 +467,14 @@ class RoutedLLMProvider(LLMProvider):
         tools: list[dict] | None = None,
         tool_choice: str | None = None,
         timeout: float | None = None,
+        max_tokens: int | None = None,
     ) -> ChatResult:
         active = self.active()
+        self.last_truncated = False
         try:
             return active.generate_with_tools(
-                messages, tools=tools, tool_choice=tool_choice, timeout=timeout
+                messages, tools=tools, tool_choice=tool_choice, timeout=timeout,
+                **({"max_tokens": max_tokens} if max_tokens else {}),
             )
         except NotImplementedError:
             # A selected provider without tools is a configuration problem; surface it,
@@ -477,6 +484,7 @@ class RoutedLLMProvider(LLMProvider):
                 "tool calling."
             ) from None
         finally:
+            self.last_truncated = bool(getattr(active, "last_truncated", False))
             self._record(active)
 
     # -- proxied diagnostics ---------------------------------------------

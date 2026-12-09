@@ -1,13 +1,13 @@
 "use client";
 
-import { PageLoader } from "@/components/PageLoader";
+import { PageLoader } from "@/components/shell/PageLoader";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AppShell } from "@/components/AppShell";
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
-import { SpaceMark } from "@/components/SpaceMark";
+import { AppShell } from "@/components/shell/AppShell";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
+import { SpaceMark } from "@/components/brand/SpaceMark";
 import { useMe } from "@/lib/useMe";
-import { NoModelCard, noModel } from "@/components/NoModelCard";
+import { NoModelCard, noModel } from "@/components/chat/NoModelCard";
 import {
   api,
   ReportRow,
@@ -36,6 +36,9 @@ const PROVIDER_LABEL: Record<string, string> = {
 
 /** Provider glyphs. The backend decides what is offered; an unmapped provider
  *  renders with an initial. */
+/** Schedules listed before "Show all". */
+const REPORTS_FIRST = 5;
+
 const PROVIDER_GLYPH: Record<string, BrandName> = {
   github: "github",
   slack: "slack",
@@ -287,8 +290,9 @@ export default function SchedulersPage() {
 
   /** Reports grouped by schedule, newest first. Keyed by scheduler_id, else the
    *  title, so a deleted schedule's reports still group. */
-  const [openEarlier, setOpenEarlier] = useState<Set<string>>(new Set());
   const [reportQuery, setReportQuery] = useState("");
+  // The latest few schedules first; the rest behind "Show all" (a search shows every match).
+  const [allReports, setAllReports] = useState(false);
   const reportGroups = useMemo(() => {
     const groups = new Map<string, ReportRow[]>();
     for (const report of reports) {
@@ -493,11 +497,8 @@ export default function SchedulersPage() {
                     </button>
                   </div>
                 </div>
-                {/* Two things stated once: which apps get read, and who
-                    gets the report. The second is not decoration — the
-                    scope names an organisation or a shared space, so
-                    without it a reader reasonably assumes their colleagues
-                    are about to be emailed a report they did not ask for. */}
+                {/* Says who gets the report: the scope names a company or a space,
+                    which otherwise reads as if colleagues will be emailed too. */}
                 <p className="muted sched-hint">
                   {!scope
                     ? mySpaces.length
@@ -635,28 +636,14 @@ export default function SchedulersPage() {
                             </>
                           ) : (
                             <>
-                              {/* The prompt is the instruction, not a name, so
-                                  it wraps to two lines rather than being cut
-                                  mid-sentence by an ellipsis — the truncated
-                                  version made two similar schedules
-                                  indistinguishable. */}
+                              {/* Wraps to two lines, not an ellipsis: truncated,
+                                  two similar schedules looked the same. */}
                               <strong className="sched-prompt" title={scheduler.prompt}>
                                 {scheduler.prompt}
                               </strong>
 
-                              {/* ONE meta line, so the row stays two lines
-                                    tall like it was — scope and next run share
-                                    it, separated by weight rather than by
-                                    another row. Splitting them made the card
-                                    50% taller for no extra information.
-
-                                  "Last sent" is deliberately absent: the
-                                    Delivered reports list below shows every
-                                    send with its timestamp, so repeating the
-                                    most recent one here was the same fact
-                                    twice on one screen. Only its EXCEPTION is
-                                    kept — a scheduler that has never run is
-                                    not represented in that list at all. */}
+                              {/* One meta line: scope and next run. "Last sent" is left
+                                  to the Delivered reports list; only "Not sent yet" is said here. */}
                               <span className="sched-when">
                                 <span className="sched-scope">
                                   {label}
@@ -676,7 +663,7 @@ export default function SchedulersPage() {
                               {scheduler.last_error && (
                                 <span className="sched-error">
                                   {stopped
-                                    ? "Stopped after repeated failures: "
+                                    ? "Stopped after repeated failures (edit it to resume): "
                                     : "Last run failed, will retry: "}
                                   {scheduler.last_error}
                                 </span>
@@ -786,11 +773,10 @@ export default function SchedulersPage() {
                 <p className="report-none">No report matches “{reportQuery}”.</p>
               ) : (
                 <ul className="report-bars">
-                  {shownGroups.map((group, gi) => {
-                    const [latest, ...earlier] = group;
+                  {(allReports || reportQuery.trim() ? shownGroups : shownGroups.slice(0, REPORTS_FIRST)).map((group, gi) => {
+                    // Earlier runs are on the report page (Previous / Next).
+                    const [latest] = group;
                     const glyph = PROVIDER_GLYPH[latest.provider];
-                    const notListed = (latest.runs_total ?? 0) - group.length;
-                    const open = openEarlier.has(latest.id);
                     return (
                       <li key={latest.scheduler_id ?? latest.id} className="report-bar" style={{ ["--i" as string]: Math.min(gi, 12) }}>
                         <div className="report-bar-row">
@@ -807,51 +793,19 @@ export default function SchedulersPage() {
                             </span>
                           </Link>
                           <span className="report-bar-when">{whenLabel(latest.created_at)}</span>
-                          {earlier.length > 0 ? (
-                            <button
-                              type="button"
-                              className="report-bar-runs"
-                              aria-expanded={open}
-                              onClick={() =>
-                                setOpenEarlier((all) => {
-                                  const next = new Set(all);
-                                  if (next.has(latest.id)) next.delete(latest.id);
-                                  else next.add(latest.id);
-                                  return next;
-                                })
-                              }
-                            >
-                              +{earlier.length + Math.max(notListed, 0)} run{earlier.length + Math.max(notListed, 0) === 1 ? "" : "s"}
-                            </button>
-                          ) : (
-                            <span />
-                          )}
                           <Link className="report-bar-open" href={`/schedulers/reports/${latest.id}`}>
                             Open <span aria-hidden>→</span>
                           </Link>
                         </div>
-                        {open && (
-                          <div className="report-bar-earlier">
-                            {earlier.map((report) => (
-                              <Link
-                                key={report.id}
-                                href={`/schedulers/reports/${report.id}`}
-                                title={`${report.item_count} item${report.item_count === 1 ? "" : "s"}`}
-                              >
-                                {whenLabel(report.created_at)}
-                              </Link>
-                            ))}
-                            {notListed > 0 && (
-                              <small>
-                                {notListed} older report{notListed === 1 ? "" : "s"} not listed. Their email links still open them.
-                              </small>
-                            )}
-                          </div>
-                        )}
                       </li>
                     );
                   })}
                 </ul>
+              )}
+              {!reportQuery.trim() && shownGroups.length > REPORTS_FIRST && (
+                <button type="button" className="button button-secondary report-show-all" onClick={() => setAllReports((v) => !v)}>
+                  {allReports ? "Show fewer" : `Show all ${shownGroups.length}`}
+                </button>
               )}
             </>
           )}

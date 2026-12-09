@@ -98,8 +98,6 @@ def test_long_text_is_cut_visibly():
         draft.clean_title("  \n ")
 
 
-
-
 # --------------------------------------------------------------------------
 # A test-only tool (the vehicle for the core flow)
 # --------------------------------------------------------------------------
@@ -455,7 +453,6 @@ def test_an_edited_draft_still_needs_the_tick(org, monkeypatch):
         store.claim(org.id, org.member.id, row.id, shown_hash=edited.payload_hash)
 
 
-
 @requires_db
 def test_edit_over_http_returns_the_new_card(client, org, proposal):
     r = client.patch(f"/act/actions/{proposal.id}",
@@ -566,8 +563,6 @@ def test_someone_elses_action_is_not_found_over_http(client, org, proposal):
     status = client.get("/act/status", cookies=_cookies(org.member)).json()
     assert [a["id"] for a in status["recent"]] == [proposal.id]
     assert status["enabled"] is True and "providers" not in status
-
-
 
 
 @requires_db
@@ -746,21 +741,6 @@ def test_an_unreadable_thread_is_nothing(monkeypatch):
 
     monkeypatch.setattr(slack_action, "_get", broken)
     assert slack_action.thread_context("t", "C1", "1.0") == ([], "")
-
-
-# --------------------------------------------------------------------------
-# Drafts arrive formatted, not as Markdown source
-# --------------------------------------------------------------------------
-
-
-
-def test_a_first_heading_that_repeats_the_title_is_dropped():
-    from app.actions.draft import without_title_heading
-
-    assert without_title_heading("# Staging test – 15 Oct\n\nBody", "Staging test – 15 Oct") == "Body"
-    assert without_title_heading("# Other\nBody", "Staging test") == "# Other\nBody"
-    assert without_title_heading("Staging test\nBody", "Staging test") == "Staging test\nBody"
-
 
 
 # --------------------------------------------------------------------------
@@ -1037,9 +1017,9 @@ def test_propose_hands_the_request_and_the_content_words_to_the_search(org, monk
 
 
 def test_every_tool_the_content_words_name_is_read_and_each_gets_a_share(act_search, monkeypatch):
-    import app.api.chat as chat
+    import app.api.chat_stream as chat_stream
 
-    monkeypatch.setattr(chat, "_named_connected_tools", lambda text, org, ws: {"slack", "notion"})
+    monkeypatch.setattr(chat_stream, "_named_connected_tools", lambda text, org, ws: {"slack", "notion"})
     act_search.search("Create a Linear issue from the Slack thread and the Notion spec",
                       "the Slack thread and the Notion spec", org_id="o")
     assert sorted(n for n, _ in act_search.searched) == ["notion", "slack"]
@@ -1062,9 +1042,9 @@ def test_each_passage_names_the_tool_it_came_from(org):
 
 
 def test_github_named_with_another_tool_is_read_live_beside_it(act_search, monkeypatch):
-    import app.api.chat as chat
+    import app.api.chat_stream as chat_stream
 
-    monkeypatch.setattr(chat, "_named_connected_tools", lambda text, org, ws: {"slack"})
+    monkeypatch.setattr(chat_stream, "_named_connected_tools", lambda text, org, ws: {"slack"})
     act_search.github = ("18-sana/rag-engine", "PR #12 adds the export job", True, None)
     sources, passages = act_search.search(
         "q", "the Slack thread and the GitHub pull requests in rag-engine", org_id="o")
@@ -1139,9 +1119,9 @@ def test_never_more_drafts_than_the_cap_and_never_one_not_asked_for(org, monkeyp
 def test_one_tool_failing_does_not_blank_the_others(act_search, monkeypatch):
     """A renamed repo made the GitHub read raise, and the Linear bugs named in
     the same request were never read: the draft said nothing was found."""
-    from app.api import chat, deps
+    from app.api import chat_stream, deps
 
-    monkeypatch.setattr(chat, "_named_connected_tools", lambda text, org, ws: {"linear"})
+    monkeypatch.setattr(chat_stream, "_named_connected_tools", lambda text, org, ws: {"linear"})
 
     def broken():
         raise RuntimeError("repo moved")

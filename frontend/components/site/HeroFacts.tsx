@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { BrandGlyph, type BrandName } from "@/components/BrandGlyph";
-import { ActIcon, AskIcon, ChartIcon, DeepIcon } from "@/components/ModeIcons";
+import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
+import { ActIcon, AskIcon, ChartIcon, DeepIcon } from "@/components/brand/ModeIcons";
 
 const TOOLS: BrandName[] = ["notion", "drive", "slack", "linear", "github"];
 

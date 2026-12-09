@@ -24,6 +24,7 @@ from ..attachments import (
     list_attachments,
     save_attachment,
 )
+from ..attachments import store as attach_store
 from ..core.exceptions import AuthError
 from ..config.settings import AttachmentSettings
 from ..guard.live import is_flagged, score_attachment
@@ -43,7 +44,7 @@ def _guard(
 
     Reuses `chat._conversation_belongs_to_scope` so the rule has one copy.
     """
-    from .chat import _conversation_belongs_to_scope
+    from .chat_stream import _conversation_belongs_to_scope
 
     if workspace_id is not None:
         try:
@@ -74,6 +75,9 @@ async def upload_attachment(
     # Parsing is CPU work on member-supplied bytes; the per-person limit every
     # route takes (`security.rate_limit.limit_request`) bounds it.
     _guard(conversation_id, session, workspace_id)
+    # Before any parsing: with no object store there is nowhere to keep the file.
+    if not attach_store.uploads_enabled():
+        raise HTTPException(status_code=503, detail=attach_store.UPLOADS_OFF_MESSAGE)
 
     settings = AttachmentSettings.from_env()
     saved: list[dict] = []

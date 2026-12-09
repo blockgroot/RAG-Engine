@@ -55,15 +55,6 @@ def test_whose_key_answers_is_read_from_the_pick(model, billing):
 # --- Limits by whose key answers ----------------------------------------------
 
 
-def test_an_admin_limit_narrows_ours(monkeypatch, ids):
-    user, org = ids
-    _admin_limits(monkeypatch, person_min=1_000)
-    charge_to(user, org)
-    charge_call(HAIKU, 900, 200)                         # 1,100 tokens: past the admin's 1,000
-    decision = rate_limit.question_decision(user, org, model=HAIKU)
-    assert not decision.allowed and decision.refused_by == f"ai:user:amin:{user}"
-    assert rate_limit.refusal_message(decision.retry_after, decision.refused_by).startswith(
-        "You've reached the AI usage limit your company set.")
 
 
 def test_an_admin_cannot_raise_ours(monkeypatch, ids):
@@ -272,31 +263,15 @@ def test_the_admins_limits_are_saved_and_read_back(person):
 
     org, _ = person
     session = SimpleNamespace(org_id=org)
-    # Handbook's defaults until the admin sets their own.
-    shown = get_limits(session=session)
-    assert shown["limits"] == shown["defaults"]
-    assert shown["limits"]["person_tokens_per_minute"] == 68_000
+    # No limits until the admin sets some (they apply to the company's key only).
+    put_limits({}, session=session)
+    assert set(get_limits(session=session)["limits"].values()) == {0}
     saved = put_limits({"person_tokens_per_day": 200_000, "company_tokens_per_minute": 50_000},
                        session=session)["limits"]
     assert saved == {"person_tokens_per_minute": 0, "person_tokens_per_day": 200_000,
                      "company_tokens_per_minute": 50_000, "company_tokens_per_day": 0}
 
 
-@pytest.mark.parametrize("raw, expected", [
-    (None, (68_000, 4_000_000, 440_000, 30_000_000)),
-    ("1:2:3:4", (1, 2, 3, 4)),
-    ("0:0:0:0", (0, 0, 0, 0)),
-    ("1:2:3", (68_000, 4_000_000, 440_000, 30_000_000)),      # malformed: defaults kept
-    ("1:-2:3:4", (68_000, 4_000_000, 440_000, 30_000_000)),
-])
-def test_default_company_limits_come_from_settings(monkeypatch, raw, expected):
-    from app.config.settings import RateLimitSettings
-
-    if raw is None:
-        monkeypatch.delenv("AI_ORG_DEFAULT_LIMITS", raising=False)
-    else:
-        monkeypatch.setenv("AI_ORG_DEFAULT_LIMITS", raw)
-    assert RateLimitSettings.from_env().org_default_limits == expected
 
 
 # --- Whose key runs the checks and the company's work ---------------------------------
@@ -308,7 +283,7 @@ from app.llm import routed  # noqa: E402
 @pytest.fixture
 def keys(monkeypatch):
     """Who has saved a key: set per test. The routing reads these, never the picker."""
-    saved = {"own": {}, "company": {}, "off": set()}
+    saved = {"own": {}, "company": {}, "off": set(), "none_on": set()}
 
     def own_summary(org, user):
         model = saved["own"].get(user)
@@ -317,7 +292,8 @@ def keys(monkeypatch):
 
     def company_summary(org):
         model = saved["company"].get(org)
-        return {"model": model, "models": [model]} if model else None
+        # "none_on": the key is saved but the admin turned none of its models on.
+        return {"model": model, "models": [] if org in saved["none_on"] else [model]} if model else None
 
     monkeypatch.setattr(own_model, "get_own_model_summary", own_summary)
     monkeypatch.setattr(org_model_module, "get_org_model_summary", company_summary)
@@ -406,25 +382,8 @@ def test_the_menu_starts_on_the_persons_key_then_the_companys_then_ours(keys, mo
 from app.ratelimit import Bucket, MemoryRateLimiter  # noqa: E402
 
 
-def test_the_ring_shows_the_day_left_on_handbooks_key(monkeypatch, ids):
-    user, org = ids
-    _admin_limits(monkeypatch)
-    assert rate_limit.usage(user, org, HAIKU) == {"limited": True, "left": 1.0, "whose": "person", "retry_after": 0}
-    charge_to(user, org)
-    charge_call("claude-sonnet-5-5", 100_000, 5_000)                 # $0.25 of the person's $0.50
-    shown = rate_limit.usage(user, org, HAIKU)
-    assert shown["left"] == pytest.approx(0.5, abs=0.01) and shown["whose"] == "person"
-    # One budget for every model: Sonnet's use shows on Haiku too.
-    assert rate_limit.usage(user, org, "claude-sonnet-5-5")["left"] == shown["left"]
 
 
-def test_the_ring_names_the_company_when_its_day_runs_lowest(monkeypatch, ids):
-    user, org = ids
-    _admin_limits(monkeypatch, company_day=100_000)
-    charge_to(str(uuid.uuid4()), org)                                # a colleague
-    charge_call(HAIKU, 90_000, 0)
-    shown = rate_limit.usage(user, org, HAIKU)
-    assert shown["whose"] == "company" and shown["left"] == pytest.approx(0.1, abs=0.01)
 
 
 def test_an_overdrawn_day_shows_empty_with_the_wait(monkeypatch, ids):
@@ -535,7 +494,8 @@ def test_me_and_the_bell_say_whether_a_model_is_connected(keys, handbook_off):
     from app.api.notifications import _model_items
     from app.api.orgs import _ai_status
 
-    assert _ai_status("o", "u") == {"ready": False, "handbook": False, "company": False, "own": False}
+    assert _ai_status("o", "u") == {"ready": False, "handbook": False, "company": False,
+                                     "company_key": False, "own": False}
     assert [i["href"] for i in _model_items("o")] == ["/admin/model"]
     keys["own"]["u"] = "gpt-5"
     assert _ai_status("o", "u")["ready"] is True                       # they can ask on their key
@@ -588,3 +548,29 @@ def test_used_everywhere_the_default_answers_on_their_key(keys):
     routed.use_payer_keys("o", "u")
     routed.use_model(None, org_id="o", user_id="u")                    # an old page sends "auto"
     assert (provider.active().api_key, provider.active().billing) == ("sk-u", OWN)
+
+
+def test_a_saved_key_with_no_model_on_is_not_a_model(keys, handbook_off):
+    """A key listing more than ALL_ON_UP_TO models saves with none on. It must
+    not count as connected: the card, the bell, the 409 and the payer all say
+    "choose models", and nothing routes to a model that is off."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api.notifications import _model_items
+    from app.api.orgs import _ai_status
+
+    keys["company"]["o"] = "gpt-5"
+    keys["none_on"].add("o")
+    assert routed.payer_choice("o", "u") is None                       # never the first LISTED model
+    assert not routed.model_available("o", "u")
+    status = _ai_status("o", "u")
+    assert status["ready"] is False and status["company"] is False and status["company_key"] is True
+    item, = _model_items("o")
+    assert item["action"] == "Choose models" and item["href"] == "/admin/model#models"
+    with pytest.raises(HTTPException) as refused:
+        rate_limit.require_model(SimpleNamespace(org_id="o", user_id="u", role="admin"))
+    assert refused.value.status_code == 409 and "no model is turned on" in refused.value.detail
+    keys["none_on"].discard("o")                                       # the admin turns one on
+    assert routed.payer_choice("o", "u") == "company:gpt-5" and _ai_status("o", "u")["ready"] is True

@@ -14,9 +14,8 @@ answer: a fake LLM records the prompt, and the prompt is where the defect was.
 
 from __future__ import annotations
 
-import pytest
 
-from app.config.settings import AttachmentSettings, RagSettings
+from app.config.settings import RagSettings
 from app.rag.pipeline import RagPipeline
 from .fakes import KeywordEmbedder, RecordingLLM, TopicAwareVectorStore
 

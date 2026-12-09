@@ -68,7 +68,7 @@ def submit_feedback(
         except AuthError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    from .chat import _conversation_belongs_to_scope
+    from .chat_stream import _conversation_belongs_to_scope
 
     if not _conversation_belongs_to_scope(
         conversation_id, session.org_id, workspace_id, session.user_id
