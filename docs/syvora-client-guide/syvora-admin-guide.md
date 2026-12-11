@@ -77,8 +77,7 @@ Needs permission to install apps in Syvora's Slack.
 - [ ] Pick the scope: one Drive folder, Slack channels, Notion pages, Linear teams, GitHub repos.
 - [ ] Move anything Confidential or Restricted out of it.
 - [ ] Search it for `password`, `token`, `secret`, `api key`; move them to the password manager and delete them. Handbook doesn't detect these.
-- [ ] Check Drive files shared "anyone at Syvora" — every employee can read those.
-- [ ] Notion has no per-page permissions: every chosen page is readable by everyone.
+- [ ] Drive files shared "anyone at Syvora" and every chosen Notion page are readable by every employee.
 
 Adding content later: classify, clean, Confidential only in a space, then ask one known question to check.
 
@@ -94,9 +93,9 @@ From **Sources**, in this order:
 - [ ] **Linear**: **Connect** → pick teams in Handbook.
 - [ ] **GitHub**: **Connect** → **Only select repositories**. Never "All".
 
-Syncing starts once scope is saved. Changes arrive within seconds to minutes; everything is re-checked hourly. **Disconnect deletes everything read from that tool.**
+Sync starts once scope is saved. **Disconnect deletes everything read from that tool.**
 
-Who sees what: Drive and Slack follow their sharing; Linear follows team membership; private GitHub needs a linked account; Notion is open to everyone where connected.
+Who sees what: Drive and Slack follow their sharing; Linear, team membership; private GitHub, a linked account; Notion, everyone.
 
 ---
 
