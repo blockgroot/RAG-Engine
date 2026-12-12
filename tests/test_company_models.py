@@ -74,21 +74,20 @@ def _listed(monkeypatch, models):
 
 def test_every_chat_model_the_key_lists_is_saved_without_picking(monkeypatch):
     _listed(monkeypatch, ["gpt-5", "gpt-5-mini"])
-    preset, key, models = llm_model.checked_models({"preset": "openai", "api_key": "sk-1"}, "org")
+    preset, key, models = llm_model.checked_models({"preset": "openai", "api_key": "sk-1"}, None, "company")
     assert (preset.id, key, models) == ("openai", "sk-1", ["gpt-5", "gpt-5-mini"])
     _listed(monkeypatch, [])
     with pytest.raises(HTTPException, match="no chat models"):
-        llm_model.checked_models({"preset": "openai", "api_key": "sk-1"}, "org")
+        llm_model.checked_models({"preset": "openai", "api_key": "sk-1"}, None, "company")
 
 
 def test_a_blank_key_reuses_the_saved_one_only_on_the_same_provider(monkeypatch):
     _listed(monkeypatch, ["gpt-5"])
     saved = OrgModel(model="gpt-5", api_key="sk-saved", base_url="", preset="openai", label="", version="1")
-    monkeypatch.setattr(org_model, "get_org_model", lambda org: saved)
-    _, key, _ = llm_model.checked_models({"preset": "openai"}, "org")
+    _, key, _ = llm_model.checked_models({"preset": "openai"}, saved, "company")
     assert key == "sk-saved"
     with pytest.raises(HTTPException, match="Paste the API key"):
-        llm_model.checked_models({"preset": "groq"}, "org")
+        llm_model.checked_models({"preset": "groq"}, saved, "company")
 
 
 def test_a_provider_without_a_list_tests_each_typed_model_at_once(monkeypatch):
@@ -97,10 +96,10 @@ def test_a_provider_without_a_list_tests_each_typed_model_at_once(monkeypatch):
 
     monkeypatch.setattr(org_model, "list_provider_models", unavailable)
     probed = []
-    monkeypatch.setattr(llm_model, "_probe", lambda preset, model, key: probed.append(model))
-    assert llm_model.checked_models({"preset": "perplexity", "api_key": "k"}, "org") == "no list"
+    monkeypatch.setattr(llm_model, "_probe", lambda preset, model, key, billing="company": probed.append(model))
+    assert llm_model.checked_models({"preset": "perplexity", "api_key": "k"}, None, "company") == "no list"
     _, _, models = llm_model.checked_models(
-        {"preset": "perplexity", "api_key": "k", "models": ["sonar", "sonar-pro"]}, "org")
+        {"preset": "perplexity", "api_key": "k", "models": ["sonar", "sonar-pro"]}, None, "company")
     assert models == ["sonar", "sonar-pro"] and sorted(probed) == ["sonar", "sonar-pro"]
 
 
@@ -200,7 +199,9 @@ def test_turning_models_on_checks_the_ids(monkeypatch):
 
 def test_a_refresh_saves_the_kept_choice(monkeypatch):
     box = _stored(monkeypatch, {"preset": "openai", "models": ["a", "b"], "offered": ["b"]})
-    monkeypatch.setattr(llm_model, "checked_models", lambda payload, org: (get_preset("openai"), "sk-9999", ["a", "b", "d"]))
+    monkeypatch.setattr(org_model, "get_org_model", lambda org: None)
+    monkeypatch.setattr(llm_model, "checked_models",
+                        lambda payload, saved, billing: (get_preset("openai"), "sk-9999", ["a", "b", "d"]))
     monkeypatch.setattr(llm_model, "save_connection", lambda *a, **k: None)
     llm_model.put_model({"preset": "openai"}, _Admin())
     assert box["config"]["models"] == ["a", "b", "d"] and box["config"]["offered"] == ["b"]

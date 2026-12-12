@@ -17,13 +17,13 @@ from ..auth.users import get_user
 from ..config.settings import ApiSettings
 from ..core.exceptions import AuthError, ConfigurationError, ProviderError
 from ..llm import build_aux_llm_provider
-from ..llm.routed import default_model_only
+from ..llm.routed import default_model_only, payer_keys
 from ..llm.base import LLMProvider
 from ..sources.google_groups import viewer_for_person
 from ..workspaces.store import assert_member, get_workspace_name
 from . import reports
 from .activity import fetch_activity
-from .prompts import NO_ACTIVITY_NOTE, build_scheduler_report_prompt
+from .prompts import NO_ACTIVITY_NOTE, NO_MODEL_NOTE, build_scheduler_report_prompt
 from .store import Scheduler
 
 #: Output cap for one report: a ceiling sized to a long digest, never the endpoint's default.
@@ -135,10 +135,15 @@ def run_scheduler_once(
     if scheduler.last_run_at is None:
         notes.append(FIRST_RUN_NOTE)
 
+    from ..llm.routed import model_available
+
     if not digest:
         # No LLM on an empty context: that is where invention happens.
         # `digest` is falsy on items, not notes.
         report = NO_ACTIVITY_NOTE
+    elif llm is None and not model_available(scheduler.org_id, scheduler.user_id):
+        # Said in the report, not a failed run that burns its retries.
+        report = NO_MODEL_NOTE
     else:
         # Background work runs on the aux model. Keep it a full model: a lite
         # one wrote one-line summaries of substantial content.
@@ -146,8 +151,9 @@ def run_scheduler_once(
         prompt = build_scheduler_report_prompt(
             scheduler.prompt, digest, scheduler.provider
         )
-        # Unattended: always the configured model, never a picked one.
-        with default_model_only():
+        # Unattended: never a picked model. Whose key: the owner's own when they
+        # use it everywhere, else the company's, else ours.
+        with payer_keys(scheduler.org_id, scheduler.user_id), default_model_only():
             report = llm.generate(prompt, max_tokens=REPORT_MAX_TOKENS).strip()
 
     # Items and notes stored as data, so links are never invented or dropped

@@ -235,6 +235,11 @@ export interface Me {
   linear_ready: boolean;
   notion_ready: boolean;
   drive_ready: boolean;
+  /** Whether anything can answer this person: Handbook's model, the company's
+   *  key (with at least one model turned on) or their own. False shows
+   *  "connect a model" wherever AI work starts. `company_key`: a company key is
+   *  saved, though maybe with no model turned on yet. */
+  ai?: { ready: boolean; handbook: boolean; company: boolean; own: boolean; company_key?: boolean };
 }
 
 /** What a chain drafts next once its pending cards are decided; each new card
@@ -642,6 +647,26 @@ export interface OrgModel {
   max_offered?: number;
 }
 
+/** A person's own model; `id` is what the picker sends (`own:<model>`). */
+export interface OwnModel {
+  id: string;
+  /** What the picker sends for each of ``models``. */
+  ids: string[];
+  model: string;
+  models: string[];
+  preset: string;
+  preset_label: string | null;
+  key_tail: string | null;
+  /** On: chat, Slack and their reports run on this key. Off: the company's does. */
+  use_everywhere: boolean;
+  saved_at: string | null;
+  /** Limits the person set on their own key, in tokens; 0 = no limit. */
+  tokens_per_minute: number;
+  tokens_per_day: number;
+}
+
+export type OwnLimits = Pick<OwnModel, "tokens_per_minute" | "tokens_per_day">;
+
 /** Limits an admin sets on the company's own key, in tokens; 0 = no limit. */
 export interface OrgLimits {
   person_tokens_per_minute: number;
@@ -663,7 +688,7 @@ export type AiUsage =
 
 export interface ModelChoice {
   id: string;
-  /** "custom": on the company's own key. */
+  /** Whose key: "custom" is the company's model, "own" the person's. */
   backend?: string;
   label: string;
   note: string;

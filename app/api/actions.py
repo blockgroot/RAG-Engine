@@ -263,10 +263,10 @@ def act_status(session: SessionClaims = Depends(get_session)):
     }
 
 
-def _selectable_model(org_id: str, model: str) -> bool:
-    from ..llm import catalog, org_model
+def _selectable_model(org_id: str, user_id: str, model: str) -> bool:
+    from ..llm.own_model import selectable
 
-    return catalog.is_selectable(model) or org_model.offers(org_id, model)
+    return selectable(org_id, user_id, model)
 
 
 _NO_TOOLS = ("This model can't use tools, so it can't run Agent mode. Nothing was sent. "
@@ -322,7 +322,7 @@ def _act_args(body: ActRequest, session: SessionClaims) -> dict:
     if user is None or not user.email or viewer.is_unrestricted or not viewer.email:
         # An asker we cannot name does not act -- never "unrestricted".
         raise HTTPException(status_code=403, detail="Sign in again to use Agent mode.")
-    if body.model and not _selectable_model(session.org_id, body.model):
+    if body.model and not _selectable_model(session.org_id, session.user_id, body.model):
         raise HTTPException(status_code=400, detail="Unknown model")
     workspace_id = str(body.workspace_id) if body.workspace_id else None
     if workspace_id is not None:
@@ -488,7 +488,7 @@ def revise(action_id: str, body: ReviseRequest, session: SessionClaims = Depends
     """Rework a pending draft's words as the person asks; returns the new card."""
     _require_on(session.org_id)
     limit_question(session, body.model)
-    if body.model and not _selectable_model(session.org_id, body.model):
+    if body.model and not _selectable_model(session.org_id, session.user_id, body.model):
         raise HTTPException(status_code=400, detail="Unknown model")
     try:
         row = service.revise(

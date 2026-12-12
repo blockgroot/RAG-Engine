@@ -42,7 +42,6 @@ from .chat_stream import (
     MAX_QUESTION_CHARS,
     _conversation_belongs_to_scope,
     _in_a_slot,
-    _is_own_model,
     _is_uuid,
     _select_agent,
     _stream_answer,
@@ -67,12 +66,13 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 @router.get("/usage")
 def ai_usage(model: str | None = None, session: SessionClaims = Depends(get_session)):
-    """How much of today's AI use is left, for the ring beside the model menu.
-    Reads the budgets; spends nothing."""
+    """How much of today's AI use is left on the key that answers ``model``,
+    for the ring beside the model menu. Reads the limits; spends nothing."""
+    from ..llm.own_model import selectable
     from ..security.rate_limit import usage
 
-    if not catalog.is_selectable(model) and not _is_own_model(session.org_id, model):
-        model = None  # an id nobody here can pick: show the default's
+    if not selectable(session.org_id, session.user_id, model):
+        model = None  # an id this person cannot pick: show the default's
     return usage(session.user_id, session.org_id, model)
 
 
@@ -94,7 +94,8 @@ def list_models(session: SessionClaims = Depends(get_session)):
     """
     # Only models whose backend has credentials: otherwise the default would
     # answer under another model's label.
-    from ..llm import build_llm_provider
+    from ..llm import build_llm_provider, own_model
+    from ..llm.routed import COMPANY_PREFIX, handbook_model_on
 
     provider = build_llm_provider()
     backends = provider.configured_backends()
@@ -106,16 +107,22 @@ def list_models(session: SessionClaims = Depends(get_session)):
     # The default is already the first option; listing it again under its
     # catalog label would offer one model twice.
     models = [m for m in catalog.as_dicts(backends) if m["id"] != default_model]
+    handbook = handbook_model_on()
 
-    # The org's own model, added beside the built-ins so members have a way out
-    # when its key breaks.
-    own = org_model.get_org_model_summary(session.org_id)
+    # "Use my own key everywhere": only their models; nothing else may answer.
+    mine = own_model.own_in_use(session.org_id, session.user_id)
+    if mine or not handbook:
+        models = []  # Handbook's own models are not offered: only keys added here
+
+    own = None if mine else org_model.get_org_model_summary(session.org_id)
     for model in own["models"] if own else []:
         models.append(
             {
                 # The menu's "Company" section says whose key; the row is the
-                # model as the provider names it, on one line.
-                "id": model,
+                # model as the provider names it, on one line. Prefixed: a
+                # company model named like one of ours still runs on the
+                # company's key (`routed.COMPANY_PREFIX`).
+                "id": COMPANY_PREFIX + model,
                 "label": model,
                 "note": f"Configured by your admin ({own.get('preset_label') or 'custom'}).",
                 "backend": "custom",
@@ -123,8 +130,26 @@ def list_models(session: SessionClaims = Depends(get_session)):
                 "charts": None,
             }
         )
+    for model_id, model in zip(mine["ids"], mine["models"]) if mine else []:
+        models.append(
+            {
+                "id": model_id,
+                "label": model,  # shown in the "Your key" section
+                "note": f"Your {mine.get('preset_label') or 'own'} key. No Handbook limits.",
+                "backend": "own",
+                "charts": None,
+            }
+        )
+    # What the menu starts on: their own model when used everywhere, else the
+    # company's first turned-on model, else Handbook's ("auto").
+    company_first = own["models"][0] if own and own["models"] else None
 
     return {
+        # False when Handbook's own model is not offered (off here, or their own
+        # key is used everywhere): the menu has no "Default" option.
+        "default_available": handbook and not mine,
+        "preferred": (mine and mine["id"]) or (company_first and COMPANY_PREFIX + company_first)
+        or catalog.AUTO,
         "default": catalog.AUTO,
         "default_label": getattr(catalog.get(default_model or ""), "label", None)
         or default_model or "Auto",
@@ -431,7 +456,9 @@ def chat_stream(
     # Validated before the stream starts: afterwards a raise is a truncated 200,
     # not a 400. The model string is untrusted input.
     model = body.get("model")
-    if not catalog.is_selectable(model) and not _is_own_model(session.org_id, model):
+    from ..llm.own_model import selectable
+
+    if not selectable(session.org_id, session.user_id, model):
         # Fails closed: an unknown id must never reach an outbound call.
         raise HTTPException(status_code=400, detail="Unknown model")
 

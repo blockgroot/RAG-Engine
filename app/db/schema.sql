@@ -807,6 +807,32 @@ CREATE TABLE IF NOT EXISTS deployment_secrets (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- A person's OWN model and key (app/llm/own_model.py): answers on it are paid
+-- by them and never counted against Handbook's or the admin's limits, only the
+-- ones they set themselves. The key is encrypted like OAuth tokens and is never
+-- returned by any route. One per person.
+CREATE TABLE IF NOT EXISTS user_llm_models (
+    org_id            UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    user_id           UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    preset            TEXT NOT NULL,
+    model             TEXT NOT NULL,
+    api_key_encrypted TEXT NOT NULL,
+    key_tail          TEXT,
+    agent             TEXT,
+    saved_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org_id, user_id)
+);
+-- Limits the person sets on their own key, in tokens; 0 = no limit (the default).
+ALTER TABLE user_llm_models
+    ADD COLUMN IF NOT EXISTS tokens_per_minute INTEGER NOT NULL DEFAULT 0 CHECK (tokens_per_minute >= 0);
+ALTER TABLE user_llm_models
+    ADD COLUMN IF NOT EXISTS tokens_per_day INTEGER NOT NULL DEFAULT 0 CHECK (tokens_per_day >= 0);
+-- Every model the person offers themselves on their key; `model` is the first.
+ALTER TABLE user_llm_models ADD COLUMN IF NOT EXISTS models TEXT[];
+-- "Use my own key everywhere": on, every AI call they cause (chat, Slack, their
+-- reports) runs on their key; off, the company's key does and theirs is unused.
+ALTER TABLE user_llm_models ADD COLUMN IF NOT EXISTS use_everywhere BOOLEAN NOT NULL DEFAULT true;
+
 -- The limits a company's admin sets on its OWN key (Admin > Model;
 -- app/security/ai_spend.py), in tokens, input and output together; 0 = no
 -- limit. Handbook's own model keeps Handbook's limits.

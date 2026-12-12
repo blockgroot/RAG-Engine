@@ -146,7 +146,15 @@ export const chatApi = {
     request<AiUsage>(`/chat/usage?model=${encodeURIComponent(model)}`),
   chatUploads: () => request<{ enabled: boolean; message: string }>("/chat/uploads"),
   chatModels: () =>
-    request<{ default: string; default_label: string; models: ModelChoice[] }>(
+    request<{
+      default: string;
+      default_label: string;
+      models: ModelChoice[];
+      /** What the menu starts on: their own model, else the company's, else the default. */
+      preferred?: string;
+      /** False when Handbook offers no model of its own: no "Default" option. */
+      default_available?: boolean;
+    }>(
       "/chat/models",
     ),
 

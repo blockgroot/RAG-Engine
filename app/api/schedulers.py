@@ -18,6 +18,7 @@ from ..db.connection import get_connection
 from ..schedulers import reports as sched_reports
 from ..schedulers import store as sched_store
 from ..schedulers.store import FREQUENCIES, SUPPORTED_PROVIDERS, SchedulerError
+from ..security.rate_limit import require_model
 from .deps import SessionClaims, get_session
 from .validation import bounded
 
@@ -307,6 +308,7 @@ class CreateSchedulerRequest(BaseModel):
 def create(
     body: CreateSchedulerRequest, session: SessionClaims = Depends(get_session)
 ):
+    require_model(session)  # runs on the owner's key when used everywhere, else the company's
     return _payload(
         _create_scheduler_checked(
             session.org_id,

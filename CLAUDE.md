@@ -629,12 +629,38 @@ the model the asker picked (`limit_question(session, model)`, None = the default
 refused once any of its buckets is empty, so one request may overdraw. A model missing
 from `AI_PRICES` is not charged; one missing from `AI_TOKEN_LIMITS` has no token limit.
 The ring beside the model menu (`GET /chat/usage`, `rate_limit.usage`, `RateLimiter.levels`,
-read only) shows the tightest DAILY budget as a share left, never dollars.
-The picker offers Claude Haiku 5.5 only (`catalog.CLAUDE_MODELS`), shown as the default even
-with nothing else to pick; every model a person can pick must be priced
-(`test_production_offers_claude_haiku_only`).
-Background work runs on the Gemini AUX model, never pickable and never charged.
-An answer on the company's OWN key (Admin > Model) is never checked against or charged to our budgets: only the token limits its admin sets (`org_ai_limits`, `ai_spend.admin_buckets`; 0 = none), decided by `ai_spend.billing_of` for the check and the client's `billing` for the charge (the save-time test too). The company's key LISTS every chat model on the key's OWN list (`org_model.list_provider_models`: one request, no tokens, also proves the key; saving again with a blank key refreshes it; a provider with no list gets one short test per typed id), and the admin turns on which are offered (`offered`; `org_model._models_of` is the one filter the menu, `offers()` and routing read, so an off model is usable in no mode). The menu holds at most `org_model.MAX_OFFERED` (20) company models: a save of more is refused and `_models_of` reads no more, so "Turn on all" on a 400-model key never fills the menu. A list of at most `ALL_ON_UP_TO` starts all on, a longer one all off; a refresh on the same provider keeps the choice and a new model starts off. The chat menu is Handbook's section, then Company's, one line per model, searching past 8. No model is test-answered per mode: a 400 naming tools or the model says "pick another model" when it is used.
+read only) shows the tightest DAILY limit on the key that answers, as a share left, never dollars.
+The picker offers Claude Haiku 5.5 only (`catalog.CLAUDE_MODELS`); every model a person can
+pick must be priced (`test_production_offers_claude_haiku_only`).
+Background work runs on the Gemini AUX model, never pickable and never charged, unless a
+key pays for it (`routed.payer_choice`).
+Whose KEY answers decides the limits (`own_model.billing_of`, the client's `billing`): ours
+takes Handbook's budgets; the company's OWN key (Admin > Model) takes only the token limits
+its admin sets (`org_ai_limits`, `ai_spend.admin_buckets`; 0 = none) and is never charged to
+our credit, including its save-time test; a person's own model (`own:<model>`,
+`user_llm_models`, Account > Model) takes only the limits that person set (0 = none, the
+default). Only that person may pick it, and a missing one fails closed, never answered on
+another key. Its key is write-only, like the company's. A company model is picked as
+`company:<model>`, so one named like ours runs on its key.
+A person's own key is used EVERYWHERE they act or nowhere: "Use my own key everywhere"
+(`user_llm_models.use_everywhere`, on when saved; `own_model.own_in_use`). On: their chat
+answers and checks, Slack and the reports they schedule run on it, and the menu offers only
+its models. Off: the company's key, else ours, and their key is never picked or paid with.
+Company work with no person (ingest, figures, gap topics: `on_company_key`/`payer_keys(org)`)
+runs on the company's, else ours, NEVER a person's (their key may vanish, the corpus is shared).
+The company's key LISTS every chat model on the key's OWN list (`org_model.list_provider_models`: one request, no tokens, also proves the key; saving again with a blank key refreshes it; a provider with no list gets one short test per typed id), and the admin turns on which are offered (`offered`; `org_model._models_of` is the one filter the menu, `offers()` and routing read, so an off model is usable in no mode). The menu holds at most `org_model.MAX_OFFERED` (20) company models: a save of more is refused and `_models_of` reads no more, so "Turn on all" on a 400-model key never fills the menu. A list of at most `ALL_ON_UP_TO` starts all on, a longer one all off; a refresh on the same provider keeps the choice and a new model starts off. The chat menu is Handbook's section, then Company's, then Your key's, one line per model, searching past 8. No model is test-answered per mode: a 400 naming tools or the model says "pick another model" when it is used.
+`HANDBOOK_MODEL_ENABLED=false` (a release where each company brings its model): nothing
+answers on our key, ever (`routed._ours` raises `NoModelConfigured`). Every question is
+refused BEFORE any work with a 409 that tells an admin to connect one and anyone else that
+their admins have a reminder or to use their own key (`rate_limit.require_model`, inside
+`limit_question`; Slack says the same in the thread). A company key counts only with at
+least one model turned on (`orgs._ai_status`): a saved key with none on is "choose models",
+never ready. `/me.ai` drives the card on every page that starts AI work (chat, starters,
+Agent, Chart, Reports, setup); the admin bell has a "Connect your company's AI model" item.
+Background work without a model indexes without context lines, leaves figures unchecked for
+a later sync, skips grouping, and writes a report that says why; never retried per chunk.
+The picker never steers machinery; a removed key falls back to ours, never a failed check.
+The menu starts on the same order (`/chat/models` `preferred`); a remembered pick wins.
 
 **Also hold.** The answer prompt sees the last `MEMORY_ANSWER_TURNS` (2) turns, after CONTEXT, fenced, never evidence, old markers removed; an earlier ANSWER is shown only while every document it cited is readable, in scope and unchanged, else the question alone (`pipeline._shown_turns`). Reusing the last turn (its passages, or its answer reshaped for "shorter" / "as a table", `rag/reshape.py`) re-checks first that every source is still the asker's to read, in scope, and not re-synced since; any doubt searches fresh. A reshape adds no fact, link or citation the old answer lacked. GitHub embeds nothing. A live read runs after the gate, at most two
 items, and withholds the indexed copy only on not-found or permission. The "live" chip is shown only for a

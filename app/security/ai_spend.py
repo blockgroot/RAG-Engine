@@ -7,6 +7,8 @@
 * On the company's OWN key (Admin > Model), none of those: only the limits
   its admin sets (``admin_buckets``), in tokens a minute and a day, person
   and company, input and output together. Their key, their bill.
+* On a person's own key (Account > Model), only the limits they set
+  (``own_buckets``). Whose key answers is ``own_model.billing_of``.
 
 One question can cost ten times another and models differ twentyfold in
 price, so every paid call is charged its real cost and a question is
@@ -26,6 +28,7 @@ from contextvars import ContextVar
 
 from ..config.settings import RateLimitSettings
 from ..core.exceptions import RateLimiterError
+from ..llm.own_model import COMPANY, OURS, OWN, billing_of  # noqa: F401  (re-exported)
 from ..ratelimit import Bucket, build_rate_limiter
 
 logger = logging.getLogger(__name__)
@@ -36,18 +39,6 @@ _MINUTES_PER_DAY = 1440
 _SPENDER: ContextVar[tuple[str | None, str | None]] = ContextVar(
     "ai_spender", default=(None, None)
 )
-
-
-#: Whose key answers a call: Handbook's, or the company's own (Admin > Model).
-OURS, COMPANY = "ours", "company"
-
-
-def billing_of(model: str | None) -> str:
-    """Whose key answers a picker selection. A model we ship (or the default)
-    is ours; anything else that passed the route's check is the company's."""
-    from ..llm import catalog
-
-    return OURS if catalog.is_selectable(model) else COMPANY
 
 
 def charge_to(user_id: str | None, org_id: str | None) -> None:
@@ -178,6 +169,21 @@ def admin_buckets(user_id: str | None, org_id: str | None, *, daily_only: bool =
     return buckets
 
 
+def own_buckets(user_id: str | None, org_id: str | None) -> list[Bucket]:
+    """The limits a person set on their own key, in tokens; none by default."""
+    if not (user_id and org_id):
+        return []
+    from ..llm.own_model import own_limits
+
+    per_min, per_day = own_limits(org_id, user_id)
+    buckets = []
+    if per_min:
+        buckets.append(Bucket(f"ai:user:omin:{user_id}", per_min, per_min))
+    if per_day:
+        buckets.append(Bucket(f"ai:user:oday:{user_id}", per_day, per_day / _MINUTES_PER_DAY))
+    return buckets
+
+
 def charge_call(
     model: str | None,
     input_tokens: int | None,
@@ -186,9 +192,10 @@ def charge_call(
     billing: str = OURS,
 ) -> float:
     """Charge one finished call to the limits of whoever's key answered:
-    ours (the model's minute buckets and the dollar buckets) or the company's
-    (only its admin's token buckets). Returns dollars charged to our credit.
-    A store fault is logged and the call stands."""
+    ours (the model's minute buckets and the dollar buckets), the company's
+    (only its admin's token buckets) or the person's own (only theirs).
+    Returns dollars charged to our credit. A store fault is logged and the
+    call stands."""
     user_id, org_id = _SPENDER.get()
     if not (user_id or org_id):
         return 0.0
@@ -196,8 +203,11 @@ def charge_call(
     if not settings.enabled:
         return 0.0
     cost, dollars = 0.0, []
+    tokens = (input_tokens or 0) + (output_tokens or 0)
     if billing == COMPANY:
-        charges = [(admin_buckets(user_id, org_id), (input_tokens or 0) + (output_tokens or 0))]
+        charges = [(admin_buckets(user_id, org_id), tokens)]
+    elif billing == OWN:
+        charges = [(own_buckets(user_id, org_id), tokens)]
     else:
         ins, outs = token_buckets(user_id, org_id, model, settings)
         cost = cost_of(model, input_tokens, output_tokens, settings)

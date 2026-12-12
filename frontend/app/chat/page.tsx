@@ -3,6 +3,7 @@
 import { PageLoader } from "@/components/shell/PageLoader";
 import { ModelPicker } from "@/components/chat/ModelPicker";
 import { UsageRing } from "@/components/chat/UsageRing";
+import { NoModelCard, noModel } from "@/components/chat/NoModelCard";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useParams, useRouter, useSearchParams } from "next/navigation";
@@ -92,7 +93,7 @@ export default function ChatPage() {
 const chartStarterCache = new Map<string, string[]>();
 
 /** The model menu's sections, in order: whose key answers. */
-const MENU_GROUPS = ["Handbook", "Company"];
+const MENU_GROUPS = ["Handbook", "Company", "Your key"];
 
 function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
   const searchParams = useSearchParams();
@@ -121,6 +122,10 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
   const [defaultLabel, setDefaultLabel] = useState("Auto");
   // "auto" sends no model (the deployment default). A stored id no longer in
   // the catalog is dropped on load, not sent and rejected.
+  // False when Handbook offers no model of its own: the menu has no "Default".
+  const [defaultAvailable, setDefaultAvailable] = useState(true);
+  // Bumped when someone asks with no model connected, to draw the eye to the card.
+  const [noModelNudge, setNoModelNudge] = useState(0);
   // The menu shows once the list is read, even when the default is the only
   // model: it says which model answers.
   const [modelsLoaded, setModelsLoaded] = useState(false);
@@ -223,14 +228,18 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
     let cancelled = false;
     api
       .chatModels()
-      .then(({ models: available, default_label }) => {
+      .then(({ models: available, default_label, preferred: start, default_available }) => {
         if (cancelled) return;
         setModels(available);
+        setDefaultAvailable(default_available !== false);
         setModelsLoaded(true);
         if (default_label) setDefaultLabel(default_label);
+        // The menu starts on the person's own model, else the company's, else Handbook's.
+        const first = start && available.some((m) => m.id === start) ? start : "auto";
         const saved = localStorage.getItem("chat.model");
-        // Only restore a choice the backend still offers.
-        if (saved && available.some((m) => m.id === saved)) setModel(saved);
+        // A choice the person made and the backend still offers wins; else
+        // their own model, else the company's, else Handbook's.
+        setModel(saved && available.some((m) => m.id === saved) ? saved : first);
       })
       // A picker is an enhancement: if the catalog cannot be read, chat still
       // works on the default model. Never surface this as a chat error.
@@ -659,6 +668,12 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
   /** `mode` overrides the composer's, for "Try Deep analysis" under an answer. */
   async function ask(question: string, mode?: "deep") {
     if (!question || busy) return;
+    // Nothing can answer yet: a typed question or a starter clicked shows the
+    // "connect a model" card again instead of a question that fails.
+    if (noModel(me)) {
+      setNoModelNudge((n) => n + 1);
+      return;
+    }
     if (actMode && !mode) return draftAction(question);
     setInput("");
     setBusy(true);
@@ -1207,6 +1222,9 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
           )}
           <ReleaseChip admin={me.role === "admin"} />
         </div>
+        {noModel(me) ? (
+          <NoModelCard key={noModelNudge} me={me} nudge={noModelNudge > 0} />
+        ) : (
         <form onSubmit={handleSubmit} className={`chat-composer is-${mode}${extraEffort ? " is-extra" : ""}`} aria-label="Ask a question">
           <label className="sr-only" htmlFor="ask-input">
             Your question
@@ -1262,23 +1280,27 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
             disabled={busy}
             autoFocus
           />
-          {modelsLoaded && (
+          {modelsLoaded && (defaultAvailable || models.length > 0) && (
             <>
               <ModelPicker
                 value={model}
                 disabled={busy}
                 title={models.find((m) => m.id === model)?.note ?? `Answer with the default model (${defaultLabel})`}
                 badge={<UsageRing model={model} refresh={busy} />}
+                footer={{ href: "/account/model", label: models.some((m) => m.backend === "own") ? "Change your key" : "Add your own key" }}
                 options={[
-                  { value: "auto", label: modelName(defaultLabel), hint: "Default", group: "Handbook" },
-                  ...pickerModels.map((m) => ({
-                    value: m.id,
-                    // The company key's models keep their exact ID, as the provider lists it.
-                    label: m.backend === "custom" ? m.label : modelName(m.label),
-                    hint: chartMode && m.charts == null ? "May not support charts" : undefined,
-                    group: m.backend === "custom" ? "Company" : "Handbook",
-                  })),
-                  // One section per key: Handbook's, then the company's (a stable sort keeps the order within it).
+                  ...(defaultAvailable ? [{ value: "auto", label: modelName(defaultLabel), hint: "Default", group: "Handbook" }] : []),
+                  ...pickerModels.map((m) => {
+                    const group = m.backend === "own" ? "Your key" : m.backend === "custom" ? "Company" : "Handbook";
+                    return {
+                      value: m.id,
+                      // A key someone added keeps the exact model ID, as the provider lists it.
+                      label: group === "Handbook" ? modelName(m.label) : m.label,
+                      hint: chartMode && m.charts == null ? "May not support charts" : undefined,
+                      group,
+                    };
+                  }),
+                  // One section per key: Handbook's, the company's, then yours (a stable sort keeps the order within it).
                 ].sort((a, b) => MENU_GROUPS.indexOf(a.group) - MENU_GROUPS.indexOf(b.group))}
                 onChange={(next) => {
                   setModel(next);
@@ -1314,6 +1336,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
             )}
           </button>
         </form>
+        )}
         {actMode ? (
           <p className="muted chat-model-note" role="status">
             Agent mode drafts up to five actions per request and sends nothing until you approve each one. Drafts aren&rsquo;t saved

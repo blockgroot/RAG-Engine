@@ -1,5 +1,5 @@
 import { request, API_BASE_URL } from "./client";
-import type { LinkedIdentities, MagicLinkResponse, Me, Notification, PersonalMemory, SignInEmails, SignupResponse } from "./types";
+import type { LinkedIdentities, MagicLinkResponse, Me, ModelPreset, Notification, OwnLimits, OwnModel, PersonalMemory, SignInEmails, SignupResponse } from "./types";
 
 export const accountApi = {
   signup: (email: string, companyName: string) =>
@@ -106,6 +106,26 @@ export const accountApi = {
     }),
 
   clearMemory: () => request<{ deleted: number }>("/account/memory", { method: "DELETE" }),
+
+  getOwnModel: () =>
+    request<{ model: OwnModel | null; presets: ModelPreset[] }>("/account/llm-model"),
+  /** Saves every model the key lists. `type_ids` (nothing saved): the provider has no list. */
+  saveOwnModel: (preset: string, apiKey: string, limits: OwnLimits, models: string[] = []) =>
+    request<{ model: OwnModel | null; type_ids?: string }>("/account/llm-model", {
+      method: "PUT",
+      body: JSON.stringify({ preset, models, api_key: apiKey, ...limits }),
+    }),
+  setOwnModelUse: (useEverywhere: boolean) =>
+    request<{ model: OwnModel }>("/account/llm-model/use", {
+      method: "PUT",
+      body: JSON.stringify({ use_everywhere: useEverywhere }),
+    }),
+  saveOwnLimits: (limits: OwnLimits) =>
+    request<{ model: OwnModel }>("/account/llm-model/limits", {
+      method: "PUT",
+      body: JSON.stringify(limits),
+    }),
+  deleteOwnModel: () => request<void>("/account/llm-model", { method: "DELETE" }),
 
   /** Company-wide topics (admin), or one space's (its owner). */
 };
