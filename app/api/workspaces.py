@@ -61,11 +61,11 @@ from .connection_ops import (
     saved_drive_folders,
     list_linear_teams,
     note_live_success,
-    purge_provider_documents,
     raise_token_http,
     refresh_slack_channel_names,
     set_linear_teams,
-    slack_channels_changed,
+    purge_slack_channels,
+    slack_channels_dropped,
 )
 from .deps import SessionClaims, get_session, get_workspace_role, require_workspace_owner
 from .serialize import job_payload
@@ -524,11 +524,7 @@ def put_connection_config(
             raise_token_http(
                 exc, org_id=session.org_id, provider=conn.provider, workspace_id=workspace_id
             )
-        purged = 0
-        if swapped:
-            purged = purge_provider_documents(
-                session.org_id, conn.provider, workspace_id=workspace_id
-            )
+        purged = 0  # a dropped folder's files leave in the sync below
         # Naming the folder is the request to index it -- see admin's copy.
         sync_now(
             session.org_id, connection_id, provider=conn.provider,
@@ -562,7 +558,7 @@ def put_connection_config(
                 "in your organization (Company Sources or another space). "
                 "Each channel can only be connected in one place."
             )
-        swapped = slack_channels_changed(
+        dropped = slack_channels_dropped(
             session.org_id, conn.provider, config["channel_ids"], workspace_id=workspace_id
         )
         join_public_channels(token, config["channel_ids"], known=known)
@@ -572,11 +568,9 @@ def put_connection_config(
             exc, org_id=session.org_id, provider=conn.provider, workspace_id=workspace_id
         )
 
-    purged = 0
-    if swapped:
-        purged = purge_provider_documents(
-            session.org_id, conn.provider, workspace_id=workspace_id
-        )
+    purged = purge_slack_channels(
+        session.org_id, conn.provider, dropped, workspace_id=workspace_id
+    )
     # Naming the scope is the request to index it -- see admin.put_connection_config.
     sync_now(
         session.org_id, connection_id, provider=conn.provider,
@@ -586,7 +580,7 @@ def put_connection_config(
         "connection_id": connection_id,
         "provider": conn.provider,
         "config": config,
-        "channels_changed": swapped,
+        "channels_changed": bool(dropped),
         "documents_purged": purged,
     }
 

@@ -142,10 +142,12 @@ def test_list_documents_walks_every_picked_folder_once(monkeypatch):
         return FakeResponse({"files": children[parent]})
 
     monkeypatch.setattr("app.sources.google_drive.httpx.get", fake_get)
-    refs = GoogleDriveAdapter(token="tok", folder_id=["hr", "finance", "ops", "hr"]).list_documents()
+    adapter = GoogleDriveAdapter(token="tok", folder_id=["hr", "finance", "ops", "hr"])
+    refs = adapter.list_documents()
 
     assert sorted(r.external_id for r in refs) == ["doc-fin", "doc-hr", "doc-ops", "doc-shared"]
     assert sorted(walked) == ["finance", "hr", "ops"]  # ops picked AND nested: walked once
+    assert adapter.listing_complete is True
 
 
 # --- list_documents: nested subfolder recursion -----------------------------
@@ -394,6 +396,8 @@ def test_truncation_is_logged_never_silent(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         adapter.list_documents()
     assert any("truncated" in r.getMessage().lower() for r in caplog.records)
+    # A cut walk deletes nothing: a file it did not reach is not gone.
+    assert adapter.listing_complete is False
 
 
 def test_a_normal_folder_is_completely_unaffected_by_the_bounds(monkeypatch):

@@ -277,7 +277,7 @@ export function ConnectionCard({
       const result = workspaceId
         ? await api.setWorkspaceConnectionConfig(workspaceId, connection.id, keep)
         : await api.setConnectionConfig(connection.id, keep);
-      setFolderHint("Folder removed. Its files are gone from Handbook; the other folders are re-indexing.");
+      setFolderHint("Folder removed. Its files leave Handbook in the sync now running; the other folders stay indexed.");
       onConfigSaved?.({ ...connection, source_config: result.config });
     } catch (err) {
       setConfigError(err instanceof Error ? err.message : "Could not remove that folder.");
@@ -685,8 +685,8 @@ export function ConnectionCard({
               onNeedsReauth?.(false);
               const purged = meta?.documents_purged ?? 0;
               setFolderHint(
-                meta?.teams_changed && purged > 0
-                  ? `Teams updated · ${purged} issue${purged === 1 ? "" : "s"} from removed teams taken out. Indexing has been queued.`
+                meta?.teams_changed && purged === 0
+                  ? "Teams updated. Issues from removed teams leave Handbook in the sync now running; the rest stay indexed."
                   : "Teams saved. Indexing has been queued."
               );
               onConfigSaved?.({ ...connection, source_config: config });
@@ -719,7 +719,7 @@ export function ConnectionCard({
               setFolderHint(
                 meta?.channels_changed
                   ? purged > 0
-                    ? `Channels updated · ${purged} old thread${purged === 1 ? "" : "s"} removed. Run Update to index the new selection.`
+                    ? `Channels updated · ${purged} thread${purged === 1 ? "" : "s"} from removed channels taken out. Run Update to index the new selection.`
                     : "Channels updated. Run Update to index the new selection."
                   : "Channels saved."
               );

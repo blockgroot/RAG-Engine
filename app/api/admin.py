@@ -49,10 +49,10 @@ from .connection_ops import (
     saved_drive_folders,
     list_linear_teams,
     note_live_success,
-    purge_provider_documents,
     raise_token_http,
     set_linear_teams,
-    slack_channels_changed,
+    purge_slack_channels,
+    slack_channels_dropped,
 )
 from .deps import SessionClaims, require_admin
 from .validation import MAX_EMAIL_CHARS, bounded
@@ -310,12 +310,9 @@ def put_connection_config(
         except (ConfigurationError, SourceError, OAuthReauthRequiredError) as exc:
             raise_token_http(exc, org_id=session.org_id, provider=conn.provider)
 
+        # A dropped folder's files leave in the sync queued below (no purge, so
+        # the kept folders are not re-embedded); see `drive_folders_dropped`.
         purged = 0
-        if swapped:
-            # Drop the old folders' corpus immediately so Ask cannot keep citing it.
-            # ponytail: purges every folder's files and re-syncs the kept ones; purge
-            # only the dropped folder's files if re-embedding gets costly.
-            purged = purge_provider_documents(session.org_id, conn.provider)
 
         # Naming the folder is the request to index it: sync now, not on the next tick.
         sync_now(session.org_id, connection_id, provider=conn.provider)
@@ -347,18 +344,15 @@ def put_connection_config(
                 "One or more of these channels is already connected in a "
                 "space. Each channel can only be connected in one place."
             )
-        swapped = slack_channels_changed(session.org_id, conn.provider, config["channel_ids"])
+        dropped = slack_channels_dropped(session.org_id, conn.provider, config["channel_ids"])
         join_public_channels(token, config["channel_ids"], known=known)
         set_connection_config(session.org_id, conn.provider, config)
         note_live_success(session.org_id, conn.provider)
     except (ConfigurationError, SourceError, OAuthReauthRequiredError) as exc:
         raise_token_http(exc, org_id=session.org_id, provider=conn.provider)
 
-    purged = 0
-    if swapped:
-        # A dropped channel's corpus must not keep being cited (mirrors the
-        # Drive folder-swap purge); a pure addition needs no purge.
-        purged = purge_provider_documents(session.org_id, conn.provider)
+    # Only the dropped channels' threads go, now; the kept ones stay indexed.
+    purged = purge_slack_channels(session.org_id, conn.provider, dropped)
 
     sync_now(session.org_id, connection_id, provider=conn.provider)
 
@@ -366,7 +360,7 @@ def put_connection_config(
         "connection_id": connection_id,
         "provider": conn.provider,
         "config": config,
-        "channels_changed": swapped,
+        "channels_changed": bool(dropped),
         "documents_purged": purged,
     }
 

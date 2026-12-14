@@ -343,6 +343,9 @@ class GoogleDriveAdapter(SourceAdapter):
             raise SourceError(f"Google Drive files.list failed: {exc}", cause=exc) from exc
         return response.json()
 
+    #: ``False`` after a walk cut at its bounds: the pipeline deletes nothing from it.
+    listing_complete: bool = True
+
     def _walk_folder(self, root_folder_ids: list[str]) -> list[dict]:
         """Breadth-first walk of the picked folder trees, within configured bounds
         shared by all of them. A file in two picked folders (or a picked folder
@@ -396,6 +399,7 @@ class GoogleDriveAdapter(SourceAdapter):
                 truncated,
             )
 
+        self.listing_complete = truncated is None
         return docs[: self._max_documents]
 
     def _export_markdown(self, file_id: str) -> str:

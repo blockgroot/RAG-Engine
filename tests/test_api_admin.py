@@ -352,7 +352,7 @@ def test_put_google_config_overwrites_existing_folder(client, admin_org, monkeyp
 
 @requires_db
 def test_put_google_config_adds_and_drops_folders(client, admin_org, monkeypatch):
-    """Several folders: adding one keeps what is indexed; dropping one purges."""
+    """Several folders: adding one is not a change; dropping one purges nothing (the sync removes its files)."""
     org_id, cookies = admin_org
     connection_id = _save_google(org_id)
     names = {"folder-hr-01": "HR", "folder-fin-01": "Finance"}
@@ -372,9 +372,7 @@ def test_put_google_config_adds_and_drops_folders(client, admin_org, monkeypatch
             return R({"id": fid, "name": names[fid], "mimeType": "application/vnd.google-apps.folder"})
         return R({"files": []})  # the sharing check of a new folder
 
-    purged = []
     monkeypatch.setattr("app.sources.google_drive_utils.httpx.get", fake_get)
-    monkeypatch.setattr("app.api.admin.purge_provider_documents", lambda *a, **k: purged.append(a) or 3)
     put = lambda folders: client.put(f"/admin/connections/{connection_id}/config",  # noqa: E731
                                       json={"folder_urls": folders}, cookies=cookies)
 
@@ -383,9 +381,9 @@ def test_put_google_config_adds_and_drops_folders(client, admin_org, monkeypatch
     both = put(["folder-hr-01", "https://drive.google.com/drive/folders/folder-fin-01"]).json()
     assert [f["name"] for f in both["config"]["folders"]] == ["HR", "Finance"]
     assert both["config"]["folder_id"] == "folder-hr-01" and both["config"]["folder_name"] == "HR, Finance"
-    assert both["folder_changed"] is False and purged == []  # adding is not a change
+    assert both["folder_changed"] is False  # adding is not a change
     dropped = put(["folder-fin-01"]).json()
-    assert dropped["folder_changed"] is True and dropped["documents_purged"] == 3
+    assert dropped["folder_changed"] is True and dropped["documents_purged"] == 0
     assert dropped["config"]["folder_id"] == "folder-fin-01"
 
     assert put([]).status_code == 400
