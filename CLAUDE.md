@@ -179,10 +179,13 @@ GitHub; employees get answers from *their* data.
   read, never stored; "Still current" hides it `SNOOZE_DAYS` (`organise_still_current`);
   Trash only on the same per-file Yes.
   The OWNER decides first (`organise/owners.py`): an item (copies, an old version, a
-  possibly outdated file; never a conflict) whose files ALL have one owner (Drive `owners`,
+  possibly outdated file, a conflict) whose files ALL have one owner (Drive `owners`,
   Notion's creator, from `source_meta`) who is a member of that scope is asked of them
   (`organise_asks`, refreshed weekly; one digest email per owner, a count, never titles);
-  owners who differ, no owner (a shared drive), or one who left is the reviewer's. The
+  owners who differ, no owner (a shared drive), or one who left is the reviewer's. A
+  conflict between two owners' files tells EACH about their own file and lines only, and
+  who to talk to (`owners._notices`): the other file's title, text, id and link are never
+  sent; neither may dismiss or trash it alone (the reviewer decides, also after 14 days). The
   owner acts at `/organise/mine` with the same checks, on files whose ask names them (the
   scope comes from the ask, never the request). After `ESCALATE_DAYS` the reviewer's bell
   counts it too; the reviewer may act at any time. "Remove from Handbook only" forgets a

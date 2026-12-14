@@ -145,9 +145,10 @@ def open_group_count(org_id: str, workspace_id: str | None) -> int:
         others, _ = _open_pairs(conn, org_id, workspace_id, ("conflict", "outdated"))
         lone = (stale._rows(conn, org_id, workspace_id, Viewer.unrestricted(), limit=stale.MAX_STALE)
                 if switch(org_id, workspace_id)["enabled"] else [])
+    others = _not_replaced(org_id, others)
     items = (_union([(a, b) for a, b, _ in pairs])
-             + [{a, b} for a, b, _ in _not_replaced(org_id, others)] + [{r[0]} for r in lone])
-    return len(owners.admin_items(org_id, items))
+             + [{a, b} for a, b, v in others if v == "outdated"] + [{r[0]} for r in lone])
+    return owners.admin_items(org_id, items, [{a, b} for a, b, v in others if v == "conflict"])
 
 
 def documents(conn, org_id: str, ids: list[str], viewer: Viewer) -> dict[str, dict]:
@@ -225,7 +226,7 @@ def findings(org_id: str, workspace_id: str | None, viewer: Viewer, only: set[st
     """
     with get_connection(org_id=org_id) as conn:
         pairs, more = _open_pairs(conn, org_id, workspace_id,
-                                  ("outdated",) if only is not None else ("conflict", "outdated"), only)
+                                  ("conflict", "outdated"), only)
     pairs = _not_replaced(org_id, pairs)
     with get_connection(org_id=org_id) as conn:
         docs = documents(conn, org_id, sorted({x for a, b, _ in pairs for x in (a, b)}), viewer)

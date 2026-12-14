@@ -23,7 +23,7 @@ export default function MyCleanupPage() {
         <PageHeader
           eyebrow="Your files"
           title="Cleanup"
-          description="Copies, old versions and files nobody uses, among files you own in Google Drive and Notion. You know them best, so you decide."
+          description="Copies, conflicting figures, old versions and files nobody uses, among files you own in Google Drive and Notion. You know them best, so you decide."
         />
         <Cleanup mine />
       </main>
