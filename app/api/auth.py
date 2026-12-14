@@ -505,8 +505,7 @@ def callback(
     if cleanup and provider.lower() == cleanup[0]:
         # Cleanup's own sign-in (move to Trash as the reviewer), routed the same way.
         tool, finish = cleanup
-        workspace_id = peek_state_workspace(state, provider=organise_remove.SIGN_IN[tool])
-        page = f"/workspaces/{workspace_id}/organise" if workspace_id else "/admin/organise"
+        page = organise_remove.back_page(state, tool)
         try:
             finish(code, state)
         except (OAuthError, ConfigurationError) as exc:

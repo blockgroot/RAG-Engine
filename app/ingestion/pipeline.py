@@ -202,6 +202,21 @@ def _list_documents_with_first_sync_retry(
     return refs
 
 
+def _without_removed(org_id: str, provider: str, workspace_id: str | None,
+                     refs: list[SourceRef]) -> list[SourceRef]:
+    """Drop files a Cleanup reviewer removed from Handbook only (they stay in
+    their tool, e.g. a Drive file only its owner can trash): listed again, they
+    would come straight back. A failed read keeps every ref (never a missed sync)."""
+    try:
+        from ..organise.owners import removed_ids
+
+        skip = removed_ids(org_id, provider, workspace_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not read Cleanup's removed files for org %s", org_id, exc_info=True)
+        return refs
+    return [r for r in refs if r.external_id not in skip] if skip else refs
+
+
 def detect_source_changes(
     adapter: SourceAdapter,
     org_id: str,
@@ -221,7 +236,8 @@ def detect_source_changes(
         d.external_id: d
         for d in store.list_source_documents(org_id, provider, workspace_id=workspace_id)
     }
-    refs = _list_documents_with_first_sync_retry(adapter, is_first_sync=not stored)
+    refs = _without_removed(org_id, provider, workspace_id,
+                            _list_documents_with_first_sync_retry(adapter, is_first_sync=not stored))
 
     new_n = updated_n = unchanged_n = 0
     live_ids: set[str] = set()
@@ -660,11 +676,11 @@ def ingest_source(
         d.external_id: d
         for d in store.list_source_documents(org_id, provider, workspace_id=workspace_id)
     }
-    refs = _list_documents_with_first_sync_retry(
+    refs = _without_removed(org_id, provider, workspace_id, _list_documents_with_first_sync_retry(
         adapter,
         is_first_sync=not stored,
         retry_delays=_FIRST_SYNC_INGEST_RETRY_DELAYS,
-    )
+    ))
 
     if incremental:
         to_add, to_update, removed_ids, unchanged = _plan_refs(refs, stored)

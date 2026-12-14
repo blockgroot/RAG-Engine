@@ -23,6 +23,12 @@
  * answers for 90 days (`organise/stale.py`): "Still current" hides it for a
  * year; Move to Trash asks first, like the rest.
  *
+ * Owner first (`organise/owners.py`): an item whose files all have one owner who
+ * is a member waits on that owner, who sees it at /cleanup (`mine`) with the same
+ * buttons; the reviewer sees "Waiting on …", and after 14 days it is theirs too.
+ * A file Handbook can't trash (only its owner can) may be removed from Handbook
+ * only: it stays in its tool, sync skips it, and Kept can undo it.
+ *
  * Laid out like Suggestions: tabs (copies, conflicts, old versions, possibly outdated, kept). A group's copies
  * sit side by side as choices, each with its own wording where they differ, so
  * comparing and picking are one step.
@@ -31,8 +37,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import {
-  ApiError, api, type ConflictPair, type DecidedGroup, type DuplicateDocument,
-  type DuplicateGroup, type OrganisePage, type OutdatedPair,
+  ApiError, MINE, api, type ConflictPair, type DecidedGroup, type DuplicateDocument,
+  type DuplicateGroup, type OrganisePage, type OutdatedPair, type Waiting,
 } from "@/lib/api/index";
 
 type Tab = "review" | "conflicts" | "outdated" | "stale" | "kept";
@@ -68,7 +74,14 @@ function Marked({ text, other }: { text: string; other: string }) {
   );
 }
 
-export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
+/** The owner's page has no switch, conflicts, kept list or hidden count. */
+const MINE_DEFAULTS = {
+  enabled: true, company_enabled: true, decided: [], conflicts: [], hidden: 0, more: false, removed: [],
+};
+
+export function Cleanup({ workspaceId, mine = false }: { workspaceId?: string | null; mine?: boolean }) {
+  const scope = mine ? MINE : workspaceId;
+  const load = async () => ({ ...MINE_DEFAULTS, ...(await api.organise(scope)) }) as OrganisePage;
   const [page, setPage] = useState<OrganisePage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -78,8 +91,9 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
   const [said, setSaid] = useState<string | null>(null);
 
   useEffect(() => {
-    api.organise(workspaceId).then(setPage).catch(() => setError("Could not load this page."));
-  }, [workspaceId]);
+    load().then(setPage).catch(() => setError("Could not load this page."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope]);
 
   // Back from Google's sign-in (a full-page trip): say how it went, once.
   useEffect(() => {
@@ -99,7 +113,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
     setError(null);
     try {
       await work();
-      setPage(await api.organise(workspaceId));
+      setPage(await load());
     } catch (err) {
       setError(err instanceof ApiError ? err.message : failed);
     } finally {
@@ -119,7 +133,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
     const failed: string[] = [];
     for (const d of docs) {
       try {
-        await api.removeDocument(d.id, workspaceId);
+        await api.removeDocument(d.id, scope);
         moved.push(d.title);
       } catch (err) {
         failed.push(`${d.title}: ${err instanceof ApiError ? err.message : "not moved"}`);
@@ -128,7 +142,27 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
     setAsk(null);
     setSaid(moved.length ? `Moved to Trash: ${moved.join(", ")}. Restore from the tool's Trash within 30 days if needed.` : null);
     setError(failed.length ? `Not moved — ${failed.join("; ")}` : null);
-    try { setPage(await api.organise(workspaceId)); } catch { /* the next load shows it */ }
+    try { setPage(await load()); } catch { /* the next load shows it */ }
+    setBusy(null);
+  }
+
+  async function forget(docs: DuplicateDocument[]) {
+    setBusy("trash");
+    setError(null);
+    const done: string[] = [];
+    const failed: string[] = [];
+    for (const d of docs) {
+      try {
+        await api.removeFromHandbook(d.id, scope);
+        done.push(d.title);
+      } catch (err) {
+        failed.push(`${d.title}: ${err instanceof ApiError ? err.message : "not removed"}`);
+      }
+    }
+    setAsk(null);
+    setSaid(done.length ? `Removed from Handbook: ${done.join(", ")}. ${done.length === 1 ? "It stays" : "They stay"} in the tool; undo under Kept.` : null);
+    setError(failed.length ? `Not removed — ${failed.join("; ")}` : null);
+    try { setPage(await load()); } catch { /* the next load shows it */ }
     setBusy(null);
   }
 
@@ -140,10 +174,11 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
 
   const counts: Record<Tab, number> = {
     review: page.groups.length, conflicts: page.conflicts.length, outdated: page.outdated.length, stale: page.stale.length,
-    kept: page.decided.length,
+    kept: page.decided.length + page.removed.length,
   };
   const shown: Tab = tab ?? (["review", "conflicts", "outdated", "stale", "kept"] as Tab[]).find((t) => counts[t]) ?? "review";
-  const TABS: [Tab, string][] = [["review", "Copies"], ["conflicts", "Conflicts"], ["outdated", "Old versions"], ["stale", "Possibly outdated"], ["kept", "Kept"]];
+  const TABS = ([["review", "Copies"], ["conflicts", "Conflicts"], ["outdated", "Old versions"], ["stale", "Possibly outdated"], ["kept", "Kept"]] as [Tab, string][])
+    .filter(([t]) => !mine || (t !== "conflicts" && t !== "kept"));
   const finding = shown !== "kept";
 
   return (
@@ -156,7 +191,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
             </button>
           ))}
         </div>
-        <label className="rv-switch">
+        {!mine && <label className="rv-switch">
           <span>
             {blockedByCompany ? "Turned off by your admin" : page.enabled ? "Checked weekly" : "Weekly check off"}
           </span>
@@ -171,7 +206,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
             />
             <span aria-hidden />
           </span>
-        </label>
+        </label>}
       </div>
 
       {error && <p className="act-card-error" role="alert">{error}</p>}
@@ -180,9 +215,10 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
         <TrashAsk
           ask={ask}
           connected={page.connected}
-          connectUrl={(tool) => api.organiseConnectUrl(tool, workspaceId)}
+          connectUrl={(tool) => api.organiseConnectUrl(tool, scope)}
           busy={busy === "trash"}
           onYes={(docs) => trash(docs)}
+          onHandbookOnly={mine ? undefined : (docs) => forget(docs)}
           onNo={() => setAsk(null)}
         />
       )}
@@ -194,7 +230,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
         </div>
       ) : finding && counts[shown] === 0 ? (
         <div className="rv-empty">
-          <b>{{ review: "No copies", conflicts: "No conflicting figures", outdated: "No old versions", stale: "Nothing possibly outdated", kept: "" }[shown]}</b>
+          <b>{mine ? "Nothing of yours to tidy up" : { review: "No copies", conflicts: "No conflicting figures", outdated: "No old versions", stale: "Nothing possibly outdated", kept: "" }[shown]}</b>
           <p>Handbook checks again within a week.</p>
         </div>
       ) : null}
@@ -207,7 +243,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
               pair={c}
               index={i}
               busy={busy === c.id}
-              onDismiss={() => run(c.id, () => api.dismissDuplicates(c.documents.map((d) => d.id), workspaceId), "Could not save that.")}
+              onDismiss={() => run(c.id, () => api.dismissDuplicates(c.documents.map((d) => d.id), scope), "Could not save that.")}
               onRemove={(d) => { setSaid(null); setAsk({ lead: `Remove ${d.title}? ${c.documents.find((x) => x.id !== d.id)?.title} stays.`, docs: [d] }); }}
             />
           ))}
@@ -222,9 +258,9 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
               pair={o}
               index={i}
               busy={busy === o.id}
-              onMark={() => decideThenAsk(o.id, () => api.keepDuplicate(o.documents.map((d) => d.id), o.documents[1].id, workspaceId),
+              onMark={() => decideThenAsk(o.id, () => api.keepDuplicate(o.documents.map((d) => d.id), o.documents[1].id, scope),
                 { lead: `Marked outdated: answers now use ${o.documents[1].title}.`, docs: [o.documents[0]] })}
-              onDismiss={() => run(o.id, () => api.dismissDuplicates(o.documents.map((d) => d.id), workspaceId), "Could not save that.")}
+              onDismiss={() => run(o.id, () => api.dismissDuplicates(o.documents.map((d) => d.id), scope), "Could not save that.")}
             />
           ))}
         </ol>
@@ -242,7 +278,7 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
                 key={d.id}
                 doc={d}
                 busy={busy === d.id}
-                onKeep={() => run(d.id, () => api.stillCurrent(d.id, workspaceId), "Could not save that.")}
+                onKeep={() => run(d.id, () => api.stillCurrent(d.id, scope), "Could not save that.")}
                 onRemove={() => { setSaid(null); setAsk({ lead: `${d.title} looks outdated.`, docs: [d] }); }}
               />
             ))}
@@ -260,9 +296,9 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
               selected={choice[g.id] ?? g.documents[0].id}
               onSelect={(id) => setChoice((c) => ({ ...c, [g.id]: id }))}
               busy={busy === g.id}
-              onKeep={(id) => decideThenAsk(g.id, () => api.keepDuplicate(g.documents.map((d) => d.id), id, workspaceId),
+              onKeep={(id) => decideThenAsk(g.id, () => api.keepDuplicate(g.documents.map((d) => d.id), id, scope),
                 { lead: `Kept ${g.documents.find((d) => d.id === id)?.title}: answers now use it.`, docs: g.documents.filter((d) => d.id !== id) })}
-              onDismiss={() => run(g.id, () => api.dismissDuplicates(g.documents.map((d) => d.id), workspaceId), "Could not save that.")}
+              onDismiss={() => run(g.id, () => api.dismissDuplicates(g.documents.map((d) => d.id), scope), "Could not save that.")}
             />
           ))}
         </ol>
@@ -275,12 +311,31 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
         </p>
       )}
 
-      {shown === "kept" && (page.decided.length === 0 ? (
+      {shown === "kept" && page.removed.length > 0 && (
+        <ul className="rv-rows">
+          {page.removed.map((r) => (
+            <li key={`${r.provider}:${r.external_id}`} className="rv-kept">
+              <div className="rv-kept-head">
+                <ToolLogo provider={r.provider} />
+                <span className="rv-row-main">
+                  <b>{r.title ?? "Untitled"}</b>
+                  <small>Removed from Handbook {when(r.removed_at)} · still in {TOOL[r.provider] ?? r.provider}</small>
+                </span>
+                <button type="button" className="rv-link" disabled={busy === r.external_id}
+                  onClick={() => run(r.external_id, () => api.restoreRemoved(r.provider, r.external_id, scope), "Could not undo that.")}>
+                  {busy === r.external_id ? "Saving…" : "Undo"}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {shown === "kept" && (page.decided.length === 0 ? (page.removed.length > 0 ? null : (
         <div className="rv-empty">
           <b>Nothing kept in the last 30 days</b>
           <p>When you keep one copy or mark an old version, it appears here. Any copy still in Google Drive or Notion can be moved to Trash from here.</p>
         </div>
-      ) : (
+      )) : (
           <ul className="rv-rows">
             {page.decided.map((g) => (
               <DecidedItem key={g.id} group={g}
@@ -289,6 +344,18 @@ export function Cleanup({ workspaceId }: { workspaceId?: string | null }) {
           </ul>
       ))}
     </section>
+  );
+}
+
+/** An item its owner decides first: who, since when, and whether it's now the reviewer's too. */
+function WaitingNote({ w }: { w?: Waiting | null }) {
+  if (!w) return null;
+  return (
+    <p className="rv-aside">
+      {w.escalated
+        ? `Its owner, ${w.owner}, hasn't decided in 14 days. You can decide now.`
+        : `Waiting on its owner, ${w.owner}, since ${when(w.since)}. You're asked if they don't decide in 14 days.`}
+    </p>
   );
 }
 
@@ -333,6 +400,7 @@ function GroupItem({
         {differ && <span className="rv-flag">Wording differs</span>}
       </div>
       {differ && <p className="rv-sub">The highlighted words differ. Check which is right before you keep one.</p>}
+      <WaitingNote w={group.waiting} />
 
       <fieldset className="rv-choices" disabled={busy}>
         <legend className="rv-sr">Copy to keep</legend>
@@ -487,6 +555,7 @@ function OutdatedItem({ pair, index, busy, onMark, onDismiss }: {
         {pair.changes.length > 0 && "The highlighted words changed. "}
         Marked outdated, answers use {newer.title} instead. You&rsquo;ll be asked whether to move the old file to Trash.
       </p>
+      <WaitingNote w={pair.waiting} />
       <div className="rv-choices">
         <Side doc={old} label="Older" lines={pair.changes.map(([o, n]) => ({ text: o, other: n }))} />
         <Side doc={newer} label="Newer" lines={pair.changes.map(([o, n]) => ({ text: n, other: o }))} />
@@ -529,6 +598,7 @@ function StaleItem({ doc, busy, onKeep, onRemove }: {
           <button type="button" className="rv-link rv-trash" disabled={busy} onClick={onRemove}>Move to Trash</button>
         )}
       </div>
+      <WaitingNote w={doc.waiting} />
     </li>
   );
 }
@@ -541,9 +611,11 @@ type Ask = { lead: string; docs: DuplicateDocument[] };
 /** The question after a decision: move these to Trash? Only "Yes" removes, one
  * file at a time, as the reviewer; a file in a tool Handbook can't trash is
  * named for them to remove there. */
-function TrashAsk({ ask, connected: signedIn, connectUrl, busy, onYes, onNo }: {
+function TrashAsk({ ask, connected: signedIn, connectUrl, busy, onYes, onNo, onHandbookOnly }: {
   ask: Ask; connected: Record<string, boolean>; connectUrl: (tool: string) => string; busy: boolean;
   onYes: (docs: DuplicateDocument[]) => void; onNo: () => void;
+  /** The reviewer (not an owner): forget them in Handbook, leaving them in the tool. */
+  onHandbookOnly?: (docs: DuplicateDocument[]) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   // Asked about the card just decided, which may be far down: bring the question into view.
@@ -582,6 +654,12 @@ function TrashAsk({ ask, connected: signedIn, connectUrl, busy, onYes, onNo }: {
         <button type="button" className="rv-link" disabled={busy} onClick={onNo}>
           {can.length ? `No, keep ${one ? "it" : "them"}` : "Close"}
         </button>
+        {onHandbookOnly && can.length > 0 && (
+          <button type="button" className="rv-link" disabled={busy} onClick={() => onHandbookOnly(can)}
+            title="Handbook stops using it now; it stays in the tool for its owner to remove">
+            Remove from Handbook only
+          </button>
+        )}
         {can.length > 0 && (connected ? (
           <button type="button" className="button button-sm button-danger" disabled={busy} onClick={() => onYes(can)}>
             {busy ? "Moving…" : "Yes, move to Trash"}

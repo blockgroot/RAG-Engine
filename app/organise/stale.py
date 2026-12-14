@@ -88,16 +88,6 @@ def is_stale(conn, org_id: str, workspace_id: str | None, doc_id: str, viewer: V
     return bool(_rows(conn, org_id, workspace_id, viewer, only=doc_id, limit=1))
 
 
-def count(org_id: str, workspace_id: str | None) -> int:
-    """For the bell (a number, never a title); 0 while Cleanup is off here."""
-    from .review import switch
-
-    if not switch(org_id, workspace_id)["enabled"]:
-        return 0
-    with get_connection() as conn:
-        return len(_rows(conn, org_id, workspace_id, Viewer.unrestricted(), limit=MAX_STALE))
-
-
 class NotStale(Exception):
     """Not a document listed here for this viewer (one answer for "not yours" and "not there")."""
 

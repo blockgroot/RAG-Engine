@@ -162,6 +162,36 @@ CREATE TABLE IF NOT EXISTS organise_still_current (
     decided_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (org_id, document_id)
 );
+-- Cleanup asks a document's OWNER first (app/organise/owners.py): one row per
+-- document waiting on its owner, refreshed by the weekly run. `asked_at` starts
+-- the 14 days before the admin is told too; `emailed_at` is the weekly digest.
+-- Rows go with the document, the space, or the owner (a member who left: the
+-- admin decides).
+CREATE TABLE IF NOT EXISTS organise_asks (
+    org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    document_id  UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+    owner_id     UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    asked_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    emailed_at   TIMESTAMPTZ,
+    PRIMARY KEY (org_id, document_id)
+);
+CREATE INDEX IF NOT EXISTS idx_organise_asks_owner ON organise_asks (org_id, owner_id);
+-- A file the reviewer removed from Handbook only (it stays in its tool, e.g. a
+-- Drive file only its owner can trash). Sync skips it until the row goes.
+CREATE TABLE IF NOT EXISTS organise_removed (
+    org_id       UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    workspace_id UUID REFERENCES workspaces (id) ON DELETE CASCADE,
+    provider     TEXT NOT NULL,
+    external_id  TEXT NOT NULL,
+    title        TEXT,
+    removed_by   UUID REFERENCES users (id) ON DELETE SET NULL,
+    removed_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_organise_removed_orgwide
+    ON organise_removed (org_id, provider, external_id) WHERE workspace_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_organise_removed_workspace
+    ON organise_removed (org_id, workspace_id, provider, external_id) WHERE workspace_id IS NOT NULL;
 
 -- Chunks of a document with their embedding. org_id is denormalized for the
 -- tenant filter. One partition per organization (end of this file), so a
