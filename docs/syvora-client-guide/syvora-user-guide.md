@@ -48,9 +48,7 @@ Use the same email as your Slack account, or the Slack bot won't know you.
 
 ## 4. Ask
 
-Ask as you would a colleague. Follow-ups work. Name a tool to search only there ("in Slack, …"). Sources show under the answer; open them when it matters.
-
-Rate answers with thumbs up or down. Unanswered topics reach the admins (without your name).
+Ask as you would a colleague; follow-ups work. Name a tool to search only there ("in Slack, …"). Sources show under the answer. Rate answers with thumbs up or down.
 
 | You see | Do this |
 | --- | --- |
