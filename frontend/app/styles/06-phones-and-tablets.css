@@ -830,9 +830,6 @@
 .mcp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .mcp-head > div { min-width: 0; flex: 1 1 16rem; }
 .mcp-head p { margin-top: 0.2rem; font-size: 0.85rem; }
-.mcp-add { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--border);
-  border-radius: 12px; background: var(--surface); }
-.mcp-add .input { flex: 1 1 12rem; min-width: 0; }
 .mcp-list, .mcp-tools, .mcp-presets { list-style: none; margin: 0; padding: 0; }
 .mcp-list { display: grid; gap: 0.5rem; }
 .mcp-row { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-elevated); }

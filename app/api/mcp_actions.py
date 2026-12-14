@@ -84,10 +84,9 @@ def admin_mcp(session: SessionClaims = Depends(require_admin)):
 
 
 class AddServer(BaseModel):
-    #: One of the connectors' presets, or a name and address for any other server.
-    preset: str | None = Field(default=None, max_length=40)
-    name: str | None = Field(default=None, min_length=1, max_length=60)
-    url: str | None = Field(default=None, min_length=8, max_length=500)
+    #: One of the connectors' presets. There is no server by address: every server
+    #: is a connector's, so its account and target checks always apply.
+    preset: str = Field(min_length=1, max_length=40)
 
 
 @router.post("/admin/mcp")
@@ -102,12 +101,10 @@ def admin_add_mcp(body: AddServer, session: SessionClaims = Depends(require_admi
             raise HTTPException(status_code=409, detail="That server is already added.")
         return made[0]
     settings = ActionsSettings.from_env()
-    preset = PRESETS.get(body.preset or "")
-    if body.preset and preset is None:
+    preset = PRESETS.get(body.preset)
+    if preset is None:
         raise HTTPException(status_code=404, detail="No such connector.")
-    if preset is None and not (body.name and body.url):
-        raise HTTPException(status_code=400, detail="Pick a connector, or give a name and an address.")
-    name, url = (preset.name, preset.url) if preset else (body.name.strip(), body.url.strip())
+    name, url = preset.name, preset.url
     if any(s.url.rstrip("/") == url.rstrip("/") for s in mcp_store.list_servers(session.org_id)):
         raise HTTPException(status_code=409, detail="That server is already added.")
     try:

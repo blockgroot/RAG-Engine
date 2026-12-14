@@ -218,7 +218,7 @@ Linear has no app template.
 
 Agent mode lets people ask Handbook to do things in a tool, such as post a Slack message or create a GitHub issue. Each action is shown on a card and runs only when they approve it.
 
-Every tool in Agent mode is that vendor's own MCP server. Handbook runs none of its own.
+Every tool in Agent mode is that vendor's own MCP server. Handbook runs none of its own. Only these five can be added: there is no option to add another MCP server by its address.
 
 - **Slack:** Slack's server (`mcp.slack.com`), signed in through your Slack app (MCP on, see above), with each person's own Slack account. A post always goes out as that person, never the bot.
 - **Google:** Google's Drive, Docs and Sheets servers, shown as one **Google Workspace** tile with one sign-in, through your Google client (the three MCP APIs enabled, see above). Handbook writes cells as plain values: a formula is refused. It shares a file only with someone in your company, never by public link or to a Chat space.
@@ -228,18 +228,6 @@ Every tool in Agent mode is that vendor's own MCP server. Handbook runs none of 
 These tools take ids, not names. So that people can say "the Sheet *Q4 plan*" or "#general", also turn on the tools that find things (for Google, **search_files**; for Slack, its search and list tools) as **Read**.
 
 Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first, then tool by tool. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. In Slack, `agent …` works once the company switch is on; asking in plain words needs the **DMs** or **channels** switch on the same page.
-
-### Add another MCP server
-
-Any tool with a remote MCP server can be added. It must:
-- be at a public `https://` address (Streamable HTTP);
-- either need no sign-in, or support MCP's standard sign-in: dynamic client registration and PKCE. Otherwise Handbook says *"The server doesn't let apps register themselves"*.
-
-Steps:
-1. **Actions → + Custom server**: a **Name** (for example `Asana`) and the **MCP server address** → **Add**.
-2. If the server needs sign-in, its tools are listed once you sign in yourself: **Account → Agent → Your sign-ins → Sign in**, then **Refresh tools** on **Actions**.
-3. Turn on each tool. All start off. A tool can run as **Read** (no card) only if the server marks it read-only; otherwise it is a **Write** with a card.
-4. Each person signs in with their **own** account under **Account → Agent** the first time. Handbook registers itself with the server, so you create no app and enter no key; sign-ins return to `https://<domain>/api/act/mcp/callback`.
 
 A tool whose definition changes is turned off until you turn it on again. **Remove** forgets everyone's sign-in to it.
 
