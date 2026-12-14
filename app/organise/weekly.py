@@ -113,18 +113,27 @@ def run_org(org_id: str) -> dict[str, int]:
                 "AND workspace_id = ANY(%s::uuid[])",
                 (org_id, list(off)),
             )
+            conn.execute("DELETE FROM organise_asks WHERE org_id = %s AND workspace_id = ANY(%s::uuid[])",
+                         (org_id, list(off)))
     with get_connection(org_id=org_id) as conn:
         scope_ids = [ws for ws in detect.scopes(conn, org_id) if ws not in off]
-    found = stopped = 0
+    from . import owners
+
+    found = stopped = asked = 0
     for ws in scope_ids:
         with get_connection(org_id=org_id) as conn:
             pairs, _, truncated = detect.find_pairs(conn, org_id, ws)
             found += save_scope(conn, org_id, ws, pairs, truncated)
             stopped += truncated
+        # Owners first (owners.py): who owns each flagged file, then one ask each.
+        owners.backfill(org_id, ws)
+        with get_connection(org_id=org_id) as conn:
+            asked += owners.refresh(conn, org_id, ws)
+    owners.send_digests(org_id)
     if stopped:
         logger.warning("Organise: org %s stopped early in %d scope(s) at %d documents",
                        org_id, stopped, detect.MAX_DOCS)
-    return {"scopes": len(scope_ids), "pairs": found, "stopped_early": stopped}
+    return {"scopes": len(scope_ids), "pairs": found, "stopped_early": stopped, "asked": asked}
 
 
 def run_due() -> int:

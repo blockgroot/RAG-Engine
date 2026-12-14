@@ -1,5 +1,6 @@
 export { ApiError, API_BASE_URL } from "./client";
 export * from "./types";
+export { MINE } from "./admin";
 import { accountApi } from "./account";
 import { askFriendApi } from "./askFriend";
 import { adminApi } from "./admin";

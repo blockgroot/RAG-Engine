@@ -774,7 +774,12 @@ export type DuplicateDocument = {
   uri: string | null;
   last_modified: string | null;
   last_editor: string | null;
+  /** Possibly outdated only: waiting on the file's owner first (null: the reviewer's). */
+  waiting?: Waiting | null;
 };
+
+/** Cleanup asks a file's owner first; after 14 days (`escalated`) the admin is told too. */
+export type Waiting = { owner: string; since: string; escalated: boolean };
 
 /** Copies of one document: `duplicate` (each holds the other) or `contained`
  * (one is part of the other). `changed` pairs sentences that differ slightly. */
@@ -783,6 +788,7 @@ export type DuplicateGroup = {
   /** Most recently edited first. */
   documents: DuplicateDocument[];
   pairs: { a: string; b: string; verdict: "duplicate" | "contained"; changed: [string, string][] }[];
+  waiting?: Waiting | null;
 };
 
 /** A group a copy was kept in (last 30 days): the others, each still in its tool until moved to Trash. */
@@ -810,6 +816,17 @@ export type OutdatedPair = {
   documents: DuplicateDocument[];
   /** Sentences that changed, [as in the older, as in the newer]; may be empty. */
   changes: [string, string][];
+  waiting?: Waiting | null;
+};
+
+export type RemovedFile = { provider: string; external_id: string; title: string | null; removed_at: string };
+
+/** A file owner's own items (`/organise/mine`): no switch, conflicts or kept list. */
+export type MyOrganisePage = {
+  connected: Record<string, boolean>;
+  groups: DuplicateGroup[];
+  outdated: OutdatedPair[];
+  stale: DuplicateDocument[];
 };
 
 export type OrganisePage = {
@@ -826,4 +843,6 @@ export type OrganisePage = {
   /** Groups holding a document this reviewer cannot open: counted, never named. */
   hidden: number;
   more: boolean;
+  /** Files removed from Handbook only (still in their tool; sync skips them), newest first. */
+  removed: RemovedFile[];
 };

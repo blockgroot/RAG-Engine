@@ -75,6 +75,11 @@ def set_switch(org_id: str, workspace_id: str | None, enabled: bool, user_id: st
                 + ("" if workspace_id is None else " AND workspace_id = %s"),
                 (org_id,) if workspace_id is None else (org_id, workspace_id),
             )
+            conn.execute(  # nothing left to ask its owners about there
+                "DELETE FROM organise_asks WHERE org_id = %s"
+                + ("" if workspace_id is None else " AND workspace_id = %s"),
+                (org_id,) if workspace_id is None else (org_id, workspace_id),
+            )
         else:
             # On (again): check at the next upkeep, not up to a week after the
             # last run, or the page says "nothing found" while it waits.
@@ -104,15 +109,19 @@ def _union(pairs: list[tuple[str, str]]) -> list[set[str]]:
 
 
 def _open_pairs(conn, org_id: str, workspace_id: str | None,
-                verdicts: tuple[str, ...] = COPIES) -> tuple[list[tuple[str, str, str]], bool]:
+                verdicts: tuple[str, ...] = COPIES,
+                only: set[str] | None = None) -> tuple[list[tuple[str, str, str]], bool]:
+    """``only``: pairs of these documents alone (one owner's files), read before the cap."""
+    narrow = "AND doc_a = ANY(%s::uuid[]) AND doc_b = ANY(%s::uuid[])" if only is not None else ""
     rows = conn.execute(
         f"""
         SELECT doc_a::text, doc_b::text, verdict FROM duplicate_pairs
-         WHERE org_id = %s AND {SCOPE} AND status = 'open' AND verdict = ANY(%s)
+         WHERE org_id = %s AND {SCOPE} AND status = 'open' AND verdict = ANY(%s) {narrow}
          ORDER BY found_at DESC, doc_a, doc_b
          LIMIT %s
         """,
-        (org_id, workspace_id, list(verdicts), MAX_PAIRS + 1),
+        (org_id, workspace_id, list(verdicts),
+         *((sorted(only), sorted(only)) if only is not None else ()), MAX_PAIRS + 1),
     ).fetchall()
     return [tuple(r) for r in rows[:MAX_PAIRS]], len(rows) > MAX_PAIRS
 
@@ -126,15 +135,19 @@ def _not_replaced(org_id: str, pairs: list[tuple[str, str, str]]) -> list[tuple[
 
 
 def open_group_count(org_id: str, workspace_id: str | None) -> int:
-    """Items waiting in a scope, for the bell (a count, never a title): groups
-    of copies, plus each conflict, old version and possibly outdated file."""
+    """Items waiting in a scope for its reviewer, for the bell (a count, never a
+    title): groups of copies, plus each conflict, old version and possibly
+    outdated file. Not an item still waiting on its owner (``owners.py``)."""
+    from . import owners, stale
+
     with get_connection() as conn:
         pairs, _ = _open_pairs(conn, org_id, workspace_id)
         others, _ = _open_pairs(conn, org_id, workspace_id, ("conflict", "outdated"))
-    from . import stale
-
-    return (len(_union([(a, b) for a, b, _ in pairs])) + len(_not_replaced(org_id, others))
-            + stale.count(org_id, workspace_id))
+        lone = (stale._rows(conn, org_id, workspace_id, Viewer.unrestricted(), limit=stale.MAX_STALE)
+                if switch(org_id, workspace_id)["enabled"] else [])
+    items = (_union([(a, b) for a, b, _ in pairs])
+             + [{a, b} for a, b, _ in _not_replaced(org_id, others)] + [{r[0]} for r in lone])
+    return len(owners.admin_items(org_id, items))
 
 
 def documents(conn, org_id: str, ids: list[str], viewer: Viewer) -> dict[str, dict]:
@@ -162,14 +175,14 @@ def documents(conn, org_id: str, ids: list[str], viewer: Viewer) -> dict[str, di
     }
 
 
-def groups(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
+def groups(org_id: str, workspace_id: str | None, viewer: Viewer, only: set[str] | None = None) -> dict:
     """The scope's open groups the viewer can review, newest edit first in each.
 
     ``hidden``: groups holding a document the viewer cannot open (counted,
     never named). ``more``: there were more than the page shows.
     """
     with get_connection(org_id=org_id) as conn:
-        pairs, more = _open_pairs(conn, org_id, workspace_id)
+        pairs, more = _open_pairs(conn, org_id, workspace_id, only=only)
         all_groups = _union([(a, b) for a, b, _ in pairs])
         docs = documents(conn, org_id, sorted({x for g in all_groups for x in g}), viewer)
         shown, hidden = [], 0
@@ -196,12 +209,12 @@ def groups(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
                 for a, b, verdict in pairs if a in members and b in members
             ],
         })
-    found = findings(org_id, workspace_id, viewer)
+    found = findings(org_id, workspace_id, viewer, only)
     return {"groups": out, "hidden": hidden + found.pop("hidden"), "more": more or found.pop("more"),
             **found, "decided": decided(org_id, workspace_id, viewer)}
 
 
-def findings(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
+def findings(org_id: str, workspace_id: str | None, viewer: Viewer, only: set[str] | None = None) -> dict:
     """Open conflicts and old versions the viewer can open both sides of.
 
     A conflict is checked again on the documents' CURRENT text: once one side
@@ -211,7 +224,8 @@ def findings(org_id: str, workspace_id: str | None, viewer: Viewer) -> dict:
     sentences that changed (``changes``: ``[old, new]``).
     """
     with get_connection(org_id=org_id) as conn:
-        pairs, more = _open_pairs(conn, org_id, workspace_id, ("conflict", "outdated"))
+        pairs, more = _open_pairs(conn, org_id, workspace_id,
+                                  ("outdated",) if only is not None else ("conflict", "outdated"), only)
     pairs = _not_replaced(org_id, pairs)
     with get_connection(org_id=org_id) as conn:
         docs = documents(conn, org_id, sorted({x for a, b, _ in pairs for x in (a, b)}), viewer)

@@ -67,6 +67,23 @@ def connect_url(org_id: str, user_id: str, workspace_id: str | None, tool: str =
     return _oauth(org_id).authorize_url(state, include_granted=False)
 
 
+def back_page(state: str, tool: str) -> str:
+    """Where the sign-in returns (navigation only, never authorizes): the space's
+    Cleanup, the admin's, or a file owner's own list (``/cleanup``)."""
+    workspace_id = peek_state_workspace(state, provider=SIGN_IN[tool])
+    if workspace_id:
+        return f"/workspaces/{workspace_id}/organise"
+    try:
+        with get_connection() as conn:
+            row = conn.execute(
+                "SELECT u.role FROM oauth_states s JOIN users u ON u.id = s.user_id WHERE s.state = %s",
+                (state,),
+            ).fetchone()
+    except Exception:  # noqa: BLE001 - a nicer redirect must never raise
+        row = None
+    return "/admin/organise" if row and row[0] == "admin" else "/cleanup"
+
+
 def finish(code: str, state: str) -> str | None:
     """Google: keep the token for whoever started the sign-in; returns the space
     it started from (navigation only). ``OAuthError``: refused, a missing scope,

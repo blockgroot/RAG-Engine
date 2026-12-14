@@ -160,7 +160,19 @@ export const adminApi = {
     }),
   /** A full-page navigation: the tool's sign-in as yourself, then back to Cleanup. */
   organiseConnectUrl: (tool: string, workspaceId?: string | null) =>
-    `${API_BASE_URL}/organise/${tool}/connect${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`,
+    `${API_BASE_URL}/organise/${tool}/connect${workspaceId && workspaceId !== MINE ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`,
+  /** Forget ONE file in Handbook only; it stays in its tool and sync skips it. */
+  removeFromHandbook: (document: string, workspaceId?: string | null) =>
+    request<{ removed: boolean; title: string }>(`${organiseBase(workspaceId)}/remove-from-handbook`, {
+      method: "POST",
+      body: JSON.stringify({ document }),
+    }),
+  /** Undo a removal from Handbook: the next sync brings the file back. */
+  restoreRemoved: (provider: string, external_id: string, workspaceId?: string | null) =>
+    request<{ restored: boolean }>(`${organiseBase(workspaceId)}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ provider, external_id }),
+    }),
   keepDuplicate: (documents: string[], keep: string, workspaceId?: string | null) =>
     request<{ decided: number }>(`${organiseBase(workspaceId)}/keep`, {
       method: "POST",
@@ -168,6 +180,10 @@ export const adminApi = {
     }),
 };
 
+/** In place of a workspace id: the signed-in person's own files (`/organise/mine`). */
+export const MINE = "mine";
+
 function organiseBase(workspaceId?: string | null) {
+  if (workspaceId === MINE) return "/organise/mine";
   return workspaceId ? `/workspaces/${encodeURIComponent(workspaceId)}/organise` : "/admin/organise";
 }
