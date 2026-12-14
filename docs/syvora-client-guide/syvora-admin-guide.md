@@ -33,7 +33,7 @@ Needs a `@syvora.com` Workspace account that can create Cloud projects.
 
 - [ ] Handbook: **Sources → Your company's apps → Google app → Set up**. Keep this page open; it has every value to copy.
 - [ ] `console.cloud.google.com/projectcreate` → project **Handbook**.
-- [ ] Enable **Drive**, **Docs** and **Sheets** APIs (links in Handbook).
+- [ ] Enable **Drive**, **Docs** and **Sheets** APIs, and **Drive MCP**, **Docs MCP** and **Sheets MCP** (six links in Handbook; the MCP ones are for Agent mode).
 - [ ] **Google Auth Platform → Get started**: name **Handbook**, **Audience: Internal**, your email → **Create**.
 - [ ] **Clients → Create client** → **Web application** → add **both** redirect URIs from Handbook → **Create**.
 - [ ] Paste **Client ID** and **Client secret** into Handbook → **Save**. Card shows **Ready**.
@@ -56,6 +56,7 @@ Needs permission to install apps in Syvora's Slack.
 - [ ] Pick Syvora's workspace → **Create**. (Empty box? Use Handbook's template on Slack's **JSON** tab.) If the Request URL fails, continue to **App Settings**.
 - [ ] **Basic Information → App Credentials** → copy **Client ID**, **Client Secret**, **Signing Secret** into Handbook → **Save**. Card shows **Ready**.
 - [ ] Slack **Event Subscriptions → Retry**. It shows **Verified**.
+- [ ] Slack **Agents & AI Apps**: **Model Context Protocol** is **On** (the template turns it on). Leave **Manage Distribution** off.
 - [ ] Save the three values in the password manager.
 
 | Problem | Fix |
@@ -63,6 +64,7 @@ Needs permission to install apps in Syvora's Slack.
 | Retry fails | Check the Handbook card says **Ready**, retry |
 | Secret exposed | Regenerate in Slack → **Change keys** → **Reconnect** |
 | Ask a friend never sees replies | Add user scopes `im:history`, `files:read` and user event `message.im`; reinstall |
+| Agent mode can't sign in to Slack | Turn **Model Context Protocol** on under **Agents & AI Apps**; check **Manage Distribution** is off |
 
 ---
 
