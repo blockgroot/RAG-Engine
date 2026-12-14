@@ -650,6 +650,10 @@ our credit, including its save-time test; a person's own model (`own:<model>`,
 default). Only that person may pick it, and a missing one fails closed, never answered on
 another key. Its key is write-only, like the company's. A company model is picked as
 `company:<model>`, so one named like ours runs on its key.
+Own keys are a deployment switch, `OWN_KEYS_ENABLED`, OFF by default (`own_model.own_keys_on`):
+off, `own_in_use` and `get_own_model` return None (so no key of a person pays, is offered or
+read), the Account routes answer 404 (delete still works), `/me.ai.own_keys` hides every link
+to it, and no message points at it.
 A person's own key is used EVERYWHERE they act or nowhere: "Use my own key everywhere"
 (`user_llm_models.use_everywhere`, on when saved; `own_model.own_in_use`). On: their chat
 answers and checks, Slack and the reports they schedule run on it, and the menu offers only
@@ -660,7 +664,7 @@ The company's key LISTS every chat model on the key's OWN list (`org_model.list_
 `HANDBOOK_MODEL_ENABLED=false` (a release where each company brings its model): nothing
 answers on our key, ever (`routed._ours` raises `NoModelConfigured`). Every question is
 refused BEFORE any work with a 409 that tells an admin to connect one and anyone else that
-their admins have a reminder or to use their own key (`rate_limit.require_model`, inside
+their admins have a reminder (and, with own keys on, to use theirs) (`rate_limit.require_model`, inside
 `limit_question`; Slack says the same in the thread). A company key counts only with at
 least one model turned on (`orgs._ai_status`): a saved key with none on is "choose models",
 never ready. `/me.ai` drives the card on every page that starts AI work (chat, starters,

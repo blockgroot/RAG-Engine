@@ -46,6 +46,9 @@ class LLMSettings:
     #: added none. On for the pilot and self-hosted copies; off in a release where
     #: each company brings its model (then nothing falls back to ours).
     handbook_model: bool = True
+    #: Whether a person may add their OWN key (Account › Your own model). Off by
+    #: default: a saved key is then unused and its routes answer 404.
+    own_keys: bool = False
 
     @property
     def aux_has_own_endpoint(self) -> bool:
@@ -72,6 +75,7 @@ class LLMSettings:
             config_check=check if check in ("strict", "warn", "off") else "strict",
             reasoning_effort=(os.getenv("LLM_REASONING_EFFORT") or "").strip().lower() or None,
             handbook_model=env_bool("HANDBOOK_MODEL_ENABLED", cls.handbook_model),
+            own_keys=env_bool("OWN_KEYS_ENABLED", cls.own_keys),
         )
 
 

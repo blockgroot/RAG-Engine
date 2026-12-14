@@ -23,8 +23,19 @@ def own_id(model: str) -> str:
     return OWN_PREFIX + model
 
 
+def own_keys_on() -> bool:
+    """Whether people may use their own key at all (``OWN_KEYS_ENABLED``, off
+    by default). Off, a saved key is never read for a call."""
+    from ..config.settings import LLMSettings
+
+    return LLMSettings.from_env().own_keys
+
+
 def get_own_model(org_id: str, user_id: str) -> OrgModel | None:
-    """This person's model with the key decrypted, or None."""
+    """This person's model with the key decrypted, or None (also while own
+    keys are switched off)."""
+    if not own_keys_on():
+        return None
     with get_connection() as conn:
         row = conn.execute(
             "SELECT preset, model, api_key_encrypted, extract(epoch from saved_at)::bigint, models "
@@ -74,7 +85,7 @@ def get_own_model_summary(org_id: str, user_id: str) -> dict | None:
 def own_in_use(org_id: str | None, user_id: str | None) -> dict | None:
     """The person's own model when "use my own key everywhere" is on, else
     None: then the company's key answers for them and theirs is unused."""
-    if not (org_id and user_id):
+    if not (org_id and user_id and own_keys_on()):
         return None
     own = get_own_model_summary(org_id, user_id)
     return own if own and own["use_everywhere"] else None

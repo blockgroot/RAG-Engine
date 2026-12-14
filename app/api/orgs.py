@@ -117,7 +117,7 @@ def me(session: SessionClaims = Depends(get_session)):
 
 def _ai_status(org_id: str, user_id: str) -> dict:
     from ..llm.org_model import get_org_model_summary
-    from ..llm.own_model import own_in_use
+    from ..llm.own_model import own_in_use, own_keys_on
     from ..llm.routed import handbook_model_on
 
     handbook = handbook_model_on()
@@ -132,4 +132,6 @@ def _ai_status(org_id: str, user_id: str) -> dict:
     except Exception:  # noqa: BLE001 - a status line, never a failed page load
         logger.warning("Could not read which models are connected", exc_info=True)
     return {"ready": handbook or company or own, "handbook": handbook,
-            "company": company, "company_key": company_key, "own": own}
+            "company": company, "company_key": company_key, "own": own,
+            # Whether Account › Your own model exists here (``OWN_KEYS_ENABLED``).
+            "own_keys": own_keys_on()}

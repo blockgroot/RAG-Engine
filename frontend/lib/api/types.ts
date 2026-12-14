@@ -239,7 +239,9 @@ export interface Me {
    *  key (with at least one model turned on) or their own. False shows
    *  "connect a model" wherever AI work starts. `company_key`: a company key is
    *  saved, though maybe with no model turned on yet. */
-  ai?: { ready: boolean; handbook: boolean; company: boolean; own: boolean; company_key?: boolean };
+  ai?: { ready: boolean; handbook: boolean; company: boolean; own: boolean; company_key?: boolean;
+    /** Account › Your own model is switched on here (OWN_KEYS_ENABLED, off by default). */
+    own_keys?: boolean };
 }
 
 /** What a chain drafts next once its pending cards are decided; each new card

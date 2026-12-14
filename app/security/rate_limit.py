@@ -170,18 +170,20 @@ def usage(
 
 
 #: Said wherever a question cannot be answered because no model is connected:
-#: the admin can fix it; anyone else can ask them, or use their own key.
+#: the admin can fix it; anyone else can ask them (or, with own keys on, add theirs).
 NO_MODEL_ADMIN = ("Connect your company's AI model first. Add its key in Admin › Model "
                   "and everyone can start asking.")
 NO_MODEL_MEMBER = ("Your company hasn't connected an AI model yet. Your admins have a "
-                   "reminder to add one, or you can use your own key in Account › Your own model.")
+                   "reminder to add one.")
 
 
 #: A company key is saved but the admin has turned none of its models on yet.
 NONE_ON_ADMIN = ("Your company's key is connected, but no model is turned on. Choose which "
                  "models your team can use in Admin › Model.")
 NONE_ON_MEMBER = ("Your company hasn't turned on an AI model yet. Your admins have a "
-                  "reminder, or you can use your own key in Account › Your own model.")
+                  "reminder.")
+#: Added to a member's message only while own keys are on (``OWN_KEYS_ENABLED``).
+OWN_KEY_HINT = " Meanwhile you can use your own key in Account › Your own model."
 
 
 def company_key_saved(org_id: str | None) -> bool:
@@ -195,10 +197,12 @@ def company_key_saved(org_id: str | None) -> bool:
 
 
 def no_model_message(role: str | None, org_id: str | None = None) -> str:
-    admin = role == "admin"
-    if company_key_saved(org_id):
-        return NONE_ON_ADMIN if admin else NONE_ON_MEMBER
-    return NO_MODEL_ADMIN if admin else NO_MODEL_MEMBER
+    from ..llm.own_model import own_keys_on
+
+    if role == "admin":
+        return NONE_ON_ADMIN if company_key_saved(org_id) else NO_MODEL_ADMIN
+    member = NONE_ON_MEMBER if company_key_saved(org_id) else NO_MODEL_MEMBER
+    return member + OWN_KEY_HINT if own_keys_on() else member
 
 
 def require_model(session) -> None:

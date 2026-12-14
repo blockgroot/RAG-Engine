@@ -29,6 +29,8 @@ export function NoModelCard({
   const admin = me.role === "admin";
   // A key is saved but its list started all off (a long list): choosing is what's left.
   const choose = Boolean(me.ai?.company_key);
+  // Own keys are a deployment switch (OWN_KEYS_ENABLED), off by default.
+  const ownKeys = Boolean(me.ai?.own_keys);
   const title = admin
     ? choose ? "Choose which models your team can use" : "Connect your AI model to start"
     : choose ? "Your company hasn’t turned on an AI model yet" : "Your company hasn’t connected an AI model yet";
@@ -36,12 +38,16 @@ export function NoModelCard({
     ? choose
       ? "Your key is connected. Turn on the models people may pick, and everyone can ask, chart and draft."
       : "Handbook answers with your company’s own AI model. Add its key once and everyone can ask, chart and draft."
-    : "Your admins have a reminder. Meanwhile you can add your own key and use it everywhere.";
+    : ownKeys
+      ? "Your admins have a reminder. Meanwhile you can add your own key and use it everywhere."
+      : "Your admins have a reminder. You can ask as soon as they connect one.";
   const steps = admin
     ? choose
       ? ["Key connected", "Turn on models", "Everyone can ask"]
       : ["Choose a provider", "Paste its API key", "Everyone can ask"]
-    : ["Add your own key", "Pick it in the model menu", "Ask away"];
+    : ownKeys
+      ? ["Add your own key", "Pick it in the model menu", "Ask away"]
+      : ["Your admin connects a model", "It appears in the model menu", "Ask away"];
 
   const actions = (
     <div className="nm-actions">
@@ -50,9 +56,11 @@ export function NoModelCard({
           <Icon name={choose ? "check" : "key"} size={15} /> {choose ? "Choose models" : "Connect model"}
         </Link>
       )}
-      <Link className={`button button-sm${admin ? " button-secondary" : ""}`} href="/account/model">
-        {admin ? "Use my own key" : <><Icon name="key" size={15} /> Add my own key</>}
-      </Link>
+      {ownKeys && (
+        <Link className={`button button-sm${admin ? " button-secondary" : ""}`} href="/account/model">
+          {admin ? "Use my own key" : <><Icon name="key" size={15} /> Add my own key</>}
+        </Link>
+      )}
     </div>
   );
 

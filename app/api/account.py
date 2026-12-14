@@ -284,8 +284,18 @@ def _is_uuid(value: str) -> bool:
 # themselves (0 = none, the default). The key is write-only.
 
 
+def _own_keys_session(session: SessionClaims = Depends(get_session)) -> SessionClaims:
+    """404 while own keys are switched off (``OWN_KEYS_ENABLED``). Deleting a
+    saved key stays allowed."""
+    from ..llm.own_model import own_keys_on
+
+    if not own_keys_on():
+        raise HTTPException(status_code=404, detail="Not Found")
+    return session
+
+
 @router.get("/llm-model")
-def get_own_model(session: SessionClaims = Depends(get_session)):
+def get_own_model(session: SessionClaims = Depends(_own_keys_session)):
     """The person's own model (never the key), and the providers they may use."""
     from ..llm import org_model, own_model
 
@@ -297,7 +307,7 @@ def get_own_model(session: SessionClaims = Depends(get_session)):
 
 
 @router.put("/llm-model")
-def put_own_model(payload: dict, session: SessionClaims = Depends(get_session)):
+def put_own_model(payload: dict, session: SessionClaims = Depends(_own_keys_session)):
     """Save your key with every chat model it lists. Saving turns "use my own
     key everywhere" on. A provider with no list answers ``type_ids`` first."""
     from ..llm import own_model
@@ -316,7 +326,7 @@ def put_own_model(payload: dict, session: SessionClaims = Depends(get_session)):
 
 
 @router.put("/llm-model/use")
-def put_own_model_use(payload: dict, session: SessionClaims = Depends(get_session)):
+def put_own_model_use(payload: dict, session: SessionClaims = Depends(_own_keys_session)):
     """"Use my own key everywhere": on, chat, Slack and your reports run on your
     key; off, your company's key does."""
     from ..llm import own_model
@@ -330,7 +340,7 @@ def put_own_model_use(payload: dict, session: SessionClaims = Depends(get_sessio
 
 
 @router.put("/llm-model/limits")
-def put_own_limits(payload: dict, session: SessionClaims = Depends(get_session)):
+def put_own_limits(payload: dict, session: SessionClaims = Depends(_own_keys_session)):
     """Change the limits on your own key without entering the key again."""
     from ..llm import own_model
     from .llm_model import token_limit

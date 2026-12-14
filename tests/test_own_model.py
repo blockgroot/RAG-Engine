@@ -23,11 +23,15 @@ from app.security.ai_spend import charge_call, charge_to
 HAIKU = "claude-haiku-5-5"
 #: The real reader, kept before the autouse fixture stubs it for the limiter tests.
 _read_own_limits = own_model.own_limits
+#: The real reader, kept before the ``keys`` fixture stubs it.
+_read_own_model = own_model.get_own_model
 
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     charge_to(None, None)
+    # Own keys are off by default (OWN_KEYS_ENABLED); these tests are about them.
+    monkeypatch.setenv("OWN_KEYS_ENABLED", "true")
     monkeypatch.setattr(rate_limit, "_member_count", lambda org: 30)
     monkeypatch.setattr(own_model, "own_limits", lambda org, user: (0, 0))   # none set
     yield
@@ -495,7 +499,7 @@ def test_me_and_the_bell_say_whether_a_model_is_connected(keys, handbook_off):
     from app.api.orgs import _ai_status
 
     assert _ai_status("o", "u") == {"ready": False, "handbook": False, "company": False,
-                                     "company_key": False, "own": False}
+                                     "company_key": False, "own": False, "own_keys": True}
     assert [i["href"] for i in _model_items("o")] == ["/admin/model"]
     keys["own"]["u"] = "gpt-5"
     assert _ai_status("o", "u")["ready"] is True                       # they can ask on their key
@@ -574,3 +578,30 @@ def test_a_saved_key_with_no_model_on_is_not_a_model(keys, handbook_off):
     assert refused.value.status_code == 409 and "no model is turned on" in refused.value.detail
     keys["none_on"].discard("o")                                       # the admin turns one on
     assert routed.payer_choice("o", "u") == "company:gpt-5" and _ai_status("o", "u")["ready"] is True
+
+
+# --- Own keys switched off (OWN_KEYS_ENABLED, the default) --------------------
+
+
+def test_with_own_keys_off_a_saved_key_is_never_used_or_offered(keys, handbook_off, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api.account import _own_keys_session
+    from app.api.orgs import _ai_status
+
+    monkeypatch.delenv("OWN_KEYS_ENABLED")                             # the default: off
+    keys["own"]["u"] = "gpt-5"
+    assert routed.payer_choice("o", "u") is None                       # never pays
+    assert not own_model.selectable("o", "u", "own:gpt-5")             # never picked
+    assert _read_own_model("o", "u") is None                           # never read for a call
+    status = _ai_status("o", "u")
+    assert status["own"] is False and status["own_keys"] is False and status["ready"] is False
+    with pytest.raises(HTTPException) as refused:                      # its routes are gone
+        _own_keys_session(SimpleNamespace(org_id="o", user_id="u", role="member"))
+    assert refused.value.status_code == 404
+    member = rate_limit.no_model_message("member", "o")
+    assert "own key" not in member                                     # never pointed at it
+    monkeypatch.setenv("OWN_KEYS_ENABLED", "true")
+    assert "own key" in rate_limit.no_model_message("member", "o")

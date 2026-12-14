@@ -66,10 +66,21 @@ export default function OwnModelPage() {
   }, []);
 
   useEffect(() => {
-    if (me) void load();
+    if (me?.ai?.own_keys) void load();
   }, [me, load]);
 
   if (loading || !me) return <PageLoader />;
+  // A deployment switch (OWN_KEYS_ENABLED), off by default: the routes answer 404.
+  if (!me.ai?.own_keys) {
+    return (
+      <AppShell me={me}>
+        <main className="page-wide studio-page stack mk-page">
+          <PageHeader eyebrow="You" title="Your own model"
+            description="Using your own key isn’t available here. Your company’s model answers for you." />
+        </main>
+      </AppShell>
+    );
+  }
 
   const activePreset = presets.find((p) => p.id === preset);
 

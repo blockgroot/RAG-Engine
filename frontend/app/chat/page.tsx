@@ -1287,7 +1287,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
                 disabled={busy}
                 title={models.find((m) => m.id === model)?.note ?? `Answer with the default model (${defaultLabel})`}
                 badge={<UsageRing model={model} refresh={busy} />}
-                footer={{ href: "/account/model", label: models.some((m) => m.backend === "own") ? "Change your key" : "Add your own key" }}
+                footer={me?.ai?.own_keys ? { href: "/account/model", label: models.some((m) => m.backend === "own") ? "Change your key" : "Add your own key" } : undefined}
                 options={[
                   ...(defaultAvailable ? [{ value: "auto", label: modelName(defaultLabel), hint: "Default", group: "Handbook" }] : []),
                   ...pickerModels.map((m) => {

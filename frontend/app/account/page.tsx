@@ -256,7 +256,7 @@ function AccountContent() {
         <AskFriendSlackPanel />
         {me.act_enabled && <ActPanel />}
 
-        <OwnModelCard />
+        {me.ai?.own_keys && <OwnModelCard />}
 
         <div className="account-settings-grid">
           <SignInEmailPanel />
