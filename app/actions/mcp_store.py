@@ -1,6 +1,7 @@
 """MCP servers an admin added, and what each of their tools may do.
 
-Every tool starts OFF; an admin sets each to "lookup" (a read while drafting,
+A connector's reads and everyday writes start on when its tools are first listed
+(``default_modes``); an admin sets each to "lookup" (a read while drafting,
 no card) or "write" (a card, run on approval). The choice is stored with a hash
 of the tool's schema and description: a changed tool is OFF again.
 
@@ -140,6 +141,32 @@ def set_tools(org_id: str, server_id: str, tools: list[dict]) -> None:
     with get_connection() as conn:
         conn.execute("UPDATE mcp_servers SET tools = %s, updated_at = now() "
                      "WHERE org_id = %s::uuid AND id = %s::uuid", (Json(tools), org_id, server_id))
+
+
+def default_modes(server: McpServer) -> dict[str, str]:
+    """What starts on for a connector: every read as a lookup, and the preset's
+    everyday writes (``Preset.defaults``) as writes, never a destructive one. A
+    server that is no connector's starts all off."""
+    preset = server.preset
+    if preset is None:
+        return {}
+    modes = {}
+    for tool in server.tools:
+        name = tool.get("name") or ""
+        if server.is_read(tool):
+            modes[name] = "lookup"
+        elif preset.defaults and preset.defaults.search(name) and not destructive(tool):
+            modes[name] = "write"
+    return modes
+
+
+def list_tools_first(org_id: str, server_id: str, tools: list[dict]) -> None:
+    """The first list of a server's tools, with the defaults on. Only the first:
+    after it every mode is the admin's, and a refresh keeps what they chose."""
+    set_tools(org_id, server_id, tools)
+    server = get_server(org_id, server_id)
+    if server is not None:
+        set_modes(org_id, server, default_modes(server))
 
 
 def set_mode(org_id: str, server: McpServer, tool_name: str, mode: str) -> None:

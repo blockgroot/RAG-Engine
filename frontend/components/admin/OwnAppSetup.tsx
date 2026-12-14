@@ -143,7 +143,7 @@ function slackSteps(app: ConnectorApp, fallback: ReactNode): Step[] {
       title: "Check Agent mode can use Slack",
       body: (
         <p>
-          In Slack, open <b>Agents &amp; AI Apps</b> and check <b>Model Context Protocol</b> is <b>On</b>{" "}
+          In Slack, open <b>Agents</b> and check <b>Slack Model Context Protocol (MCP) Server</b> is <b>On</b>{" "}
           (the app was created with it on). Leave <b>Manage Distribution</b> off: Slack lets only an app
           kept inside your workspace use it.
         </p>

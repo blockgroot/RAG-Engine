@@ -31,8 +31,9 @@
 .roster-you { font-style: normal; font-size: 0.66rem; font-weight: 700; padding: 0.05rem 0.4rem; border-radius: 999px; color: var(--accent-strong); background: var(--accent-soft); }
 
 /* ===== Admin › Actions: small polish ======================================= */
-.actions-admin-page .mcp-presets { grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr)); }
-.actions-admin-page .mcp-preset strong { white-space: nowrap; overflow: visible; }
+/* Wide enough for "Google Workspace" beside "Adding…"; a longer name wraps, never runs under the button. */
+.actions-admin-page .mcp-presets { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
+.actions-admin-page .mcp-preset strong { white-space: normal; overflow-wrap: anywhere; }
 .actions-admin-page .mcp-head h2 { display: flex; align-items: center; gap: 0.55rem; }
 .actions-admin-page .mcp-head h2::before {
   content: ""; width: 0.55rem; height: 0.55rem; border-radius: 3px; flex: none;
