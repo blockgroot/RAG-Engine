@@ -28,7 +28,6 @@ from . import account as account_router
 from . import actions as actions_router
 from . import mcp_actions as mcp_actions_router
 from . import ask_friend as ask_friend_router
-from . import mcp_host as mcp_host_router
 from . import slack_act as slack_act_router
 from . import notifications as notifications_router
 from . import llm_model as llm_model_router
@@ -257,9 +256,8 @@ def create_app() -> FastAPI:
         ask_friend_router,
     ):
         app.include_router(router.router, dependencies=[Depends(limit_request)])
-    # Not a person: our MCP servers and signed webhooks.
+    # Not a person: signed webhooks.
     # Per-IP limits would drop real events.
-    app.include_router(mcp_host_router.router)
     app.include_router(slack_act_router.router)
     app.include_router(slack_events_router.router)
     app.include_router(webhooks_router.router)

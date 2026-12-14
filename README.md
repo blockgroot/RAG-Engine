@@ -84,7 +84,6 @@ app/
   chartrender/  PNG charts for Slack
   attachments/  chat uploads: extraction, limits, blob store
   actions/      Agent mode: drafting loop, approval cards, MCP client and presets
-  mcphost/      Handbook's own MCP servers for Slack and Google
   feedback/     answer ratings + documentation gaps, grouped into topics
   schedulers/   scheduled reports
   guard/        prompt-injection scoring and answer moderation

@@ -80,6 +80,9 @@ settings:
     # Agent mode's Approve / Edit / Cancel buttons, and Ask a friend's Share / Don't share.
     request_url: https://HANDBOOK_DOMAIN/api/slack/interactivity
   org_deploy_enabled: false
+  # Agent mode: Slack's own MCP server (mcp.slack.com) admits this app.
+  # Same as the app's Agents page -> Model Context Protocol -> On.
+  is_mcp_enabled: true
   socket_mode_enabled: false
   # Must stay off: Handbook keeps the bot token, which never expires.
   token_rotation_enabled: false

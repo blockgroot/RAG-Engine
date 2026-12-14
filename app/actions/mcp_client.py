@@ -44,13 +44,7 @@ class McpUnauthorized(OAuthReauthRequiredError):
 
 
 def public_https(url: str) -> str:
-    """``url`` if it is https to a public address, else ``ActionRejected``.
-    Handbook's own servers (``mcp_host_url``, operator-set) may be local."""
-    from ..config.settings import ActionsSettings
-
-    own = ActionsSettings.from_env().mcp_host_url
-    if own and (url or "").startswith(own.rstrip("/") + "/"):
-        return url
+    """``url`` if it is https to a public address, else ``ActionRejected``."""
     parsed = urlparse(url or "")
     if parsed.scheme != "https" or not parsed.hostname:
         raise ActionRejected("An MCP server address must start with https://.")
@@ -305,8 +299,8 @@ def discover(url: str, redirect_uri: str, *, timeout: float = 20.0, preset=None,
 
 
 def _no_app(preset) -> str:
-    if preset.key in ("slack", "google_workspace"):
-        where = "Slack" if preset.key == "slack" else "Google Drive"
+    if preset.source in ("slack", "google"):
+        where = "Slack" if preset.source == "slack" else "Google Drive"
         return f"{preset.name} needs your company's own app: an admin sets it up under Sources → {where}."
     return f"{preset.name} needs Handbook's {preset.name} app configured first."
 
