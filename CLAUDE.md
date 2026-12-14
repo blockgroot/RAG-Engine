@@ -527,22 +527,25 @@ labelled, and its card says it cannot be undone.
 A read must be marked read-only by the server or the preset, and a tool whose
 schema changed is off again (hash). Each person signs in to each server with their
 own account (`user_connections`, provider `mcp:<id>`), never a shared or admin key
-for writes; a server that cannot register Handbook signs in through Handbook's own
-app there (`Preset.client`: GitHub App, Slack app, Google OAuth client), whose
-secret stays in settings. GitHub signs in through the GitHub App, which holds
+for writes; a server that cannot register Handbook signs in through an app made for it
+(`Preset.client`: Handbook's GitHub App; the company's OWN Slack app and Google OAuth
+client, `auth/org_apps.py`), whose secret is never stored on the server row. GitHub signs in through the GitHub App, which holds
 Issues: write only, so GitHub itself refuses code, pulls and merges; every
 installation token for READING stays minted read-only (`mint_installation_token`).
 An account must be the company's: checked after sign-in (`account_check`: Linear's
 workspace id is a connected one, Google's email is the person's) or on each write's
-target (`target_check`: a GitHub repo in a company installation), or company content
-leaves the company. Slack's and Google's HOSTED MCP servers are gated (internal or
-Marketplace apps; a Developer Preview), so those two are Handbook's own MCP servers
-(`app/mcphost`, `POST /mcp/<name>`, address `ActionsSettings.mcp_host_url`) over the
-vendors' REGULAR APIs, as Onyx does: no credentials of their own, the person's token
-is the bearer and is only forwarded. Slack posts with the person's USER token (never
-the bot's); Google uses `drive.file` + `documents` + `spreadsheets` (no restricted
-scope) and writes cells RAW, never formulas. Names ("#general", a Sheet's title) are
-resolved there, so a target stays the asker's words. The model only fills in tool forms (at most
+target (`target_check(org, tool, args)`: a GitHub repo in a company installation), or
+company content leaves the company. Every preset is the vendor's own server: Slack is
+`mcp.slack.com`, which admits only internal or Marketplace apps (a company's own app,
+made in its workspace and not distributed, is internal; the admin turns MCP on under the
+app's Agents), and Google is its Drive, Docs and Sheets servers, one group, one sign-in.
+Every company sets up its own Slack and Google app first; there is no Handbook-run
+fallback. Slack posts with the person's USER token (never the bot's). Google uses
+`drive.file` + `documents` + `spreadsheets` (no restricted scope). Google's Sheets server
+has no RAW switch, so cells are plain values only: its formula tool and a batch update
+carrying a `formulaValue` are refused; a file is shared only with a company member, never
+a public link or a Chat space (`mcp_presets._google_target`). The vendors' tools take
+ids, so a target the asker names is found by a lookup read the admin turned on. The model only fills in tool forms (at most
 `loop.MAX_ACTIONS` per request, each its own card, checked and approved on its
 own; a refused one never stops the rest and is said): a write runs only from
 `confirm`, by the person who proposed it, before `expires_at`, with the STORED

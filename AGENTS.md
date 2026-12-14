@@ -40,7 +40,7 @@ that have to stay rules. How a request moves through the system is
   outbound client (embedder, reranker, guard) calls `privacy.redact`; a
   detector failure blocks the send.
 - **Agent mode writes only through an MCP server an admin added**
-  (`app/actions/`, `app/mcphost/` for Slack and Google). Ask, Chart, sync and
+  (`app/actions/`; every preset is the vendor's own server). Ask, Chart, sync and
   the Slack bot import nothing from `app/actions/`.
 - **Rate and AI limits are decided in one place each**:
   `app/security/rate_limit.py` (which buckets a request takes) and
