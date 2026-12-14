@@ -285,15 +285,6 @@ def in_group(group: str) -> list[Preset]:
     return [p for p in PRESETS.values() if p.group == group]
 
 
-#: Vendor-hosted addresses older presets used -> their replacement preset;
-#: ``mcp_store`` moves such rows in place.
-RETIRED: dict[str, str] = {
-    "https://mcp.slack.com/mcp": "slack",
-    "https://drivemcp.googleapis.com/mcp/v1": "google_workspace",
-    "https://sheetsmcp.googleapis.com/mcp/v1": "google_workspace",
-}
-
-
 def preset_for(url: str) -> Preset | None:
     """The preset a server was added from, by its address."""
     clean = (url or "").rstrip("/")

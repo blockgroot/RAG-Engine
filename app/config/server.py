@@ -180,9 +180,6 @@ class ActionsSettings:
     #: Tools one drafting call is offered, each connector's nearest first
     #: (``service._fit_tools``). Never above 128, which models refuse.
     mcp_max_tools: int = 40
-    #: Where Handbook's own MCP servers answer (``app/mcphost``: Slack, Google),
-    #: through the same /api proxy; ``HANDBOOK_MCP_URL`` when they move out.
-    mcp_host_url: str | None = None
 
     @classmethod
     def from_env(cls) -> "ActionsSettings":
@@ -196,6 +193,4 @@ class ActionsSettings:
             mcp_timeout_seconds=float(os.getenv("MCP_TIMEOUT_SECONDS", "20")),
             mcp_max_lookups=max(0, int(os.getenv("MCP_MAX_LOOKUPS", "8"))),
             mcp_max_tools=min(128, max(1, int(os.getenv("MCP_MAX_TOOLS", "40")))),
-            mcp_host_url=(os.getenv("HANDBOOK_MCP_URL") or (
-                f"{os.getenv('FRONTEND_URL').rstrip('/')}/api/mcp" if os.getenv("FRONTEND_URL") else None)),
         )

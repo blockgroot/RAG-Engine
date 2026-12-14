@@ -44,13 +44,7 @@ class McpUnauthorized(OAuthReauthRequiredError):
 
 
 def public_https(url: str) -> str:
-    """``url`` if it is https to a public address, else ``ActionRejected``.
-    Handbook's own servers (``mcp_host_url``, operator-set) may be local."""
-    from ..config.settings import ActionsSettings
-
-    own = ActionsSettings.from_env().mcp_host_url
-    if own and (url or "").startswith(own.rstrip("/") + "/"):
-        return url
+    """``url`` if it is https to a public address, else ``ActionRejected``."""
     parsed = urlparse(url or "")
     if parsed.scheme != "https" or not parsed.hostname:
         raise ActionRejected("An MCP server address must start with https://.")
