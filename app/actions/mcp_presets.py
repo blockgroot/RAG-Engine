@@ -7,7 +7,8 @@ Every preset is the vendor's own server. A preset knows what a bare URL cannot:
   Google (``drive.file`` + Docs + Sheets) through the company's own app
   (``auth/org_apps``), which neither vendor lets a client register for itself.
 * **Which tools are reads** (``reads``), for servers that do not mark them.
-  Which tools are ON is the admin's choice; every tool starts off.
+  Which tools are ON is the admin's choice; reads and the everyday writes
+  (``defaults``) start on, never a destructive one.
 * **That the account is the company's**: ``account_check`` after sign-in, or
   ``target_check`` on each write's target (and what a write may carry: Google's
   Sheets server has no RAW switch, so a formula is refused there).
@@ -53,6 +54,10 @@ class Preset:
     #: The Handbook connector this server belongs to (``oauth_connections.provider``):
     #: in a space, its tools are offered only when that connector is connected there.
     source: str | None = None
+    #: The everyday writes Agent mode does, on (each with its card) when the tools
+    #: are first listed, beside every read; never a destructive one. The admin
+    #: changes any of it after.
+    defaults: re.Pattern | None = None
 
     def pick_scopes(self, offered: list[str]) -> list[str]:
         return [s for s in offered if self.scopes is None or self.scopes.search(s)]
@@ -81,6 +86,7 @@ def _linear_account(org_id: str, email: str, token: str) -> bool:
 LINEAR = Preset(
     key="linear", name="Linear", url="https://mcp.linear.app/mcp", source="linear",
     reads=re.compile(r"^(get_|list_|search_)"),
+    defaults=re.compile(r"^(save_issue|create_comment)$"),
     account_check=_linear_account,
 )
 
@@ -91,6 +97,7 @@ NOTION = Preset(
     key="notion", name="Notion", url="https://mcp.notion.com/mcp", source="notion",
     note="Each person picks which pages Notion shares when they sign in.",
     reads=re.compile(r"(search|fetch|get-|get_|list)", re.IGNORECASE),
+    defaults=re.compile(r"^notion-(create-pages|update-page|create-comment)$"),
 )
 
 
@@ -143,6 +150,7 @@ GITHUB = Preset(
     # A GitHub App's sign-in ignores OAuth scopes; its permissions (Issues: write) apply.
     scopes=re.compile(r"^$"),
     reads=re.compile(r"^(issue_read|get_|list_|search_)"),
+    defaults=re.compile(r"^(issue_write|add_issue_comment)$"),
     target_check=_github_target,
     fills=("owner",),
 )
@@ -173,6 +181,21 @@ def _slack_account(org_id: str, email: str, token: str) -> bool:
     return bool(team) and team in company
 
 
+#: Every scope Slack's MCP server supports (its oauth-protected-resource
+#: ``scopes_supported``). Slack lists only the tools the granted scopes allow, so
+#: all are asked for and the admin decides tool by tool, as for every server.
+#: The Slack app's user scopes are this list (``connector_apps``), or the
+#: sign-in is refused.
+SLACK_SCOPES = (
+    "canvases:read", "canvases:write", "channels:history", "channels:read",
+    "channels:write", "chat:write", "emoji:read", "files:read", "files:write",
+    "groups:history", "groups:read", "groups:write", "im:history", "im:read", "im:write",
+    "lists:read", "lists:write", "mpim:history", "mpim:read", "mpim:write", "pins:read",
+    "pins:write", "reactions:read", "reactions:write", "search:read.files",
+    "search:read.im", "search:read.mpim", "search:read.private", "search:read.public",
+    "search:read.users", "todos:read", "todos:write", "users:read", "users:read.email",
+)
+
 SLACK = Preset(
     key="slack", name="Slack", url="https://mcp.slack.com/mcp", source="slack",
     note="Turn on the MCP server in your Slack app (Agents) first. Posts as the person who approves it.",
@@ -182,9 +205,11 @@ SLACK = Preset(
     # Slack's user sign-in (a user token, never the bot's).
     oauth={"authorization_endpoint": "https://slack.com/oauth/v2_user/authorize",
            "token_endpoint": "https://slack.com/api/oauth.v2.user.access",
-           "scope": "channels:read groups:read channels:history groups:history users:read "
-                    "users:read.email chat:write im:write"},
-    reads=re.compile(r"^(list_|find_|read_)"),
+           "scope": " ".join(SLACK_SCOPES)},
+    # Slack's reads are slack_search_* and slack_read_*; never ``get_``:
+    # slack_get_file_upload_url is the first step of an upload.
+    reads=re.compile(r"(^|_)(list|find|read|search)_"),
+    defaults=re.compile(r"send_message$"),
     account_check=_slack_account,
 )
 
@@ -259,6 +284,7 @@ def _google(key: str, name: str, host: str) -> Preset:
         group="google_workspace", client=_google_client, oauth=_GOOGLE_OAUTH,
         extra_auth_params={"access_type": "offline", "prompt": "consent"},
         account_check=_google_account, target_check=_google_target,
+        defaults=re.compile(r"^(create_file|update_doc|update_values|append_values)$"),
     )
 
 

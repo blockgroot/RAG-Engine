@@ -44,7 +44,7 @@ Slack calls Handbook at its public address for events and buttons, so the bot wo
 2. **Event Subscriptions → Subscribe to events on behalf of users**: add `message.im` → **Save Changes**.
 3. If Slack shows a banner asking to reinstall the app, press it. Nobody reconnects Slack in Handbook; people sign in for Ask a friend the first time they send by Slack.
 
-**Slack app created from an install package of version 0.4.1 or earlier?** Agent mode now posts through Slack's own MCP server. In Slack's app settings, open **Agents & AI Apps** and turn **Model Context Protocol** on. Then, in Handbook, remove Slack under **Actions** and add it again; each person signs in to it once more under **Account → Agent**.
+**Slack app created from an install package of version 0.4.1 or earlier?** Agent mode now posts through Slack's own MCP server. In Slack's app settings, open **Agents** and turn **Slack Model Context Protocol (MCP) Server** on (leave **Agent experience** off). Agent mode also asks for every user scope Slack's MCP server supports (search, canvases, reactions and more), so all of Slack's tools are listed: open **App Manifest**, paste the template from the new package, save and reinstall the app. Then, in Handbook, remove Slack under **Actions** and add it again; each person signs in to it once more under **Account → Agent**.
 
 **What the template sets**
 - Two sign-in addresses: connecting Slack (also each person's **Connect Slack** for Ask a friend), and Agent mode.
@@ -225,9 +225,9 @@ Every tool in Agent mode is that vendor's own MCP server. Handbook runs none of 
 - **GitHub:** GitHub's server, through the GitHub App above (second callback address).
 - **Notion and Linear:** their own hosted servers. No extra app is needed.
 
-These tools take ids, not names. So that people can say "the Sheet *Q4 plan*" or "#general", also turn on the tools that find things (for Google, **search_files**; for Slack, its search and list tools) as **Read**.
+These tools take ids, not names, so the tools that find things (for Google, **search_files**; for Slack, its search and list tools) start on as **Read**: people can say "the Sheet *Q4 plan*" or "#general".
 
-Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first, then tool by tool. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. In Slack, `agent …` works once the company switch is on; asking in plain words needs the **DMs** or **channels** switch on the same page.
+Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first. When a tool is added, its reads and everyday writes (send a message, create or update a doc, sheet, page or issue) start on and delete-type actions start off; change any of them there. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. In Slack, `agent …` works once the company switch is on; asking in plain words needs the **DMs** or **channels** switch on the same page.
 
 A tool whose definition changes is turned off until you turn it on again. **Remove** forgets everyone's sign-in to it.
 

@@ -204,7 +204,7 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 
 `app/actions/` and its own routes; Ask, Chart, sync and the Slack bot import nothing from it.
 
-1. **Off until allowed.** A company admin turns Agent mode on (`policy.act_on`, stored in `action_policies`); every tool starts off and is set to off, read (a lookup while drafting) or write (a card). A space's owner can narrow it for the space.
+1. **Off until allowed.** A company admin turns Agent mode on (`policy.act_on`, stored in `action_policies`); a connector's reads and everyday writes start on when its tools are first listed (`mcp_store.default_modes`, never a destructive one), and the admin sets each to off, read (a lookup while drafting) or write (a card). A space's owner can narrow it for the space.
 2. **MCP only.** Every write goes through an MCP server an admin added. Linear, Notion, GitHub, Slack (`mcp.slack.com`) and Google (its Drive, Docs and Sheets servers, one sign-in) are presets pointing at the vendors' servers; Slack and Google sign in through the company's own app. Each person signs in to each server with their own account (`user_connections`), checked to be the company's.
 3. **One tool loop, paused at each write** (`loop._agent_loop`, `act_runs`). Company content is read only through Ask's own retrieval for words quoted from the request. At most `loop.MAX_ACTIONS` (5) cards per request.
 4. **Approve, then run.** A write runs only from `confirm`, by the person who proposed it, before `expires_at`, with the stored payload (`store.claim`). Private content never goes somewhere public; a wider or unknown audience needs a tick. Every outcome is recorded in `actions`.

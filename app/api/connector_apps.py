@@ -8,6 +8,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from ..actions.mcp_presets import SLACK_SCOPES
 from ..auth.org_apps import OWN_APP_PROVIDERS, app_key, get_org_app, save_org_app
 from ..config.settings import ActionsSettings, ApiSettings, GoogleSettings, SlackSettings
 from ..core.exceptions import ConfigurationError
@@ -22,13 +23,9 @@ _SLACK_BOT_SCOPES = [
     "im:history", "im:read", "mpim:history", "mpim:read", "users:read", "users:read.email",
     "chat:write", "app_mentions:read", "files:write", "im:write",
 ]
-_SLACK_USER_SCOPES = [
-    "channels:read", "groups:read", "channels:history", "groups:history", "users:read",
-    "users:read.email", "chat:write", "im:write",
-    # Ask a friend: a colleague's reply in the asker's DM (``askfriend/replies.py``),
-    # and the files in it, read once the colleague shares (``askfriend/answer_files.py``).
-    "im:history", "files:read",
-]
+#: Agent mode's Slack sign-in asks for every scope Slack's MCP server supports;
+#: Ask a friend's (``im:history``, ``files:read``) are among them.
+_SLACK_USER_SCOPES = list(SLACK_SCOPES)
 _SLACK_BOT_EVENTS = ["app_mention", "message.im", "message.channels", "message.groups"]
 #: Delivered for each person signed in with ``im:history`` (Ask a friend only).
 _SLACK_USER_EVENTS = ["message.im"]

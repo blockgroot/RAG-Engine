@@ -91,8 +91,8 @@ class AddServer(BaseModel):
 
 @router.post("/admin/mcp")
 def admin_add_mcp(body: AddServer, session: SessionClaims = Depends(require_admin)):
-    """Add a server. Its tools all start OFF. One that needs sign-in lists its
-    tools once the admin signs in themselves and refreshes."""
+    """Add a connector. Its reads and everyday writes start on (``default_modes``);
+    one that needs sign-in lists its tools when the admin first signs in."""
     if body.preset in GROUPS:  # every server of the product not yet added
         have = {s.url.rstrip("/") for s in mcp_store.list_servers(session.org_id)}
         made = [admin_add_mcp(AddServer(preset=p.key), session) for p in in_group(body.preset)
@@ -119,6 +119,9 @@ def admin_add_mcp(body: AddServer, session: SessionClaims = Depends(require_admi
     server = mcp_store.create_server(session.org_id, name=name, url=url,
                                      auth="oauth" if oauth else "none", oauth=oauth, tools=tools,
                                      created_by=session.user_id)
+    if tools:  # listed without sign-in: the connector's defaults start on now
+        mcp_store.set_modes(session.org_id, server, mcp_store.default_modes(server))
+        server = mcp_store.get_server(session.org_id, server.id)
     return _admin_view(server)
 
 
@@ -137,7 +140,8 @@ def admin_refresh_mcp(server_id: str, session: SessionClaims = Depends(require_a
         tools = _list_tools(server.url, token)
     except ProviderError as exc:
         raise HTTPException(status_code=400, detail=f"{server.name}: {exc}") from exc
-    mcp_store.set_tools(session.org_id, server.id, tools)
+    # The first list turns the connector's defaults on; later ones keep the admin's choice.
+    (mcp_store.set_tools if server.tools else mcp_store.list_tools_first)(session.org_id, server.id, tools)
     return _admin_view(mcp_store.get_server(session.org_id, server.id))
 
 
@@ -284,10 +288,10 @@ def mcp_callback(state: str = "", code: str | None = None):
                 access_token=tokens.access_token, refresh_token=tokens.refresh_token,
                 expires_at=tokens.expires_at, external_user_id=each.provider, external_user_name=each.name))
             if not each.tools:
-                # The first sign-in lists the tools (all off), so the admin need
+                # The first sign-in lists the tools (defaults on), so the admin need
                 # not come back and press Refresh. Never fails the sign-in.
                 try:
-                    mcp_store.set_tools(org_id, each.id, _list_tools(each.url, tokens.access_token))
+                    mcp_store.list_tools_first(org_id, each.id, _list_tools(each.url, tokens.access_token))
                 except ProviderError as exc:
                     logger.info("mcp: listing tools after sign-in failed: %s", exc)
     except (OAuthError, ProviderError) as exc:

@@ -5,7 +5,7 @@ import { PageLoader } from "@/components/shell/PageLoader";
  * Admin-only: whether the company uses Agent mode, which tools it may use
  * (each through its MCP server), and where people may ask from.
  *
- * Everything starts off. Each write still needs the person's own approval and
+ * Agent mode starts off; a connector's reads and everyday writes start on. Each write still needs the person's own approval and
  * sign-in, so this grants no one more than they have. No log: drafts are theirs.
  */
 
