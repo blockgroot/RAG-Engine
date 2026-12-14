@@ -1,6 +1,7 @@
 """MCP servers an admin added, and what each of their tools may do.
 
-Every tool starts OFF; an admin sets each to "lookup" (a read while drafting,
+A connector's reads and everyday writes start on when its tools are first listed
+(``default_modes``); an admin sets each to "lookup" (a read while drafting,
 no card) or "write" (a card, run on approval). The choice is stored with a hash
 of the tool's schema and description: a changed tool is OFF again.
 
@@ -17,7 +18,6 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from psycopg.errors import UniqueViolation
 from psycopg.types.json import Json
 
 from ..db.connection import get_connection
@@ -115,53 +115,7 @@ def list_servers(org_id: str) -> list[McpServer]:
     with get_connection() as conn:
         rows = conn.execute(f"SELECT {_COLUMNS} FROM mcp_servers WHERE org_id = %s::uuid "
                             "ORDER BY created_at", (org_id,)).fetchall()
-    servers = [_row(r) for r in rows]
-    from .mcp_presets import RETIRED
-
-    if any(s.url.rstrip("/") in RETIRED for s in servers) and _move_retired(org_id, servers):
-        return list_servers(org_id)
-    return servers
-
-
-def _move_retired(org_id: str, servers: list[McpServer]) -> bool:
-    """Move rows on a retired vendor address onto its replacement preset
-    (``mcp_presets.RETIRED``), keeping the switch, dropping tools and sign-ins
-    (scopes differ); a duplicate replacement row is removed. Returns whether
-    anything changed; an unconfigured replacement leaves the row."""
-    from ..core.exceptions import ActionError
-    from .mcp_client import discover
-    from .mcp_presets import PRESETS, RETIRED
-
-    taken = {s.url.rstrip("/") for s in servers}
-    changed = False
-    for s in servers:
-        key = RETIRED.get(s.url.rstrip("/"))
-        if key is None:
-            continue
-        preset = PRESETS[key]
-        with get_connection() as conn:
-            if preset.url.rstrip("/") in taken:
-                conn.execute("DELETE FROM user_connections WHERE org_id = %s::uuid AND provider = %s",
-                             (org_id, s.provider))
-                conn.execute("DELETE FROM mcp_servers WHERE org_id = %s::uuid AND id = %s::uuid", (org_id, s.id))
-                changed = True
-                continue
-            try:
-                oauth = discover(preset.url, "", preset=preset, org_id=org_id)
-            except ActionError:
-                continue
-            conn.execute("DELETE FROM user_connections WHERE org_id = %s::uuid AND provider = %s",
-                         (org_id, s.provider))
-            try:  # another request moved its twin first: the next listing removes this one
-                conn.execute("UPDATE mcp_servers SET name = %s, url = %s, auth = 'oauth', oauth = %s, "
-                             "tools = '[]', tool_modes = '{}', updated_at = now() "
-                             "WHERE org_id = %s::uuid AND id = %s::uuid",
-                             (preset.name, preset.url, Json(oauth), org_id, s.id))
-            except UniqueViolation:
-                conn.rollback()
-        taken.add(preset.url.rstrip("/"))
-        changed = True
-    return changed
+    return [_row(r) for r in rows]
 
 
 def get_server(org_id: str, server_id: str) -> McpServer | None:
@@ -187,6 +141,32 @@ def set_tools(org_id: str, server_id: str, tools: list[dict]) -> None:
     with get_connection() as conn:
         conn.execute("UPDATE mcp_servers SET tools = %s, updated_at = now() "
                      "WHERE org_id = %s::uuid AND id = %s::uuid", (Json(tools), org_id, server_id))
+
+
+def default_modes(server: McpServer) -> dict[str, str]:
+    """What starts on for a connector: every read as a lookup, and the preset's
+    everyday writes (``Preset.defaults``) as writes, never a destructive one. A
+    server that is no connector's starts all off."""
+    preset = server.preset
+    if preset is None:
+        return {}
+    modes = {}
+    for tool in server.tools:
+        name = tool.get("name") or ""
+        if server.is_read(tool):
+            modes[name] = "lookup"
+        elif preset.defaults and preset.defaults.search(name) and not destructive(tool):
+            modes[name] = "write"
+    return modes
+
+
+def list_tools_first(org_id: str, server_id: str, tools: list[dict]) -> None:
+    """The first list of a server's tools, with the defaults on. Only the first:
+    after it every mode is the admin's, and a refresh keeps what they chose."""
+    set_tools(org_id, server_id, tools)
+    server = get_server(org_id, server_id)
+    if server is not None:
+        set_modes(org_id, server, default_modes(server))
 
 
 def set_mode(org_id: str, server: McpServer, tool_name: str, mode: str) -> None:

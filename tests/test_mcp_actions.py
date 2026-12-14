@@ -278,9 +278,13 @@ def test_an_admin_adds_a_server_and_chooses_each_tools_mode(client, server, stor
     cookies = {"session": create_session_token(admin)}
     policy.set_policy(org_id, policy.ACT_KEY, True)
 
-    added = client.post("/admin/mcp", json={"name": "Asana", "url": URL}, cookies=cookies).json()
+    # No server by address: only a connector's preset can be added.
+    assert client.post("/admin/mcp", json={"name": "Asana", "url": URL}, cookies=cookies).status_code == 422
+    assert client.post("/admin/mcp", json={"preset": "asana"}, cookies=cookies).status_code == 404
+    sid = mcp_store.create_server(org_id, name="Asana", url=URL, auth="none", oauth=None,
+                                  tools=[CREATE, FIND, DELETE], created_by=admin.id).id
+    added = client.get("/admin/mcp", cookies=cookies).json()["servers"][0]
     assert added["auth"] == "none" and {t["mode"] for t in added["tools"]} == {"off"}
-    sid = added["id"]
     assert client.put(f"/admin/mcp/{sid}/tools/delete_task", json={"mode": "write"}, cookies=cookies).json()["mode"] == "write"
     client.put(f"/admin/mcp/{sid}/tools", json={"choice": "off"}, cookies=cookies)
     turned = client.put(f"/admin/mcp/{sid}/tools", json={"choice": "all"}, cookies=cookies).json()
@@ -314,7 +318,8 @@ def test_a_space_owner_only_switches_tools_off_for_their_space(client, server, s
     cookies = {"session": create_session_token(admin)}
     policy.set_policy(org_id, policy.ACT_KEY, True)
     ws = create_workspace(org_id, "Ops", admin.id)
-    sid = client.post("/admin/mcp", json={"name": "Asana", "url": URL}, cookies=cookies).json()["id"]
+    sid = mcp_store.create_server(org_id, name="Asana", url=URL, auth="none", oauth=None,
+                                  tools=[CREATE, FIND, DELETE], created_by=admin.id).id
     client.put(f"/admin/mcp/{sid}/tools/create_task", json={"mode": "write"}, cookies=cookies)
     client.put(f"/admin/mcp/{sid}/tools/list_projects", json={"mode": "lookup"}, cookies=cookies)
 
@@ -424,31 +429,6 @@ def test_reversible_code_writes_are_not_labelled_destructive():
     for name in ("create_branch", "create_or_update_file", "push_files", "rename_file"):
         assert not mcp_store.destructive({"name": name}), name
     assert mcp_store.destructive({"name": "merge_pull_request"}) and mcp_store.destructive({"name": "delete_file"})
-
-
-@requires_db
-def test_servers_on_retired_vendor_addresses_move_onto_handbooks_own(store, org_cleanup, monkeypatch):
-    """The Slack and Google Drive/Sheets rows added when those presets used the
-    vendors' gated servers carry on in the admin's list as Slack and Google
-    Workspace: one row each, switch kept, tools and old sign-ins cleared."""
-    from app.actions import mcp_presets
-
-    monkeypatch.setenv("SLACK_CLIENT_ID", "slack-id")
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", "google-id")
-    org_id = store.create_organization(f"MCP {uuid.uuid4().hex[:8]}")
-    org_cleanup.append(org_id)
-    made = {u: mcp_store.create_server(org_id, name=u, url=u, auth="oauth", oauth={"x": 1},
-                                       tools=[CREATE], created_by=None) for u in mcp_presets.RETIRED}
-    drive = made["https://drivemcp.googleapis.com/mcp/v1"]
-    mcp_store.set_mode(org_id, drive, "create_task", "write")
-    mcp_store.set_enabled(org_id, made["https://mcp.slack.com/mcp"].id, False)
-
-    servers = mcp_store.list_servers(org_id)
-    assert sorted(s.name for s in servers) == ["Google Workspace", "Slack"]
-    slack, google = sorted(servers, key=lambda s: s.name, reverse=True)
-    assert slack.preset is mcp_presets.SLACK and not slack.enabled and slack.oauth["client_id"] == "slack-id"
-    assert google.id == drive.id and google.preset is mcp_presets.GOOGLE_WORKSPACE
-    assert google.tools == [] and google.tool_modes == {}
 
 
 def test_an_optional_value_nobody_asked_for_is_left_out_and_said():

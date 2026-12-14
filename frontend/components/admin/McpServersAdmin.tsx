@@ -42,9 +42,6 @@ export function McpServersAdmin({ disabled }: { disabled: boolean }) {
   const [servers, setServers] = useState<McpServerAdmin[] | null>(null);
   const [presets, setPresets] = useState<McpPreset[]>([]);
   const [signInReady, setSignInReady] = useState(true);
-  const [adding, setAdding] = useState(false);
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -112,14 +109,6 @@ export function McpServersAdmin({ disabled }: { disabled: boolean }) {
           <h2 id="actions-tools">Tools</h2>
           <p className="muted">Choose which tools Agent mode can use. Every write waits for approval.</p>
         </div>
-        <button
-          type="button"
-          className="button button-secondary button-sm"
-          onClick={() => setAdding((v) => !v)}
-          disabled={disabled}
-        >
-          {adding ? "Cancel" : "+ Custom server"}
-        </button>
       </div>
 
       {error && (
@@ -128,40 +117,6 @@ export function McpServersAdmin({ disabled }: { disabled: boolean }) {
         </div>
       )}
       {!signInReady && <p className="muted">Set FRONTEND_URL on the server before adding tools that need sign-in.</p>}
-
-      {adding && (
-        <form
-          className="mcp-add"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void run("add", async () => {
-              await api.addMcpServer({ name: name.trim(), url: url.trim() });
-              setName("");
-              setUrl("");
-              setAdding(false);
-            });
-          }}
-        >
-          <input
-            className="input"
-            aria-label="Name"
-            placeholder="Name, e.g. Asana"
-            maxLength={60}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <input
-            className="input"
-            aria-label="MCP server address"
-            placeholder="https://mcp.example.com/mcp"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-          <button className="button button-sm" type="submit" disabled={busy === "add" || !name.trim() || !url.trim()}>
-            {busy === "add" ? "Adding…" : "Add"}
-          </button>
-        </form>
-      )}
 
       {rows.length > 0 && (
         <ul className="mcp-list">
