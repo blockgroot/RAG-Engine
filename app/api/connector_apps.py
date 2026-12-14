@@ -63,6 +63,8 @@ def slack_manifest(api_base: str, key: str, redirect_urls: list[str]) -> dict:
                 "request_url": f"{api_base}/slack/interactivity/{key}",
             },
             "org_deploy_enabled": False,
+            # Agent mode: Slack's own MCP server (mcp.slack.com) admits this app.
+            "is_mcp_enabled": True,
             "socket_mode_enabled": False,
             # Handbook keeps the bot token, which never expires.
             "token_rotation_enabled": False,

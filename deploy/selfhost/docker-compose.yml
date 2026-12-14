@@ -22,8 +22,6 @@ x-backend: &backend
     FRONTEND_URL: https://${HANDBOOK_DOMAIN}
     # Drive live updates (off when unset, so it is turned on here).
     DRIVE_PUSH_BASE_URL: https://${HANDBOOK_DOMAIN}/api
-    # Agent mode's own MCP servers, reached inside this install.
-    HANDBOOK_MCP_URL: http://api:8000/mcp
     # caddy overwrites X-Real-IP, so a visitor cannot pick their own
     # rate-limit bucket by sending a header (app/security/client_ip.py).
     CLIENT_IP_HEADER: x-real-ip

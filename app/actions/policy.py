@@ -131,8 +131,7 @@ def space_sources(org_id: str, workspace_id: str | None) -> set[str] | None:
 
 
 def server_in_space(server, sources: set[str] | None) -> bool:
-    """A connector's server belongs in a space that connected that connector; a
-    server added by address (no connector) is the admin's, wherever Act is on."""
+    """A connector's server belongs in a space that connected that connector."""
     preset = server.preset
     return sources is None or preset is None or preset.source is None or preset.source in sources
 

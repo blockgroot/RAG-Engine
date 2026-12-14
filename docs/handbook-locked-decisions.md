@@ -50,3 +50,10 @@
 - Each number is replaced with a label such as `<PAN_1>`, and the real value is put back in the reply.
 - If the check fails, nothing is sent.
 - **Bank account numbers are not hidden.** We find a number by its format and its check digit, and a bank account number has no fixed format. It looks the same as an order ID, an invoice number or any other long number. Hiding it would also hide those, and answers about orders and invoices would break.
+
+## Agent mode uses each vendor's own MCP server (2026-12-14)
+
+- **Slack and Google too:** Slack's `mcp.slack.com` and Google's Drive, Docs and Sheets MCP servers. Handbook runs no MCP server of its own.
+- **Why now:** Slack's server admits only internal or Marketplace apps, and every company now uses its own Slack app, which is internal. Google's servers became generally available on 24 Nov 2026.
+- **What we keep on our side:** each person signs in with their own account, checked to be the company's; no formula is written into a Sheet; a Google file is shared only with a company member.
+- **No custom servers:** an admin adds only the five connectors (Notion, Linear, GitHub, Slack, Google Workspace). A server added by its address had no check that the account signing in is the company's, so company content could leave the company.

@@ -98,7 +98,7 @@ If a colleague asks you, just reply. You may then **Share** your answer with eve
 
 ## 10. Agent mode
 
-Off until the admin turns it on. It files issues, posts in Slack, writes pages and so on, from your own account. First sign in to each tool under **Account → Agent**. Each action is a card: **Approve**, **Edit**, **Ask for changes** or **Cancel**. Nothing is sent without **Approve**; cards expire after 15 minutes.
+Off until the admin turns it on. It files issues, posts in Slack, writes pages and so on, from your own account. First sign in to each tool under **Account → Agent** (for Google, one sign-in covers Drive, Docs and Sheets). Each action is a card: **Approve**, **Edit**, **Ask for changes** or **Cancel**. Nothing is sent without **Approve**; cards expire after 15 minutes.
 
 ---
 

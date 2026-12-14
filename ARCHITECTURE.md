@@ -56,7 +56,7 @@ A **multi-tenant Retrieval-Augmented Generation (RAG) platform for company Q&A o
 | Files | Cloudinary | Chat uploads: original bytes and extracted text as private authenticated assets; with no Cloudinary keys uploads are off |
 | Email | SMTP, Resend or SendGrid | `EMAIL_SENDER=console` prints links locally and is not a production sender |
 | Safety | Prompt policy, scrubber, link provenance, canary, safeguard model, identifier masking | `app/security/`, `app/guard/`, `app/privacy/` |
-| Writes into tools | MCP (Model Context Protocol) | Agent mode only, through servers an admin adds; Slack and Google through Handbook's own MCP servers (`app/mcphost/`) |
+| Writes into tools | MCP (Model Context Protocol) | Agent mode only, through servers an admin adds; every preset is the vendor's own server, Slack and Google signed in through the company's own app |
 | Frontend | Next.js 15, plain CSS | Session only in the httpOnly cookie |
 | Tests/eval | `pytest` + optional **RAGAS** (`[eval]` extra) | |
 
@@ -97,7 +97,7 @@ flowchart TB
 
     subgraph Writes["app/actions — Agent mode"]
         LOOP["tool loop, paused at each write"]
-        MCP["MCP servers (presets, admin-added, app/mcphost)"]
+        MCP["MCP servers (vendor presets, admin-added)"]
     end
 
     subgraph Data["Postgres + pgvector"]
@@ -205,7 +205,7 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 `app/actions/` and its own routes; Ask, Chart, sync and the Slack bot import nothing from it.
 
 1. **Off until allowed.** A company admin turns Agent mode on (`policy.act_on`, stored in `action_policies`); every tool starts off and is set to off, read (a lookup while drafting) or write (a card). A space's owner can narrow it for the space.
-2. **MCP only.** Every write goes through an MCP server an admin added. Linear, Notion and GitHub are presets pointing at the vendors' servers; Slack and Google are Handbook's own servers (`app/mcphost/`, `POST /mcp/<name>`) over the vendors' regular APIs, with the person's token forwarded. Each person signs in to each server with their own account (`user_connections`), checked to be the company's.
+2. **MCP only.** Every write goes through an MCP server an admin added. Linear, Notion, GitHub, Slack (`mcp.slack.com`) and Google (its Drive, Docs and Sheets servers, one sign-in) are presets pointing at the vendors' servers; Slack and Google sign in through the company's own app. Each person signs in to each server with their own account (`user_connections`), checked to be the company's.
 3. **One tool loop, paused at each write** (`loop._agent_loop`, `act_runs`). Company content is read only through Ask's own retrieval for words quoted from the request. At most `loop.MAX_ACTIONS` (5) cards per request.
 4. **Approve, then run.** A write runs only from `confirm`, by the person who proposed it, before `expires_at`, with the stored payload (`store.claim`). Private content never goes somewhere public; a wider or unknown audience needs a tick. Every outcome is recorded in `actions`.
 5. **Slack.** `agent …` (or `act …`), or a message a model check reads as asking for an action, in a DM drafts as the person; in a channel it drafts from every tool as the channel's room (only what every member can open), the card is shown only to the asker and approved in the web app.
@@ -256,13 +256,12 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 | `chartrender/` | `ChartRenderer` | `matplotlib_renderer.py` | PNG charts for Slack. |
 | `attachments/` | — | `extract`, `limits`, `store`, `blobstore` | Chat uploads; bytes + extracted text in Cloudinary; off without it. |
 | `actions/` | `base.py` | `loop`, `service`, `mcp*`, `policy`, `exposure`, `store` | Agent mode (§6.5). |
-| `mcphost/` | `base.py` | `slack.py`, `google.py` | Handbook's own MCP servers over Slack's and Google's regular APIs. |
 | `feedback/` | — | `store.py`, `topics.py` | Answer ratings and documentation gaps, grouped into topics. |
 | `schedulers/` | — | `store`, `activity`, `runner`, `worker` | Scheduled reports, emailed via `auth/email.py`. |
 | `updates/` | — | `check.py`, `announce.py` | The version running, the release feed, and the release email to self-hosted admins. |
 | `jobs/` | — | `queue`, `worker`, `autosync`, `scheduler_queue`, `retention` | Durable ingestion queue; interval + push-triggered sync; hourly upkeep, including bounded purges of tables that only grow. |
 | `auth/` | `OAuthProvider` | per-connector OAuth, `org_apps`, `magic_link`, `session`, `email`, `email_change`, `users` | Sign-in, connector auth, each company's own Google and Slack app, email delivery, email change, the company email domain. |
-| `api/` | — | FastAPI routers incl. `slack_events.py`, `slack_act.py`, `webhooks.py`, `mcp_host.py`, `notifications.py`, `ask_friend.py`, `updates.py` | The only place `org_id` enters a request (from the session). |
+| `api/` | — | FastAPI routers incl. `slack_events.py`, `slack_act.py`, `webhooks.py`, `notifications.py`, `ask_friend.py`, `updates.py` | The only place `org_id` enters a request (from the session). |
 
 **Other top-level:**
 - `evaluation/` — golden-set eval (deterministic path-firing tier + RAGAS tier). Peer to `scripts/`/`tests/`.
@@ -341,7 +340,7 @@ All read in `app/config/` and imported through `app/config/settings.py`. The ann
 | **Safety** | `GUARD_MODE` (off), `GUARD_API_KEY` + `GUARD_BASE_URL` (both or neither), `GUARD_SAFEGUARD_MODEL`, `RAG_AUDIT_ENABLED` (false), `MASK_IDENTIFIERS` (true) |
 | **Limits** | `RATE_LIMIT_*` (incl. `RATE_LIMIT_ASK_FRIEND_PER_DAY`, 20), `REQUEST_MAX_MODEL_CALLS` (40), `REDIS_URL`, `CHAT_MAX_CONCURRENT` (20), `CHAT_MAX_CONCURRENT_PER_PERSON` (2), `AI_TOKEN_LIMITS`, `AI_PRICES`, `AI_PERSON_DOLLARS_PER_DAY` (0.50), `AI_COMPANY_DOLLARS_PER_DAY` (3.30); 0 turns a limit off |
 | **Tables** | `DOCTABLES_TEXT_ENABLED` (true), `DOCTABLES_ANSWERS_ENABLED` (false), `DOCTABLES_BACKFILL_BATCH` (20) |
-| **Agent mode** | `ACTION_TTL_SECONDS` (900), `ACTION_RATE_PER_HOUR` (100), `ACTIONS_BLOCK_WIDER` (false), `MCP_*`, `HANDBOOK_MCP_URL` |
+| **Agent mode** | `ACTION_TTL_SECONDS` (900), `ACTION_RATE_PER_HOUR` (100), `ACTIONS_BLOCK_WIDER` (false), `MCP_*` |
 | **Email** | `EMAIL_SENDER` (`console` in code; `smtp`, `resend` or `sendgrid` for real mail) |
 | **Install** | `HANDBOOK_DEPLOYMENT` (`cloud` or `selfhosted`), `HANDBOOK_VERSION`, `UPDATE_CHECK_ENABLED`, `UPDATER_URL` + `UPDATER_TOKEN`, `SIGNUP_ENABLED` (off in the self-hosted compose) |
 | **Freshness** | Webhook secrets for Slack, Linear, Notion; `DRIVE_PUSH_BASE_URL` |

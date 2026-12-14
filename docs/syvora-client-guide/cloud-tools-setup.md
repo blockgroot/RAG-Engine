@@ -98,6 +98,8 @@ Without it, uploads are off and the attach button is hidden.
 
 Each company creates its own Google and Slack apps in Handbook
 (**Sources → Your company's apps**; see the [admin guide](syvora-admin-guide.md), Parts 3–4).
+Agent mode uses Slack's and Google's own MCP servers through those same apps: nothing to set
+on Render for it (`HANDBOOK_MCP_URL` is gone; remove it if it is set).
 
 Your one step, so Drive changes arrive in minutes:
 
