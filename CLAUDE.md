@@ -559,8 +559,10 @@ Admin › Actions; Slack `agent …`, old `act …` still works); code, routes a
 keep `act`. `app/actions/` and its own routes; Ask, Chart, sync and
 the Slack bot import nothing from it. **Every write goes through an MCP server an
 admin added** (`actions/mcp*.py`; the five connectors are presets in
-`mcp_presets.py`); there are no hand-written per-tool actions. Every tool starts
-off; the admin sets each to off, read ("lookup": runs while drafting, no card) or
+`mcp_presets.py`); there are no hand-written per-tool actions. A connector's tools,
+when FIRST listed, start with every read on as a lookup and its everyday writes
+(`Preset.defaults`) on as writes, never a destructive one (`mcp_store.default_modes`);
+a later refresh keeps the admin's choice. The admin sets each to off, read ("lookup": runs while drafting, no card) or
 write (a card). Nothing is blocked by Handbook: the admin decides ("Turn all on"
 turns on everything). A destructive tool is decided by its NAME (`mcp_store.destructive`;
 MCP's `destructiveHint` also marks ordinary saves such as Linear's `save_issue`): it is
@@ -581,7 +583,9 @@ company content leaves the company. Every preset is the vendor's own server: Sla
 made in its workspace and not distributed, is internal; the admin turns MCP on under the
 app's Agents), and Google is its Drive, Docs and Sheets servers, one group, one sign-in.
 Every company sets up its own Slack and Google app first; there is no Handbook-run
-fallback. Slack posts with the person's USER token (never the bot's). Google uses
+fallback. Slack posts with the person's USER token (never the bot's), signed in with every
+scope Slack's server supports (`mcp_presets.SLACK_SCOPES`, also the manifest's user scopes):
+Slack lists only the tools the granted scopes allow, and the admin decides, not the scopes. Google uses
 `drive.file` + `documents` + `spreadsheets` (no restricted scope). Google's Sheets server
 has no RAW switch, so cells are plain values only: its formula tool and a batch update
 carrying a `formulaValue` are refused; a file is shared only with a company member, never
@@ -633,7 +637,8 @@ owner's own `act` row (`act_on(org, ws)`): on until the owner turns it off. The 
 may also switch off a tool or a whole server for their space (`policy.space_off`, rows
 `mcp:<server>[:<tool>]`); only "off" rows count, checked when offering and at confirm.
 In a space, a connector's tools exist only if that connector is connected IN that space
-(`Preset.source`, `policy.space_sources`); a server added by address has no connector.
+(`Preset.source`, `policy.space_sources`). Only a preset can be added (`AddServer.preset`);
+there is no server by address, so every server has its account and target checks.
 A space only narrows; company-wide use follows the company switch alone. Admins see switches only,
 never what a person drafted or sent.
 

@@ -44,7 +44,7 @@ Slack calls Handbook at its public address for events and buttons, so the bot wo
 2. **Event Subscriptions → Subscribe to events on behalf of users**: add `message.im` → **Save Changes**.
 3. If Slack shows a banner asking to reinstall the app, press it. Nobody reconnects Slack in Handbook; people sign in for Ask a friend the first time they send by Slack.
 
-**Slack app created from an install package of version 0.4.1 or earlier?** Agent mode now posts through Slack's own MCP server. In Slack's app settings, open **Agents & AI Apps** and turn **Model Context Protocol** on. Then, in Handbook, remove Slack under **Actions** and add it again; each person signs in to it once more under **Account → Agent**.
+**Slack app created from an install package of version 0.4.1 or earlier?** Agent mode now posts through Slack's own MCP server. In Slack's app settings, open **Agents** and turn **Slack Model Context Protocol (MCP) Server** on (leave **Agent experience** off). Agent mode also asks for every user scope Slack's MCP server supports (search, canvases, reactions and more), so all of Slack's tools are listed: open **App Manifest**, paste the template from the new package, save and reinstall the app. Then, in Handbook, remove Slack under **Actions** and add it again; each person signs in to it once more under **Account → Agent**.
 
 **What the template sets**
 - Two sign-in addresses: connecting Slack (also each person's **Connect Slack** for Ask a friend), and Agent mode.
@@ -220,28 +220,16 @@ Linear has no app template.
 
 Agent mode lets people ask Handbook to do things in a tool, such as post a Slack message or create a GitHub issue. Each action is shown on a card and runs only when they approve it.
 
-Every tool in Agent mode is that vendor's own MCP server. Handbook runs none of its own.
+Every tool in Agent mode is that vendor's own MCP server. Handbook runs none of its own. Only these five can be added: there is no option to add another MCP server by its address.
 
 - **Slack:** Slack's server (`mcp.slack.com`), signed in through your Slack app (MCP on, see above), with each person's own Slack account. A post always goes out as that person, never the bot.
 - **Google:** Google's Drive, Docs and Sheets servers, shown as one **Google Workspace** tile with one sign-in, through your Google client (the three MCP APIs enabled, see above). Handbook writes cells as plain values: a formula is refused. It shares a file only with someone in your company, never by public link or to a Chat space.
 - **GitHub:** GitHub's server, through the GitHub App above (second callback address).
 - **Notion and Linear:** their own hosted servers. No extra app is needed.
 
-These tools take ids, not names. So that people can say "the Sheet *Q4 plan*" or "#general", also turn on the tools that find things (for Google, **search_files**; for Slack, its search and list tools) as **Read**.
+These tools take ids, not names, so the tools that find things (for Google, **search_files**; for Slack, its search and list tools) start on as **Read**: people can say "the Sheet *Q4 plan*" or "#general".
 
-Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first, then tool by tool. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. In Slack, `agent …` works once the company switch is on; asking in plain words needs the **DMs** or **channels** switch on the same page.
-
-### Add another MCP server
-
-Any tool with a remote MCP server can be added. It must:
-- be at a public `https://` address (Streamable HTTP);
-- either need no sign-in, or support MCP's standard sign-in: dynamic client registration and PKCE. Otherwise Handbook says *"The server doesn't let apps register themselves"*.
-
-Steps:
-1. **Actions → + Custom server**: a **Name** (for example `Asana`) and the **MCP server address** → **Add**.
-2. If the server needs sign-in, its tools are listed once you sign in yourself: **Account → Agent → Your sign-ins → Sign in**, then **Refresh tools** on **Actions**.
-3. Turn on each tool. All start off. A tool can run as **Read** (no card) only if the server marks it read-only; otherwise it is a **Write** with a card.
-4. Each person signs in with their **own** account under **Account → Agent** the first time. Handbook registers itself with the server, so you create no app and enter no key; sign-ins return to `https://<domain>/api/act/mcp/callback`.
+Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first. When a tool is added, its reads and everyday writes (send a message, create or update a doc, sheet, page or issue) start on and delete-type actions start off; change any of them there. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. In Slack, `agent …` works once the company switch is on; asking in plain words needs the **DMs** or **channels** switch on the same page.
 
 A tool whose definition changes is turned off until you turn it on again. **Remove** forgets everyone's sign-in to it.
 

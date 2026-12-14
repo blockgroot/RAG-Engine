@@ -131,6 +131,8 @@ def test_slack_signs_in_as_the_person_never_the_bot():
     oauth = mcp_client.discover(preset.url, "https://hb.example/cb", preset=preset)
     assert oauth["authorization_endpoint"].endswith("/oauth/v2_user/authorize")
     assert "chat:write" in oauth["scope"].split() and "im:write" in oauth["scope"].split()
+    # Every scope Slack's server supports, so all its tools are listed (search too).
+    assert {"search:read.public", "search:read.users", "canvases:write"} <= set(oauth["scope"].split())
 
 
 def test_a_preset_client_secret_comes_from_settings_never_stored(monkeypatch):
@@ -257,3 +259,24 @@ def test_github_offers_owner_as_optional_and_fills_it(monkeypatch):
     checked(lambda org, tool, a: None)
     with pytest.raises(ActionRejected, match="needs owner"):
         action.prepare(args, ctx)
+
+
+def test_a_connectors_reads_and_everyday_writes_start_on_and_nothing_destructive():
+    from app.actions import mcp_store
+
+    def server(url, *tools):
+        return mcp_store.McpServer("s", "org", "x", url, "oauth", None, list(tools), {}, True)
+
+    sheets = server("https://sheetsmcp.googleapis.com/mcp/v1",
+                    {"name": "get_values", "annotations": {"readOnlyHint": True}},
+                    {"name": "update_values"}, {"name": "update_formulas"}, {"name": "batch_clear_values"})
+    assert mcp_store.default_modes(sheets) == {"get_values": "lookup", "update_values": "write"}
+    linear = server("https://mcp.linear.app/mcp",
+                    {"name": "list_issues"}, {"name": "save_issue"}, {"name": "delete_issue"}, {"name": "save_project"})
+    assert mcp_store.default_modes(linear) == {"list_issues": "lookup", "save_issue": "write"}
+    slack = server("https://mcp.slack.com/mcp", {"name": "slack_search_public"}, {"name": "slack_send_message"},
+                   {"name": "slack_add_reaction"}, {"name": "slack_get_file_upload_url"},
+                   {"name": "slack_send_message_draft"}, {"name": "slack_read_thread"})
+    assert mcp_store.default_modes(slack) == {"slack_search_public": "lookup", "slack_send_message": "write",
+                                              "slack_read_thread": "lookup"}
+    assert mcp_store.default_modes(server("https://mcp.example.com/mcp", {"name": "list_x"})) == {}  # no connector

@@ -54,7 +54,7 @@ export const actionsApi = {
   adminMcp: () =>
     request<{ servers: McpServerAdmin[]; presets: McpPreset[]; sign_in_ready: boolean }>("/admin/mcp"),
   /** Add a connector by its preset key, or any server by name and address. */
-  addMcpServer: (server: { preset: string } | { name: string; url: string }) =>
+  addMcpServer: (server: { preset: string }) =>
     request<McpServerAdmin>("/admin/mcp", { method: "POST", body: JSON.stringify(server) }),
   /** "all": reads as lookups, every write as a write (each approved on a card). */
   setMcpModes: (id: string, choice: "all" | "off") =>

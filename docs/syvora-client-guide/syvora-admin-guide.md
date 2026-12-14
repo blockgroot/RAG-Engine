@@ -56,7 +56,7 @@ Needs permission to install apps in Syvora's Slack.
 - [ ] Pick Syvora's workspace → **Create**. (Empty box? Use Handbook's template on Slack's **JSON** tab.) If the Request URL fails, continue to **App Settings**.
 - [ ] **Basic Information → App Credentials** → copy **Client ID**, **Client Secret**, **Signing Secret** into Handbook → **Save**. Card shows **Ready**.
 - [ ] Slack **Event Subscriptions → Retry**. It shows **Verified**.
-- [ ] Slack **Agents & AI Apps**: **Model Context Protocol** is **On** (the template turns it on). Leave **Manage Distribution** off.
+- [ ] Slack **Agents**: **Slack Model Context Protocol (MCP) Server** is **On** (the template turns it on). Leave **Manage Distribution** off.
 - [ ] Save the three values in the password manager.
 
 | Problem | Fix |
@@ -64,7 +64,7 @@ Needs permission to install apps in Syvora's Slack.
 | Retry fails | Check the Handbook card says **Ready**, retry |
 | Secret exposed | Regenerate in Slack → **Change keys** → **Reconnect** |
 | Ask a friend never sees replies | Add user scopes `im:history`, `files:read` and user event `message.im`; reinstall |
-| Agent mode can't sign in to Slack | Turn **Model Context Protocol** on under **Agents & AI Apps**; check **Manage Distribution** is off |
+| Agent mode can't sign in to Slack | Turn **Slack Model Context Protocol (MCP) Server** on under **Agents**; check **Manage Distribution** is off |
 
 ---
 

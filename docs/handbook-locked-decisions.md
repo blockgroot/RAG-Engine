@@ -56,3 +56,4 @@
 - **Slack and Google too:** Slack's `mcp.slack.com` and Google's Drive, Docs and Sheets MCP servers. Handbook runs no MCP server of its own.
 - **Why now:** Slack's server admits only internal or Marketplace apps, and every company now uses its own Slack app, which is internal. Google's servers became generally available on 24 Nov 2026.
 - **What we keep on our side:** each person signs in with their own account, checked to be the company's; no formula is written into a Sheet; a Google file is shared only with a company member.
+- **No custom servers:** an admin adds only the five connectors (Notion, Linear, GitHub, Slack, Google Workspace). A server added by its address had no check that the account signing in is the company's, so company content could leave the company.

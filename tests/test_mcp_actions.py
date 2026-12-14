@@ -278,9 +278,13 @@ def test_an_admin_adds_a_server_and_chooses_each_tools_mode(client, server, stor
     cookies = {"session": create_session_token(admin)}
     policy.set_policy(org_id, policy.ACT_KEY, True)
 
-    added = client.post("/admin/mcp", json={"name": "Asana", "url": URL}, cookies=cookies).json()
+    # No server by address: only a connector's preset can be added.
+    assert client.post("/admin/mcp", json={"name": "Asana", "url": URL}, cookies=cookies).status_code == 422
+    assert client.post("/admin/mcp", json={"preset": "asana"}, cookies=cookies).status_code == 404
+    sid = mcp_store.create_server(org_id, name="Asana", url=URL, auth="none", oauth=None,
+                                  tools=[CREATE, FIND, DELETE], created_by=admin.id).id
+    added = client.get("/admin/mcp", cookies=cookies).json()["servers"][0]
     assert added["auth"] == "none" and {t["mode"] for t in added["tools"]} == {"off"}
-    sid = added["id"]
     assert client.put(f"/admin/mcp/{sid}/tools/delete_task", json={"mode": "write"}, cookies=cookies).json()["mode"] == "write"
     client.put(f"/admin/mcp/{sid}/tools", json={"choice": "off"}, cookies=cookies)
     turned = client.put(f"/admin/mcp/{sid}/tools", json={"choice": "all"}, cookies=cookies).json()
@@ -314,7 +318,8 @@ def test_a_space_owner_only_switches_tools_off_for_their_space(client, server, s
     cookies = {"session": create_session_token(admin)}
     policy.set_policy(org_id, policy.ACT_KEY, True)
     ws = create_workspace(org_id, "Ops", admin.id)
-    sid = client.post("/admin/mcp", json={"name": "Asana", "url": URL}, cookies=cookies).json()["id"]
+    sid = mcp_store.create_server(org_id, name="Asana", url=URL, auth="none", oauth=None,
+                                  tools=[CREATE, FIND, DELETE], created_by=admin.id).id
     client.put(f"/admin/mcp/{sid}/tools/create_task", json={"mode": "write"}, cookies=cookies)
     client.put(f"/admin/mcp/{sid}/tools/list_projects", json={"mode": "lookup"}, cookies=cookies)
 
