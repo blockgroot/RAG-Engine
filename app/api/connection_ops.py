@@ -15,7 +15,7 @@ from ..auth.credentials import (
 from ..core.exceptions import ConfigurationError, OAuthReauthRequiredError, SourceError
 from ..db.connection import get_connection
 from ..sources.factory import INDEXED_PROVIDERS
-from ..sources.google_drive_utils import preflight_folder_sharing
+from ..sources.google_drive_utils import MAX_DRIVE_FOLDERS, drive_folder_ids, preflight_folder_sharing
 from ..vectorstore import build_vector_store
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,41 @@ def disconnect_connection(
     return {"provider": provider, "documents_purged": purged}
 
 
-def drive_sharing_report(token: str, folder_id: str) -> dict | None:
+def drive_folder_values(body: dict) -> list[str]:
+    """The picked folders (links or ids): ``folder_urls``, or one ``folder_url``
+    as before. The whole list is saved; a folder left out is dropped."""
+    from .validation import MAX_URL_CHARS, bounded
+
+    raw = body.get("folder_urls")
+    if raw is None:
+        raw = [body.get("folder_url") or ""]
+    if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw) or len(raw) > MAX_DRIVE_FOLDERS:
+        raise HTTPException(status_code=400,
+                            detail=f"folder_urls must be a list of at most {MAX_DRIVE_FOLDERS} folder links or ids")
+    return [bounded(v.strip(), field="folder_urls", limit=MAX_URL_CHARS) for v in raw]
+
+
+def saved_drive_folders(org_id: str, provider: str, *, workspace_id: str | None = None) -> list[str]:
+    return drive_folder_ids(get_connection_config(org_id, provider, workspace_id=workspace_id))
+
+
+def drive_folders_dropped(before: list[str], config: dict) -> bool:
+    """A saved folder is no longer picked: its files are purged now (adding one is not a change)."""
+    return bool(before) and not set(before) <= set(drive_folder_ids(config))
+
+
+def drive_sharing_for(token: str, config: dict, before: list[str]) -> dict | None:
+    """The first sharing warning among the NEWLY picked folders (those were just chosen)."""
+    folders = config.get("folders") or []
+    for f in folders:
+        if f["id"] not in before:
+            report = drive_sharing_report(token, f["id"], name=f["name"] if len(folders) > 1 else None)
+            if report:
+                return report
+    return None
+
+
+def drive_sharing_report(token: str, folder_id: str, name: str | None = None) -> dict | None:
     """A warning if this folder has files whose sharing we cannot read.
 
     Returned by both folder-save routes so whoever picks the folder sees it
@@ -82,7 +116,7 @@ def drive_sharing_report(token: str, folder_id: str) -> dict | None:
         "checked": checked,
         "files": report["files"],
         "truncated": report["truncated"],
-        "title": f"Only you will see {n} {files} in this folder",
+        "title": f"Only you will see {n} {files} in {name or 'this folder'}",
         # Consequence first, no jargon. "Only you": such a file is indexed for the
         # connected account alone (`DocAccess.owner_only`), not left out.
         "detail": (
@@ -98,19 +132,6 @@ def drive_sharing_report(token: str, folder_id: str) -> dict | None:
             "settings. Then save the folder again."
         ),
     }
-
-
-def folder_id_changed(
-    org_id: str,
-    provider: str,
-    new_folder_id: str,
-    *,
-    workspace_id: str | None = None,
-) -> bool:
-    """True when a Drive folder PUT replaces a different previously-saved id."""
-    existing = get_connection_config(org_id, provider, workspace_id=workspace_id) or {}
-    old = existing.get("folder_id")
-    return bool(old) and old != new_folder_id
 
 
 def slack_channels_changed(

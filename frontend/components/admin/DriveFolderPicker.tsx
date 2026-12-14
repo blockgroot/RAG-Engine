@@ -10,8 +10,7 @@ export function DriveFolderPicker({
   workspaceId,
   inputId = "drive-folder",
   mode = "set",
-  currentFolderId,
-  currentFolderName,
+  currentFolderIds = [],
   onSaved,
   onError,
   onCancel,
@@ -19,9 +18,9 @@ export function DriveFolderPicker({
   connectionId: string;
   workspaceId?: string;
   inputId?: string;
-  mode?: "set" | "change";
-  currentFolderId?: string | null;
-  currentFolderName?: string | null;
+  /** "add": saved beside the folders already picked. */
+  mode?: "set" | "add";
+  currentFolderIds?: string[];
   onSaved: (
     config: ConnectionSourceConfig,
     meta?: {
@@ -88,19 +87,17 @@ export function DriveFolderPicker({
 
   async function saveFolder(value: string) {
     if (!value) return;
-    if (
-      currentFolderId &&
-      (value === currentFolderId || value.includes(currentFolderId))
-    ) {
+    if (currentFolderIds.some((id) => value === id || value.includes(id))) {
       onCancel?.();
       return;
     }
+    const folders = mode === "add" ? [...currentFolderIds, value] : [value];
     setSaving(true);
     onError?.("");
     try {
       const result = workspaceId
-        ? await api.setWorkspaceConnectionConfig(workspaceId, connectionId, value)
-        : await api.setConnectionConfig(connectionId, value);
+        ? await api.setWorkspaceConnectionConfig(workspaceId, connectionId, folders)
+        : await api.setConnectionConfig(connectionId, folders);
       setFolderUrl("");
       setFolderResults([]);
       setDropdownOpen(false);
@@ -122,19 +119,17 @@ export function DriveFolderPicker({
     saveFolder(folderUrl.trim());
   }
 
-  const isChange = mode === "change";
+  const isAdd = mode === "add";
 
   return (
     <form onSubmit={handleSubmit} className="stack">
-      <p className="muted" style={{ margin: 0 }}>
-        {isChange
-          ? currentFolderName
-            ? `Currently: ${currentFolderName}. Pick a different folder — Update will drop docs that are no longer in scope.`
-            : "Pick a different Drive folder. Update will drop docs that are no longer in scope."
-          : "Choose a Drive folder to use."}
-      </p>
+      {!isAdd && (
+        <p className="muted" style={{ margin: 0 }}>
+          Choose a Drive folder to use. You can add more folders after.
+        </p>
+      )}
       <div className="field folder-picker-field">
-        <label htmlFor={inputId}>{isChange ? "New folder" : "Folder"}</label>
+        <label htmlFor={inputId}>{isAdd ? "Add a folder" : "Folder"}</label>
         <input
           id={inputId}
           className="input"
@@ -168,7 +163,7 @@ export function DriveFolderPicker({
                   onClick={() => saveFolder(folder.id)}
                 >
                   {folder.name}
-                  {currentFolderId && folder.id === currentFolderId ? " (current)" : ""}
+                  {currentFolderIds.includes(folder.id) ? " (added)" : ""}
                 </button>
               ))}
           </div>
@@ -176,16 +171,16 @@ export function DriveFolderPicker({
       </div>
       <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
         <button className="button" type="submit" disabled={saving || !folderUrl.trim()}>
-          {saving ? "Saving…" : isChange ? "Save new folder" : "Save folder"}
+          {saving ? "Saving…" : isAdd ? "Add folder" : "Save folder"}
         </button>
-        {isChange && onCancel && (
+        {isAdd && onCancel && (
           <button
             className="button button-secondary"
             type="button"
             disabled={saving}
             onClick={onCancel}
           >
-            Cancel
+            Done
           </button>
         )}
       </div>

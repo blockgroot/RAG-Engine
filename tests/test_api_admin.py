@@ -351,6 +351,52 @@ def test_put_google_config_overwrites_existing_folder(client, admin_org, monkeyp
 
 
 @requires_db
+def test_put_google_config_adds_and_drops_folders(client, admin_org, monkeypatch):
+    """Several folders: adding one keeps what is indexed; dropping one purges."""
+    org_id, cookies = admin_org
+    connection_id = _save_google(org_id)
+    names = {"folder-hr-01": "HR", "folder-fin-01": "Finance"}
+
+    class R:
+        status_code = 200
+
+        def __init__(self, body):
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    def fake_get(url, *a, params=None, **k):
+        fid = url.rstrip("/").rsplit("/", 1)[-1]
+        if fid in names:
+            return R({"id": fid, "name": names[fid], "mimeType": "application/vnd.google-apps.folder"})
+        return R({"files": []})  # the sharing check of a new folder
+
+    purged = []
+    monkeypatch.setattr("app.sources.google_drive_utils.httpx.get", fake_get)
+    monkeypatch.setattr("app.api.admin.purge_provider_documents", lambda *a, **k: purged.append(a) or 3)
+    put = lambda folders: client.put(f"/admin/connections/{connection_id}/config",  # noqa: E731
+                                      json={"folder_urls": folders}, cookies=cookies)
+
+    first = put(["folder-hr-01"]).json()
+    assert first["config"]["folders"] == [{"id": "folder-hr-01", "name": "HR"}]
+    both = put(["folder-hr-01", "https://drive.google.com/drive/folders/folder-fin-01"]).json()
+    assert [f["name"] for f in both["config"]["folders"]] == ["HR", "Finance"]
+    assert both["config"]["folder_id"] == "folder-hr-01" and both["config"]["folder_name"] == "HR, Finance"
+    assert both["folder_changed"] is False and purged == []  # adding is not a change
+    dropped = put(["folder-fin-01"]).json()
+    assert dropped["folder_changed"] is True and dropped["documents_purged"] == 3
+    assert dropped["config"]["folder_id"] == "folder-fin-01"
+
+    assert put([]).status_code == 400
+    assert put([f"folder-many-{i:02d}" for i in range(21)]).status_code == 400
+    # One folder sent the old way still works.
+    old_way = client.put(f"/admin/connections/{connection_id}/config",
+                         json={"folder_url": "folder-hr-01"}, cookies=cookies).json()
+    assert old_way["config"]["folders"] == [{"id": "folder-hr-01", "name": "HR"}]
+
+
+@requires_db
 def test_search_drive_folders_returns_matches_and_filters_by_name(client, admin_org, monkeypatch):
     org_id, cookies = admin_org
     connection_id = _save_google(org_id)

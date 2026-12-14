@@ -188,6 +188,10 @@ export function ConnectionCard({
   const syncInProgress = !isLive && lastJob != null && ACTIVE.has(lastJob.status);
   const needsUpdate = !isLive && Boolean(changes?.has_changes);
   const folderConfigured = Boolean(connection?.source_config?.folder_id);
+  const driveFolders = connection?.source_config?.folders
+    ?? (connection?.source_config?.folder_id
+      ? [{ id: connection.source_config.folder_id, name: connection.source_config.folder_name || "Drive folder" }]
+      : []);
   const needsFolder = provider === "google" && connection && !folderConfigured;
   const channelIds = connection?.source_config?.channel_ids ?? [];
   const channelsConfigured = channelIds.length > 0;
@@ -200,6 +204,7 @@ export function ConnectionCard({
   const [changingTeams, setChangingTeams] = useState(false);
   const [invitingMembers, setInvitingMembers] = useState(false);
   const [folderHint, setFolderHint] = useState<string | null>(null);
+  const [removingFolder, setRemovingFolder] = useState<string | null>(null);
   // Files Google will not report sharing for, so not indexed. On the card:
   // the picker closes on save.
   const [sharing, setSharing] = useState<SharingWarning | null>(null);
@@ -261,6 +266,25 @@ export function ConnectionCard({
     !isLive && Boolean(lastJob) && !needsUpdate && !checkingChanges;
   const showGithubUpToDate =
     isLive && Boolean(connection) && githubListFresh && !refreshingScope && !scopeError;
+
+  /** Stop syncing one folder: its files are removed now, the others re-synced. */
+  async function removeFolder(id: string) {
+    if (!connection) return;
+    const keep = driveFolders.map((f) => f.id).filter((x) => x !== id);
+    setRemovingFolder(id);
+    setConfigError(null);
+    try {
+      const result = workspaceId
+        ? await api.setWorkspaceConnectionConfig(workspaceId, connection.id, keep)
+        : await api.setConnectionConfig(connection.id, keep);
+      setFolderHint("Folder removed. Its files are gone from Handbook; the other folders are re-indexing.");
+      onConfigSaved?.({ ...connection, source_config: result.config });
+    } catch (err) {
+      setConfigError(err instanceof Error ? err.message : "Could not remove that folder.");
+    } finally {
+      setRemovingFolder(null);
+    }
+  }
 
   async function handleDisconnect() {
     if (!connection || disconnecting) return;
@@ -347,7 +371,7 @@ export function ConnectionCard({
                   {" · "}
                   {connection.external_workspace_name || "Connected"}
                   {provider === "google" && folderConfigured
-                    ? ` · ${connection.source_config?.folder_name || "Drive folder"}`
+                    ? ` · ${driveFolders.length > 1 ? `${driveFolders.length} folders` : driveFolders[0]?.name}`
                     : ""}
                   {provider === "slack" && channelsConfigured
                     ? ` · ${channelIds.length} channel${channelIds.length === 1 ? "" : "s"}`
@@ -459,9 +483,9 @@ export function ConnectionCard({
                   setFolderHint(null);
                   setConfigError(null);
                 }}
-                title="Point this connection at a different Drive folder"
+                title="Add or remove the Drive folders this connection syncs"
               >
-                Change folder
+                Folders
               </button>
             )}
           {provider === "linear" &&
@@ -578,25 +602,34 @@ export function ConnectionCard({
 
       {provider === "google" && connection && folderConfigured && changingFolder && (
         <div className="stack" style={{ marginTop: "0.9rem" }}>
+          <ul className="stack" style={{ margin: 0, padding: 0, listStyle: "none", gap: "0.15rem" }}>
+            {driveFolders.map((f) => (
+              <li key={f.id} style={{ display: "flex", gap: "0.6rem", alignItems: "center", justifyContent: "space-between" }}>
+                <span>{f.name}</span>
+                {driveFolders.length > 1 && (
+                  <button
+                    type="button"
+                    className="button button-ghost button-sm"
+                    disabled={removingFolder !== null}
+                    onClick={() => removeFolder(f.id)}
+                    aria-label={`Stop syncing ${f.name}`}
+                  >
+                    {removingFolder === f.id ? "Removing…" : "Remove"}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
           <DriveFolderPicker
             connectionId={connection.id}
             workspaceId={workspaceId}
-            inputId={`folder-change-${provider}`}
-            mode="change"
-            currentFolderId={connection.source_config?.folder_id}
-            currentFolderName={connection.source_config?.folder_name}
+            inputId={`folder-add-${provider}`}
+            mode="add"
+            currentFolderIds={driveFolders.map((f) => f.id)}
             onSaved={(config, meta) => {
               setConfigError(null);
-              setChangingFolder(false);
               setSharing(meta?.sharing ?? null);
-              const purged = meta?.documents_purged ?? 0;
-              setFolderHint(
-                meta?.folder_changed
-                  ? purged > 0
-                    ? `Folder changed · ${purged} old file${purged === 1 ? "" : "s"} removed. Indexing the new folder has been queued.`
-                    : "Folder changed. Indexing the new folder has been queued."
-                  : "Folder saved."
-              );
+              setFolderHint("Folder added. Indexing it has been queued.");
               onConfigSaved?.({ ...connection, source_config: config });
             }}
             onError={(message) => setConfigError(message || null)}
@@ -605,6 +638,7 @@ export function ConnectionCard({
               setConfigError(null);
             }}
           />
+          {folderHint && <p className="muted" style={{ margin: 0 }}>{folderHint}</p>}
           {configError && <div className="banner banner-warn">{configError}</div>}
         </div>
       )}

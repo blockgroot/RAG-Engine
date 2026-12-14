@@ -35,12 +35,11 @@ from ..jobs import JobAlreadyActiveError, enqueue, get_job, has_active_job, list
 from ..jobs.autosync import sync_now
 from ..sources import (
     build_source_adapter,
-    extract_drive_folder_id,
     join_public_channels,
     list_channel_members,
     list_slack_channels,
     search_drive_folders,
-    validate_drive_folder,
+    validate_drive_folders,
     validate_slack_channels,
 )
 from ..db.connection import get_connection
@@ -55,9 +54,11 @@ from ..workspaces import (
 )
 from .connection_ops import (
     disconnect_connection,
-    drive_sharing_report,
+    drive_sharing_for,
     find_slack_channel_conflict,
-    folder_id_changed,
+    drive_folder_values,
+    drive_folders_dropped,
+    saved_drive_folders,
     list_linear_teams,
     note_live_success,
     purge_provider_documents,
@@ -69,7 +70,7 @@ from .connection_ops import (
 from .deps import SessionClaims, get_session, get_workspace_role, require_workspace_owner
 from .serialize import job_payload
 from .setup_status import content_setup_status
-from .validation import MAX_EMAIL_CHARS, MAX_NAME_CHARS, MAX_URL_CHARS, bounded
+from .validation import MAX_EMAIL_CHARS, MAX_NAME_CHARS, bounded
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -512,18 +513,12 @@ def put_connection_config(
                                 workspace_id=workspace_id)
 
     if conn.provider == "google":
-        folder_url = bounded(
-            (body.get("folder_url") or "").strip(),
-            field="folder_url",
-            limit=MAX_URL_CHARS,
-        )
+        values = drive_folder_values(body)
+        before = saved_drive_folders(session.org_id, conn.provider, workspace_id=workspace_id)
         try:
-            folder_id = extract_drive_folder_id(folder_url)
             token = get_live_connection_token(session.org_id, conn.provider, workspace_id=workspace_id)
-            config = validate_drive_folder(token, folder_id)
-            swapped = folder_id_changed(
-                session.org_id, conn.provider, config["folder_id"], workspace_id=workspace_id
-            )
+            config = validate_drive_folders(token, values)
+            swapped = drive_folders_dropped(before, config)
             set_connection_config(session.org_id, conn.provider, config, workspace_id=workspace_id)
         except (ConfigurationError, SourceError, OAuthReauthRequiredError) as exc:
             raise_token_http(
@@ -546,7 +541,7 @@ def put_connection_config(
             "folder_changed": swapped,
             "documents_purged": purged,
             # Told now, to whoever picked the folder (`None` when nothing to say).
-            "sharing": drive_sharing_report(token, config["folder_id"]),
+            "sharing": drive_sharing_for(token, config, before),
         }
 
     # provider == "slack"
