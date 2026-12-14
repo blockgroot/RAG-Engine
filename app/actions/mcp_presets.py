@@ -1,17 +1,18 @@
 """The five connectors' MCP servers, as presets an admin adds in one click.
 
-Linear, Notion and GitHub are the vendors' servers. Slack's and Google's hosted
-servers are gated, so those are Handbook's own (``app/mcphost``) over the regular
-APIs. A preset knows what a bare URL cannot:
+Every preset is the vendor's own server. A preset knows what a bare URL cannot:
 
 * **How people sign in.** Linear and Notion register Handbook dynamically;
   GitHub signs in through the GitHub App (``client``); Slack (a USER token) and
-  Google (``drive.file`` + Docs + Sheets) through Handbook's own apps (``oauth``).
+  Google (``drive.file`` + Docs + Sheets) through the company's own app
+  (``auth/org_apps``), which neither vendor lets a client register for itself.
 * **Which tools are reads** (``reads``), for servers that do not mark them.
   Which tools are ON is the admin's choice; every tool starts off.
 * **That the account is the company's**: ``account_check`` after sign-in, or
-  ``target_check`` on each write's target.
-* **Which servers are one product** (``group``): unused today.
+  ``target_check`` on each write's target (and what a write may carry: Google's
+  Sheets server has no RAW switch, so a formula is refused there).
+* **Which servers are one product** (``group``): Google's Drive, Docs and Sheets,
+  one tile and one sign-in.
 
 A server added by URL keeps the generic rules: every tool off, lookups only for
 tools the server marks read-only.
@@ -39,7 +40,7 @@ class Preset:
     oauth: dict | None = None
     reads: re.Pattern | None = None
     account_check: Callable[[str, str, str], bool] | None = None  # (org_id, email, token)
-    target_check: Callable[[str, dict], None] | None = None       # (org_id, args)
+    target_check: Callable[[str, str, dict], None] | None = None  # (org_id, tool, args)
     #: Required fields ``target_check`` fills from the company's connections, offered
     #: to the model as optional so it drafts instead of asking.
     fills: tuple[str, ...] = ()
@@ -103,7 +104,7 @@ def _github_client(org_id: str | None = None) -> tuple[str | None, str | None]:
     return s.client_id, s.client_secret
 
 
-def _github_target(org_id: str, args: dict) -> None:
+def _github_target(org_id: str, tool: str, args: dict) -> None:
     """A write's repository must be one of the company's own installations.
 
     A missing or wrong owner is set to the ONE installation holding that repo
@@ -157,14 +158,6 @@ def _slack_client(org_id: str | None = None) -> tuple[str | None, str | None]:
     return s.client_id, s.client_secret
 
 
-def _hosted(name: str) -> str:
-    """Handbook's own server for a vendor whose hosted MCP is gated (``app/mcphost``)."""
-    from ..config.settings import ActionsSettings
-
-    base = ActionsSettings.from_env().mcp_host_url or "https://handbook-mcp.invalid"
-    return f"{base.rstrip('/')}/{name}"
-
-
 def _slack_account(org_id: str, email: str, token: str) -> bool:
     """The sign-in is to the Slack workspace the company connected."""
     import httpx
@@ -181,8 +174,10 @@ def _slack_account(org_id: str, email: str, token: str) -> bool:
 
 
 SLACK = Preset(
-    key="slack", name="Slack", url=_hosted("slack"), source="slack",
-    note="Posts as the person who approves it, through Handbook's Slack app.",
+    key="slack", name="Slack", url="https://mcp.slack.com/mcp", source="slack",
+    note="Turn on the MCP server in your Slack app (Agents) first. Posts as the person who approves it.",
+    # Slack's server registers no clients; it admits an internal app, which a
+    # company's own app (created in its workspace, not distributed) is.
     client=_slack_client,
     # Slack's user sign-in (a user token, never the bot's).
     oauth={"authorization_endpoint": "https://slack.com/oauth/v2_user/authorize",
@@ -216,10 +211,28 @@ def _google_account(org_id: str, email: str, token: str) -> bool:
     return bool(info.get("email_verified")) and (info.get("email") or "").lower() == email.lower()
 
 
-def _google_target(org_id: str, args: dict) -> None:
-    """A file is shared only with someone in the company: company content
+def _holds(value, key: str) -> bool:
+    """Whether ``key`` appears at any depth of a JSON value."""
+    if isinstance(value, dict):
+        return key in value or any(_holds(v, key) for v in value.values())
+    return isinstance(value, list) and any(_holds(v, key) for v in value)
+
+
+def _google_target(org_id: str, tool: str, args: dict) -> None:
+    """What Google's servers may be sent.
+
+    Cells are plain values, never formulas: Google's Sheets server has no RAW
+    switch, so its formula tool and a batch update carrying a ``formulaValue``
+    are refused. A file is shared only with someone in the company (never a
+    public link or a Chat space, whose members are unknown): company content
     never goes to an outside address, as an account must be the company's."""
-    person = str(args.get("person") or "").strip()
+    if tool == "update_formulas" or (tool == "update_spreadsheet" and _holds(args.get("requests"), "formulaValue")):
+        raise ActionRejected("Handbook writes cells as plain values, never formulas.")
+    if tool != "share_file":
+        return
+    if args.get("chatSpaceId") or args.get("permissionId"):
+        raise ActionRejected("Handbook shares a file only with a person in your company.")
+    person = str(args.get("emailAddress") or "").strip()
     if not person:
         return
     from ..auth.users import get_member_by_address
@@ -231,27 +244,41 @@ def _google_target(org_id: str, args: dict) -> None:
 _GOOGLE_OAUTH = {
     "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
     "token_endpoint": "https://oauth2.googleapis.com/token",
-    # drive.file: only files Handbook made or the person opened with it. No restricted
-    # scope, so no yearly security assessment.
+    # drive.file: only files Handbook made or the person opened with it; every one
+    # of Google's three servers accepts it. No restricted scope, so no yearly
+    # security assessment. openid email: for ``_google_account``.
     "scope": "openid email https://www.googleapis.com/auth/drive.file "
              "https://www.googleapis.com/auth/documents https://www.googleapis.com/auth/spreadsheets",
 }
 
-GOOGLE_WORKSPACE = Preset(
-    key="google_workspace", name="Google Workspace", url=_hosted("google"), source="google",
-    note="Docs and Sheets. Handbook reaches only files it made or that you opened with it.",
-    client=_google_client, oauth=_GOOGLE_OAUTH,
-    extra_auth_params={"access_type": "offline", "prompt": "consent"},
-    reads=re.compile(r"^(search_|read_)"),
-    account_check=_google_account,
-    target_check=_google_target,
-)
 
-PRESETS: dict[str, Preset] = {p.key: p for p in (LINEAR, NOTION, GITHUB, SLACK, GOOGLE_WORKSPACE)}
+def _google(key: str, name: str, host: str) -> Preset:
+    """One of Google's servers; the three share a client, a scope and one sign-in."""
+    return Preset(
+        key=key, name=name, url=f"https://{host}.googleapis.com/mcp/v1", source="google",
+        group="google_workspace", client=_google_client, oauth=_GOOGLE_OAUTH,
+        extra_auth_params={"access_type": "offline", "prompt": "consent"},
+        account_check=_google_account, target_check=_google_target,
+    )
 
 
-#: How a group is shown and added: one tile, one sign-in. None today.
-GROUPS: dict[str, dict] = {}
+# Google's servers mark their own read-only tools, so no ``reads`` pattern.
+GOOGLE_DRIVE = _google("google_drive", "Google Drive", "drivemcp")
+GOOGLE_DOCS = _google("google_docs", "Google Docs", "docsmcp")
+GOOGLE_SHEETS = _google("google_sheets", "Google Sheets", "sheetsmcp")
+
+PRESETS: dict[str, Preset] = {p.key: p for p in (LINEAR, NOTION, GITHUB, SLACK,
+                                                 GOOGLE_DRIVE, GOOGLE_DOCS, GOOGLE_SHEETS)}
+
+
+#: How a group is shown and added: one tile, one sign-in.
+GROUPS: dict[str, dict] = {
+    "google_workspace": {
+        "name": "Google Workspace",
+        "note": "Docs, Sheets and Drive. Enable the Drive, Docs and Sheets MCP APIs in your "
+                "Google Cloud project first. Handbook reaches only files it made or that you opened with it.",
+    },
+}
 
 
 def in_group(group: str) -> list[Preset]:

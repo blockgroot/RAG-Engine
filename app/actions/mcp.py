@@ -286,7 +286,7 @@ class McpToolAction(Action):
             raise ActionRejected("The draft is empty.")
         preset = self.server.preset
         if preset and preset.target_check:
-            preset.target_check(ctx.org_id, cleaned)  # e.g. GitHub: a company repository only
+            preset.target_check(ctx.org_id, self.mcp_tool["name"], cleaned)  # e.g. a company repository only
         unfilled = [k for k in schema["required"] if k not in cleaned]
         if unfilled:
             raise ActionRejected(f"{self.server.name} needs {', '.join(unfilled)} for that. Say it in your request.")

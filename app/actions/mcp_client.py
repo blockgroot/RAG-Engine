@@ -305,8 +305,8 @@ def discover(url: str, redirect_uri: str, *, timeout: float = 20.0, preset=None,
 
 
 def _no_app(preset) -> str:
-    if preset.key in ("slack", "google_workspace"):
-        where = "Slack" if preset.key == "slack" else "Google Drive"
+    if preset.source in ("slack", "google"):
+        where = "Slack" if preset.source == "slack" else "Google Drive"
         return f"{preset.name} needs your company's own app: an admin sets it up under Sources → {where}."
     return f"{preset.name} needs Handbook's {preset.name} app configured first."
 
