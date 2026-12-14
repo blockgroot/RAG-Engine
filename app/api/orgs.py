@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends
 
 from ..config.settings import UpdateSettings
@@ -10,6 +12,7 @@ from .deps import SessionClaims, get_session
 from .setup_status import content_setup_status
 
 router = APIRouter(tags=["me"])
+logger = logging.getLogger(__name__)
 
 
 
@@ -104,5 +107,29 @@ def me(session: SessionClaims = Depends(get_session)):
         # Notion and Drive get separate tabs so an answer is traceable to one source.
         "notion_ready": notion_ready,
         "drive_ready": drive_ready,
+        # Whether anything can answer this person: Handbook's model, the
+        # company's key, or their own. Every page that starts AI work asks the
+        # admin to connect a model, or tells anyone else, when it is False.
+        "ai": _ai_status(session.org_id, session.user_id),
         **status,
     }
+
+
+def _ai_status(org_id: str, user_id: str) -> dict:
+    from ..llm.org_model import get_org_model_summary
+    from ..llm.own_model import own_in_use
+    from ..llm.routed import handbook_model_on
+
+    handbook = handbook_model_on()
+    company = company_key = own = False
+    try:
+        summary = get_org_model_summary(org_id)
+        company_key = summary is not None
+        # Ready only with a model turned on: a saved key whose list starts all
+        # off (more than ALL_ON_UP_TO models) answers nothing yet.
+        company = bool(summary and summary["models"])
+        own = own_in_use(org_id, user_id) is not None
+    except Exception:  # noqa: BLE001 - a status line, never a failed page load
+        logger.warning("Could not read which models are connected", exc_info=True)
+    return {"ready": handbook or company or own, "handbook": handbook,
+            "company": company, "company_key": company_key, "own": own}

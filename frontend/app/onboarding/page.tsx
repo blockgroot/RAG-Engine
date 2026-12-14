@@ -10,6 +10,7 @@ import { LinearTeamPicker } from "@/components/admin/LinearTeamPicker";
 import { OwnAppSetup } from "@/components/admin/OwnAppSetup";
 import { SlackChannelPicker } from "@/components/admin/SlackChannelPicker";
 import { useMe } from "@/lib/useMe";
+import { NoModelCard, noModel } from "@/components/chat/NoModelCard";
 import { api, ConnectionRecord, ConnectorApp, JobRecord, MemberRecord, Me } from "@/lib/api";
 import { syncPercent } from "@/lib/syncProgress";
 import { isSetupComplete } from "@/lib/routing";
@@ -346,6 +347,11 @@ function OnboardingInner() {
             Private to your company. Never used to train AI models or shared with anyone else.
           </p>
         </div>
+
+        {/* First, so the first sync is indexed with the company's model. It never
+            blocks connecting sources: documents index, and become askable once a
+            model is connected. */}
+        {noModel(effectiveMe) && <NoModelCard me={effectiveMe} compact />}
 
         {message && !syncInProgress && <div className="banner banner-ok">{message}</div>}
         {error && <div className="banner banner-warn">{error}</div>}

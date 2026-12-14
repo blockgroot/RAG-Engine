@@ -90,6 +90,42 @@ def _items_in(org_id: str, workspace_id: str | None, scope: str, href: str,
     ) + _gap_items(org_id, workspace_id, scope, feedback_href)
 
 
+def _model_items(org_id: str) -> list[dict]:
+    """Admins only, until the company can answer: Handbook offers no model of
+    its own and no company key is saved. Never fails the bell."""
+    try:
+        from ..llm.routed import model_available
+
+        if model_available(org_id):
+            return []
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    from ..security.rate_limit import company_key_saved
+
+    if company_key_saved(org_id):
+        # The key is saved but its list started all off: nobody can ask yet.
+        return [{
+            "kind": "model",
+            "severity": "high",
+            "provider": "",
+            "scope": "Company",
+            "title": "Choose which models your team can use",
+            "detail": "Your key is connected, but no model is turned on, so nobody can ask yet.",
+            "action": "Choose models",
+            "href": "/admin/model#models",
+        }]
+    return [{
+        "kind": "model",
+        "severity": "high",
+        "provider": "",
+        "scope": "Company",
+        "title": "Connect your company's AI model",
+        "detail": "Nobody can ask questions until a model is connected.",
+        "action": "Connect model",
+        "href": "/admin/model",
+    }]
+
+
 def _update_items() -> list[dict]:
     """A newer version or what the last update changed, on a self-hosted copy.
     Admins only, and never fails the bell: an unreachable feed is no item.
@@ -286,6 +322,7 @@ def list_notifications(session: SessionClaims = Depends(get_session)):
     if session.role == "admin" or owned:
         assign_topics_soon(session.org_id)
     if session.role == "admin":
+        items += _model_items(session.org_id)
         items += _update_items()
         items += _items_in(session.org_id, None, "Company", "/admin/connections", "/admin/feedback")
     # A member cannot reconnect a space's sources (the space page disables

@@ -38,7 +38,7 @@ from ..config.settings import LLMSettings, RateLimitSettings
 from ..core.exceptions import AuthError, RateLimiterError
 from ..db.connection import get_connection
 from ..ratelimit import Bucket, Decision, build_rate_limiter
-from .ai_spend import COMPANY, admin_buckets, billing_of, charge_to, spend_buckets, token_buckets
+from .ai_spend import COMPANY, OWN, admin_buckets, billing_of, charge_to, own_buckets, spend_buckets, token_buckets
 from .client_ip import resolve_client_ip
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,9 @@ _SPEND_NEED = 0.0001
 
 
 def refusal_message(retry_after: float, refused_by: str = "") -> str:
+    if refused_by.startswith("ai:user:o"):
+        return (f"You've reached the limit you set for your own model. "
+                f"Please try again in {_wait(retry_after)}, or change it in Your own model.")
     if refused_by.startswith(("ai:user:a", "ai:org:a")):
         return (f"You've reached the AI usage limit your company set. "
                 f"Please try again in {_wait(retry_after)}.")
@@ -98,9 +101,14 @@ def question_decision(
     # Routes that answer in this context (charts, Slack) are
     # charged to this person; streams set it again where they answer.
     charge_to(user_id, org_id)
-    if billing_of(model) == COMPANY:
+    # Whose key answers decides which limits apply (``ai_spend``).
+    billing = billing_of(model)
+    if billing == COMPANY:
         # The company's own key: only the limits its admin set, never ours.
         usage = admin_buckets(user_id, org_id)
+    elif billing == OWN:
+        # A person's own key: only the limits they set themselves.
+        usage = own_buckets(user_id, org_id)
     else:
         ins, outs = token_buckets(user_id, org_id, model or LLMSettings.from_env().model, settings)
         usage = ins + outs + spend_buckets(user_id, org_id, settings)
@@ -127,15 +135,17 @@ def usage(
     settings: RateLimitSettings | None = None,
 ) -> dict:
     """How much of today's AI use is left, for the ring beside the model menu:
-    the tightest DAILY budget (the person's, the company's; minute limits are
-    bursts, not a day's use). A share, never dollars. ``{"limited": False}``
-    when the budgets are off or the store cannot be read. Read only.
+    the tightest DAILY limit on whoever's key answers ``model`` (minute limits
+    are bursts, not a day's use). A share, never dollars. ``{"limited": False}``
+    when nothing limits it (a key with no limit set, budgets off) or the store
+    cannot be read. Read only.
     """
     settings = settings or RateLimitSettings.from_env()
-    # Ours: one daily dollar budget whichever of our models answers. The
-    # company's key: the admin's daily token limits, if they set any.
-    if billing_of(model) == COMPANY:
+    billing = billing_of(model)
+    if billing == COMPANY:
         buckets = admin_buckets(user_id, org_id, daily_only=True)
+    elif billing == OWN:
+        buckets = [b for b in own_buckets(user_id, org_id) if ":oday:" in b.key]
     else:
         buckets = spend_buckets(user_id, org_id, settings)
     if not settings.enabled or not buckets:
@@ -159,7 +169,49 @@ def usage(
     }
 
 
+#: Said wherever a question cannot be answered because no model is connected:
+#: the admin can fix it; anyone else can ask them, or use their own key.
+NO_MODEL_ADMIN = ("Connect your company's AI model first. Add its key in Admin › Model "
+                  "and everyone can start asking.")
+NO_MODEL_MEMBER = ("Your company hasn't connected an AI model yet. Your admins have a "
+                   "reminder to add one, or you can use your own key in Account › Your own model.")
+
+
+#: A company key is saved but the admin has turned none of its models on yet.
+NONE_ON_ADMIN = ("Your company's key is connected, but no model is turned on. Choose which "
+                 "models your team can use in Admin › Model.")
+NONE_ON_MEMBER = ("Your company hasn't turned on an AI model yet. Your admins have a "
+                  "reminder, or you can use your own key in Account › Your own model.")
+
+
+def company_key_saved(org_id: str | None) -> bool:
+    """A company key is saved, with or without a model turned on. A read fault is False."""
+    from ..llm.org_model import get_org_model_summary
+
+    try:
+        return bool(org_id) and get_org_model_summary(org_id) is not None
+    except Exception:  # noqa: BLE001 - only picks which message is said
+        return False
+
+
+def no_model_message(role: str | None, org_id: str | None = None) -> str:
+    admin = role == "admin"
+    if company_key_saved(org_id):
+        return NONE_ON_ADMIN if admin else NONE_ON_MEMBER
+    return NO_MODEL_ADMIN if admin else NO_MODEL_MEMBER
+
+
+def require_model(session) -> None:
+    """409 before any work when nothing can answer (Handbook's model off, and
+    no company or personal key): never a question that fails halfway."""
+    from ..llm.routed import model_available
+
+    if not model_available(session.org_id, session.user_id):
+        raise HTTPException(status_code=409, detail=no_model_message(session.role, session.org_id))
+
+
 def limit_question(session, model: str | None = None) -> None:
+    require_model(session)
     _raise_if_refused(question_decision(session.user_id, session.org_id, model=model))
 
 
@@ -300,6 +352,8 @@ _LIMIT_NAMES = {
     "ai:user:aday": "ai-admin:person-tokens-day",
     "ai:org:amin": "ai-admin:company-tokens-minute",
     "ai:org:aday": "ai-admin:company-tokens-day",
+    "ai:user:omin": "ai-own:person-tokens-minute",
+    "ai:user:oday": "ai-own:person-tokens-day",
 }
 
 

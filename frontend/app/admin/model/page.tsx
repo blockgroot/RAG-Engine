@@ -15,7 +15,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { PageLoader } from "@/components/shell/PageLoader";
 import { Icon, IconInput, ModelChips, ProviderGrid, TypedModelIds } from "@/components/admin/ModelSetup";
 import { ProviderLogo } from "@/components/admin/ProviderPicker";
-import { useMe } from "@/lib/useMe";
+import { clearMeCache, useMe } from "@/lib/useMe";
 import { ApiError, api, type ModelPreset, type OrgLimits, type OrgModel } from "@/lib/api";
 
 const NO_LIMITS: OrgLimits = {
@@ -204,6 +204,7 @@ export default function AdminModelPage() {
     setNotice(null);
     try {
       const said = await action();
+      clearMeCache(); // `/me.ai` changed: the "connect a model" card must follow
       if (said) setNotice(said);
     } catch (err) {
       // The provider's own words: 401 (wrong key) vs 404 (wrong model id).
@@ -371,7 +372,7 @@ export default function AdminModelPage() {
           )}
 
           {saved && (
-            <div className="cm-section">
+            <div className="cm-section" id="models">
               <ModelChooser listed={saved.listed ?? saved.models} offered={saved.models} max={saved.max_offered ?? 20} busy={busy} onSave={saveOffered} />
             </div>
           )}

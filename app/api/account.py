@@ -22,7 +22,7 @@ from ..core.exceptions import AuthError, ConfigurationError, OAuthError
 from ..security.rate_limit import limit_email
 from .validation import MAX_EMAIL_CHARS, bounded
 from ..graph import identities
-from .deps import get_session, public_api_url
+from .deps import SessionClaims, get_session, public_api_url
 
 logger = logging.getLogger(__name__)
 
@@ -276,3 +276,75 @@ def _is_uuid(value: str) -> bool:
         return True
     except (ValueError, TypeError):
         return False
+
+
+# --- Your own model ------------------------------------------------------------
+# A person's own key and model: only they can pick it, they pay for it, and
+# Handbook's and the admin's limits never apply to it, only limits they set
+# themselves (0 = none, the default). The key is write-only.
+
+
+@router.get("/llm-model")
+def get_own_model(session: SessionClaims = Depends(get_session)):
+    """The person's own model (never the key), and the providers they may use."""
+    from ..llm import org_model, own_model
+
+    return {
+        "model": own_model.get_own_model_summary(session.org_id, session.user_id),
+        "presets": [{"id": p.id, "label": p.label, "models_url": p.models_url}
+                    for p in org_model.PRESETS],
+    }
+
+
+@router.put("/llm-model")
+def put_own_model(payload: dict, session: SessionClaims = Depends(get_session)):
+    """Save your key with every chat model it lists. Saving turns "use my own
+    key everywhere" on. A provider with no list answers ``type_ids`` first."""
+    from ..llm import own_model
+    from .llm_model import checked_models, token_limit
+
+    per_minute = token_limit(payload, "tokens_per_minute")
+    per_day = token_limit(payload, "tokens_per_day")
+    checked = checked_models(
+        payload, own_model.get_own_model(session.org_id, session.user_id), own_model.OWN)
+    if isinstance(checked, str):
+        return {"model": None, "type_ids": checked}
+    preset, api_key, models = checked
+    own_model.save_own_model(session.org_id, session.user_id, preset.id, models, api_key,
+                             per_minute, per_day)
+    return {"model": own_model.get_own_model_summary(session.org_id, session.user_id)}
+
+
+@router.put("/llm-model/use")
+def put_own_model_use(payload: dict, session: SessionClaims = Depends(get_session)):
+    """"Use my own key everywhere": on, chat, Slack and your reports run on your
+    key; off, your company's key does."""
+    from ..llm import own_model
+
+    on = payload.get("use_everywhere")
+    if not isinstance(on, bool):
+        raise HTTPException(status_code=400, detail="use_everywhere must be true or false")
+    if not own_model.set_use_everywhere(session.org_id, session.user_id, on):
+        raise HTTPException(status_code=404, detail="Add your own model first.")
+    return {"model": own_model.get_own_model_summary(session.org_id, session.user_id)}
+
+
+@router.put("/llm-model/limits")
+def put_own_limits(payload: dict, session: SessionClaims = Depends(get_session)):
+    """Change the limits on your own key without entering the key again."""
+    from ..llm import own_model
+    from .llm_model import token_limit
+
+    per_minute = token_limit(payload, "tokens_per_minute")
+    per_day = token_limit(payload, "tokens_per_day")
+    if not own_model.save_own_limits(session.org_id, session.user_id, per_minute, per_day):
+        raise HTTPException(status_code=404, detail="Add your own model first.")
+    return {"model": own_model.get_own_model_summary(session.org_id, session.user_id)}
+
+
+@router.delete("/llm-model", status_code=204)
+def delete_own_model(session: SessionClaims = Depends(get_session)):
+    from ..llm import own_model
+
+    own_model.delete_own_model(session.org_id, session.user_id)
+    return None

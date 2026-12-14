@@ -1,12 +1,15 @@
 "use client";
 
 /**
- * Admin › Model's pieces: the provider tiles, model chips, inputs and typed model ids. Presentation only; the page keeps the state and API calls.
+ * The pieces shared by Account › Your own model and Admin › Model, so the two
+ * pages look and behave alike: the status card, the provider tiles, the three
+ * setup steps and the limit tiles. Presentation only; each page keeps its own
+ * state and API calls.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
-import type { ModelPreset } from "@/lib/api/index";
+import { ApiError, type ModelPreset } from "@/lib/api/index";
 import { ProviderLogo } from "./ProviderPicker";
 
 type IconName = "key" | "lock" | "clock" | "calendar" | "person" | "building" | "check" | "bolt" | "gauge" | "chat" | "doc" | "shield" | "spark" | "external" | "bell" | "search";
@@ -24,9 +27,9 @@ const PATHS: Record<IconName, ReactNode> = {
   chat: <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5V17A2.5 2.5 0 0 1 4 14.5v-8Z" />,
   doc: <><path d="M6.5 3.5h7l4.5 4.5v10a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 4 18V6a2.5 2.5 0 0 1 2.5-2.5Z" /><path d="M13.5 3.5V8H18M8 13h7M8 16.5h5" /></>,
   shield: <><path d="M12 3.5 19 6v5.5c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6l7-2.5Z" /><path d="m9 12 2 2 4-4" /></>,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></>,
   spark: <path d="M12 3.5 13.8 10.2 20.5 12l-6.7 1.8L12 20.5l-1.8-6.7L3.5 12l6.7-1.8L12 3.5Z" />,
   bell: <><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14l1.5-2Z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>,
-  search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></>,
   external: <path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h4" />,
 };
 
@@ -35,6 +38,140 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       {PATHS[name]}
     </svg>
+  );
+}
+
+/** A white card with an icon tile, a title and an optional line under it. */
+export function ModelCard({
+  icon,
+  title,
+  description,
+  aside,
+  children,
+}: {
+  icon: IconName;
+  title: string;
+  description?: ReactNode;
+  aside?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="mk-card">
+      <header className="mk-card-head">
+        <span className="mk-icon-tile">
+          <Icon name={icon} />
+        </span>
+        <div>
+          <h2>{title}</h2>
+          {description && <p>{description}</p>}
+        </div>
+        {aside}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+export const LOGO_STRIP = ["anthropic", "openai", "google", "mistral", "openrouter"];
+
+/**
+ * Top of the page: the connected model, or a quiet "not connected" state.
+ * Removing takes a second click: it deletes the key and moves people back.
+ */
+export function ModelStatus({
+  saved,
+  scope,
+  emptyTitle,
+  emptyText,
+  chips,
+  busy,
+  replacing,
+  onReplace,
+  onRemove,
+}: {
+  saved: { models: string[]; preset: string | null; preset_label: string | null; key_tail: string | null } | null;
+  /** Who can pick it: "Only you", "Everyone at Acme". */
+  scope: string;
+  emptyTitle: string;
+  emptyText: string;
+  chips: { icon: IconName; text: string; tone?: "ok" | "warn" }[];
+  busy: boolean;
+  replacing: boolean;
+  onReplace: () => void;
+  onRemove: () => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+
+  if (!saved) {
+    return (
+      <section className="mk-status is-empty">
+        <div className="mk-logo-strip" aria-hidden>
+          {LOGO_STRIP.map((id) => (
+            <ProviderLogo key={id} id={id} />
+          ))}
+        </div>
+        <div className="mk-status-body">
+          <h2>{emptyTitle}</h2>
+          <p>{emptyText}</p>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mk-status">
+      <div className="mk-status-logo">
+        <ProviderLogo id={saved.preset ?? undefined} label={saved.preset_label ?? undefined} />
+      </div>
+      <div className="mk-status-body">
+        <div className="mk-status-title">
+          <h2>{saved.preset_label ?? "Your provider"}</h2>
+          <span className="mk-pill is-ok">
+            <i aria-hidden /> Active
+          </span>
+        </div>
+        <p>
+          {saved.models.length} {saved.models.length === 1 ? "model" : "models"} in the chat menu · {scope}
+        </p>
+        <ModelChips models={saved.models} />
+        <ul className="mk-chips">
+          {saved.key_tail && (
+            <li>
+              <Icon name="key" size={14} /> Key ending {saved.key_tail}
+            </li>
+          )}
+          {chips.map((c) => (
+            <li key={c.text} className={c.tone ? `is-${c.tone}` : undefined}>
+              <Icon name={c.icon} size={14} /> {c.text}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="mk-status-actions">
+        {confirming ? (
+          <div className="mk-confirm" role="alert">
+            <span>Remove this model and delete its key?</span>
+            <div>
+              <button className="button button-secondary button-sm" onClick={() => setConfirming(false)} disabled={busy}>
+                Keep it
+              </button>
+              <button className="button button-danger button-sm" onClick={onRemove} disabled={busy}>
+                {busy ? "Removing…" : "Remove"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <button className="button button-secondary button-sm" onClick={onReplace} disabled={busy || replacing}>
+              Replace
+            </button>
+            <button className="button button-ghost button-sm" onClick={() => setConfirming(true)} disabled={busy}>
+              Remove
+            </button>
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -96,6 +233,22 @@ export function ProviderGrid({
   );
 }
 
+/** One numbered step of the setup form. */
+export function Step({ n, title, hint, children }: { n: number; title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="mk-step">
+      <span className="mk-step-n" aria-hidden>
+        {n}
+      </span>
+      <div className="mk-step-body">
+        <h3>{title}</h3>
+        {children}
+        {hint && <p className="mk-hint">{hint}</p>}
+      </div>
+    </div>
+  );
+}
+
 /** An input with an icon inside it on the left. */
 export function IconInput({ icon, ...props }: { icon: IconName } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
@@ -106,9 +259,81 @@ export function IconInput({ icon, ...props }: { icon: IconName } & React.InputHT
   );
 }
 
+/** A token limit as a tile: what it caps, the number, and what that means. */
+export function LimitTile({
+  id,
+  icon,
+  label,
+  value,
+  onChange,
+  disabled,
+  note,
+}: {
+  id: string;
+  icon: IconName;
+  label: string;
+  value: number;
+  onChange: (next: number) => void;
+  disabled: boolean;
+  note?: string;
+}) {
+  return (
+    <div className="mk-limit">
+      <label htmlFor={id}>
+        <span className="mk-icon-tile is-small">
+          <Icon name={icon} size={15} />
+        </span>
+        {label}
+      </label>
+      <div className="mk-limit-field">
+        <input
+          id={id}
+          className="input"
+          type="text"
+          inputMode="numeric"
+          value={value ? value.toLocaleString() : "0"}
+          disabled={disabled}
+          onChange={(e) => onChange(Number(e.target.value.replace(/\D/g, "")) || 0)}
+        />
+        <span>tokens</span>
+      </div>
+      <p className={value ? "mk-hint" : "mk-hint is-none"}>{value ? note ?? "Capped" : "No limit"}</p>
+    </div>
+  );
+}
+
+/** The bar under a form: a reassuring note on the left, the buttons on the right. */
+export function FormFooter({ note, children }: { note: string; children: ReactNode }) {
+  return (
+    <div className="mk-footer">
+      <span className="mk-note">
+        <Icon name="shield" size={16} /> {note}
+      </span>
+      <div className="mk-footer-actions">{children}</div>
+    </div>
+  );
+}
+
+/** A small "what runs where" tile. */
+export function UseTile({ icon, tag, title, children, tone }: { icon: IconName; tag: string; title: string; children: ReactNode; tone?: "muted" }) {
+  return (
+    <article className={tone ? `mk-use is-${tone}` : "mk-use"}>
+      <span className="mk-icon-tile">
+        <Icon name={icon} />
+      </span>
+      <div>
+        <span className="mk-use-tag">{tag}</span>
+        <h3>{title}</h3>
+        <p>{children}</p>
+      </div>
+    </article>
+  );
+}
+
 /**
- * Shown only when the provider publishes no model list: the IDs are typed and
- * each gets one short test. Otherwise the key's list is saved and the admin turns models on.
+ * Shown only when the provider publishes no model list: then the IDs are typed,
+ * and each gets one short test. Otherwise every chat model the key lists is
+ * offered, nobody picks.
  */
 export function TypedModelIds({
   preset,
