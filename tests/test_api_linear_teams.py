@@ -86,9 +86,11 @@ def test_company_linear_lists_teams_and_syncs_only_the_picked_ones(client, org, 
     again = client.put(f"/admin/connections/{conn}/config", json={"team_ids": ["T1", "T2"]}, cookies=cookies)
     assert again.json()["teams_changed"] is False and side_effects["purged"] == [None]
 
-    # Dropping a team takes its issues out before the next sync.
+    # Dropping a team purges nothing: the sync's listing no longer has its issues
+    # and removes only those, so the kept team is not re-embedded.
     dropped = client.put(f"/admin/connections/{conn}/config", json={"team_ids": ["T2"]}, cookies=cookies)
-    assert dropped.json()["teams_changed"] is True and dropped.json()["documents_purged"] == 4
+    assert dropped.json()["teams_changed"] is True and dropped.json()["documents_purged"] == 0
+    assert side_effects["purged"] == [None]
     assert get_connection_config(org_id, "linear")["team_names"] == {"T2": "Syvora"}
 
     unknown = client.put(f"/admin/connections/{conn}/config", json={"team_ids": ["T9"]}, cookies=cookies)

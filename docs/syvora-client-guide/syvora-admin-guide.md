@@ -76,7 +76,7 @@ Needs permission to install apps in Syvora's Slack.
 | **Confidential** | Draft HR, team plans, finance, leadership notes | Only in a private space, later |
 | **Restricted** | Salaries, HR/medical files, IDs, bank accounts, customer data, passwords, keys | **Never** |
 
-- [ ] Pick the scope: one Drive folder, Slack channels, Notion pages, Linear teams, GitHub repos.
+- [ ] Pick the scope: Drive folders, Slack channels, Notion pages, Linear teams, GitHub repos.
 - [ ] Move anything Confidential or Restricted out of it.
 - [ ] Search it for `password`, `token`, `secret`, `api key`; move them to the password manager and delete them. Handbook doesn't detect these.
 - [ ] Drive files shared "anyone at Syvora" and every chosen Notion page are readable by every employee.
@@ -89,7 +89,7 @@ Adding content later: classify, clean, Confidential only in a space, then ask on
 
 From **Sources**, in this order:
 
-- [ ] **Drive**: **Connect** → sign in with an account that can open the folder → pick the folder.
+- [ ] **Drive**: **Connect** → sign in with an account that can open the folders → pick a folder. Add more under **⋯ → Folders**.
 - [ ] **Slack**: **Connect** → approve → `/invite @Handbook` in each private channel → pick channels.
 - [ ] **Notion**: **Connect** → select **only** the chosen pages.
 - [ ] **Linear**: **Connect** → pick teams in Handbook.

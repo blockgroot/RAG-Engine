@@ -55,6 +55,33 @@ def extract_drive_folder_id(value: str) -> str:
     )
 
 
+#: Folders one Drive connection may sync (each is walked within the same bounds).
+MAX_DRIVE_FOLDERS = 20
+
+
+def drive_folder_ids(config: dict | None) -> list[str]:
+    """The folders a connection syncs. ``folders`` when several were picked;
+    a connection saved before that has only ``folder_id``."""
+    config = config or {}
+    ids = [f.get("id") for f in config.get("folders") or [] if f.get("id")]
+    return ids or ([config["folder_id"]] if config.get("folder_id") else [])
+
+
+def validate_drive_folders(token: str, values: list[str]) -> dict:
+    """Check every picked folder (a link or an id). Returns the config to store:
+    ``folders`` [{id, name}], plus ``folder_id``/``folder_name`` for the first
+    (what "is a folder set?" checks and older readers use) and all names joined."""
+    ids = list(dict.fromkeys(extract_drive_folder_id(v) for v in values))
+    if not ids:
+        raise ConfigurationError("Pick at least one Google Drive folder.")
+    if len(ids) > MAX_DRIVE_FOLDERS:
+        raise ConfigurationError(f"Pick at most {MAX_DRIVE_FOLDERS} Google Drive folders.")
+    found = [validate_drive_folder(token, i) for i in ids]
+    folders = list({f["folder_id"]: {"id": f["folder_id"], "name": f["folder_name"]} for f in found}.values())
+    return {"folder_id": folders[0]["id"], "folder_name": ", ".join(f["name"] for f in folders),
+            "folders": folders}
+
+
 def validate_drive_folder(token: str, folder_id: str, *, timeout: float = 15.0) -> dict:
     """Confirm ``folder_id`` is accessible and is a Drive folder, so a pasted Doc
     id fails now rather than as an empty ingest later.

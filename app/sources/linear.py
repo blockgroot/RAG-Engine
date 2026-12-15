@@ -401,9 +401,13 @@ class LinearAdapter(SourceAdapter):
 
     # -- interface ---------------------------------------------------------
 
+    #: ``False`` after a listing cut at ``_MAX_ISSUES``: the pipeline deletes nothing from it.
+    listing_complete: bool = True
+
     def list_documents(self) -> list[SourceRef]:
         refs: list[SourceRef] = []
         cursor: str | None = None
+        self.listing_complete = True
         while len(refs) < _MAX_ISSUES:
             data = self._query(_ISSUES_QUERY, {"after": cursor,
                                                "filter": self._team_filter() or None})["issues"]
@@ -422,6 +426,11 @@ class LinearAdapter(SourceAdapter):
             if not page_info["hasNextPage"]:
                 break
             cursor = page_info["endCursor"]
+        else:
+            # Cut at the bound: an unlisted issue may still exist, so its absence
+            # is no deletion (a dropped team's issues wait for a complete listing).
+            self.listing_complete = False
+            logger.warning("linear: issue listing hit the %s-issue bound", _MAX_ISSUES)
         return refs
 
     def fetch_recent_issues(

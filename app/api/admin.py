@@ -33,28 +33,29 @@ from ..jobs.autosync import sync_now
 from .serialize import job_payload
 from ..sources import (
     build_source_adapter,
-    extract_drive_folder_id,
     join_public_channels,
     list_slack_channels,
     search_drive_folders,
-    validate_drive_folder,
+    validate_drive_folders,
     validate_slack_channels,
 )
 from .connection_ops import (
     refresh_slack_channel_names,
     disconnect_connection,
-    drive_sharing_report,
+    drive_sharing_for,
     find_slack_channel_conflict,
-    folder_id_changed,
+    drive_folder_values,
+    drive_folders_dropped,
+    saved_drive_folders,
     list_linear_teams,
     note_live_success,
-    purge_provider_documents,
     raise_token_http,
     set_linear_teams,
-    slack_channels_changed,
+    purge_slack_channels,
+    slack_channels_dropped,
 )
 from .deps import SessionClaims, require_admin
-from .validation import MAX_EMAIL_CHARS, MAX_URL_CHARS, bounded
+from .validation import MAX_EMAIL_CHARS, bounded
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -279,7 +280,8 @@ def put_connection_config(
 ):
     """Set the ingestion scope for a connection.
 
-    Drive: ``{"folder_url": ...}``, validated, stored as ``{folder_id, folder_name}``.
+    Drive: ``{"folder_urls": [...]}`` (or one ``folder_url``), each validated, stored as
+    ``{folders, folder_id, folder_name}``.
     Slack: ``{"channel_ids": [...]}``, checked against what the bot sees; public
     channels are auto-joined (private ones need ``/invite``).
     Linear: ``{"team_ids": [...]}``, teams this connection can see.
@@ -297,25 +299,20 @@ def put_connection_config(
         return set_linear_teams(session.org_id, connection_id, body.get("team_ids"))
 
     if conn.provider == "google":
-        folder_url = bounded(
-            (body.get("folder_url") or "").strip(),
-            field="folder_url",
-            limit=MAX_URL_CHARS,
-        )
+        values = drive_folder_values(body)
+        before = saved_drive_folders(session.org_id, conn.provider)
         try:
-            folder_id = extract_drive_folder_id(folder_url)
             token = get_live_connection_token(session.org_id, conn.provider)
-            config = validate_drive_folder(token, folder_id)
-            swapped = folder_id_changed(session.org_id, conn.provider, config["folder_id"])
+            config = validate_drive_folders(token, values)
+            swapped = drive_folders_dropped(before, config)
             set_connection_config(session.org_id, conn.provider, config)
             note_live_success(session.org_id, conn.provider)
         except (ConfigurationError, SourceError, OAuthReauthRequiredError) as exc:
             raise_token_http(exc, org_id=session.org_id, provider=conn.provider)
 
+        # A dropped folder's files leave in the sync queued below (no purge, so
+        # the kept folders are not re-embedded); see `drive_folders_dropped`.
         purged = 0
-        if swapped:
-            # Drop the old folder's corpus immediately so Ask cannot keep citing it.
-            purged = purge_provider_documents(session.org_id, conn.provider)
 
         # Naming the folder is the request to index it: sync now, not on the next tick.
         sync_now(session.org_id, connection_id, provider=conn.provider)
@@ -327,7 +324,7 @@ def put_connection_config(
             "folder_changed": swapped,
             "documents_purged": purged,
             # Told now, to whoever picked the folder (`None` when nothing to say).
-            "sharing": drive_sharing_report(token, config["folder_id"]),
+            "sharing": drive_sharing_for(token, config, before),
         }
 
     # provider == "slack"
@@ -347,18 +344,15 @@ def put_connection_config(
                 "One or more of these channels is already connected in a "
                 "space. Each channel can only be connected in one place."
             )
-        swapped = slack_channels_changed(session.org_id, conn.provider, config["channel_ids"])
+        dropped = slack_channels_dropped(session.org_id, conn.provider, config["channel_ids"])
         join_public_channels(token, config["channel_ids"], known=known)
         set_connection_config(session.org_id, conn.provider, config)
         note_live_success(session.org_id, conn.provider)
     except (ConfigurationError, SourceError, OAuthReauthRequiredError) as exc:
         raise_token_http(exc, org_id=session.org_id, provider=conn.provider)
 
-    purged = 0
-    if swapped:
-        # A dropped channel's corpus must not keep being cited (mirrors the
-        # Drive folder-swap purge); a pure addition needs no purge.
-        purged = purge_provider_documents(session.org_id, conn.provider)
+    # Only the dropped channels' threads go, now; the kept ones stay indexed.
+    purged = purge_slack_channels(session.org_id, conn.provider, dropped)
 
     sync_now(session.org_id, connection_id, provider=conn.provider)
 
@@ -366,7 +360,7 @@ def put_connection_config(
         "connection_id": connection_id,
         "provider": conn.provider,
         "config": config,
-        "channels_changed": swapped,
+        "channels_changed": bool(dropped),
         "documents_purged": purged,
     }
 
