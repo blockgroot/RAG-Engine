@@ -6,6 +6,10 @@ Three findings, one per pair (the strongest wins): ``duplicate``/``contained``
 most of the text shared both ways, edited on different days) and ``conflict`` (two different documents whose
 nearly identical sentences state different numbers, "21 days" / "18 days").
 
+A conflict line must also be about the SAME SUBJECT (`same_subject`): two
+policies sharing a template sentence ("This policy is effective from <date>")
+differ in a number without disagreeing.
+
 Embeddings only pick CANDIDATES: they place related text close together, not
 identical text ("18 days" and "21 days" embed alike; two regions' leave
 policies too). Whether two documents are copies is decided on their words,
@@ -22,8 +26,13 @@ never considered.
 from __future__ import annotations
 
 import difflib
+import logging
+import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
+
+logger = logging.getLogger(__name__)
 
 #: Providers whose documents are files a person would merge. Slack threads,
 #: Linear issues and GitHub are not.
@@ -90,10 +99,14 @@ def sentences(text: str) -> dict[str, str]:
     seen: dict[str, str] = {}
     for part in _SENTENCE_SPLIT.split(text):
         written = " ".join(part.split())
-        norm = _EDGE_PUNCT.sub("", written.lower())
+        norm = _norm(written)
         if len(norm.split()) >= MIN_WORDS:
             seen.setdefault(norm, written)
     return seen
+
+
+def _norm(written: str) -> str:
+    return _EDGE_PUNCT.sub("", written.lower())
 
 
 def containment(a: dict[str, str], b: dict[str, str]) -> float:
@@ -121,6 +134,14 @@ def changed_sentences(a: dict[str, str], b: dict[str, str], limit: int = 3) -> l
 
 #: Similarity of two sentences, numbers masked, to state the same thing.
 SAME_CLAIM = 0.9
+#: Cosine of the stored chunks holding two flagged lines (Jina v3, measured):
+#: at or above, the same subject without a call (a copy 0.999, a restated section
+#: 0.96); at or below, different subjects (Referral vs Bonus template 0.54).
+SAME_SUBJECT_CHUNK = 0.90
+OTHER_SUBJECT_CHUNK = 0.60
+#: Between those, "<title>: <line>" is embedded for both sides: a rule buried in a
+#: mixed handbook chunk 0.915, a shared "questions go to hr@" template 0.83.
+SAME_SUBJECT_LINE = 0.88
 
 
 def _mask(sentence: str) -> str:
@@ -146,6 +167,33 @@ def number_conflicts(a: dict[str, str], b: dict[str, str], limit: int = 3) -> li
         if len(out) >= limit:
             break
     return out[:limit]
+
+
+def _cosine(u, v) -> float:
+    dot = sum(x * y for x, y in zip(u, v))
+    norm = math.sqrt(sum(x * x for x in u)) * math.sqrt(sum(y * y for y in v))
+    return dot / norm if norm else 0.0
+
+
+def same_subject(checks: list[tuple[float | None, str, str]],
+                 embed: Callable[[list[str]], list[list[float]]]) -> list[bool]:
+    """For each flagged line pair ``(chunk cosine or None, "title: line", "title: line")``,
+    whether both lines are about the same subject. The stored chunks decide the
+    clear cases for free; the rest are embedded in ONE call. A failed call keeps
+    none of them: a missed conflict is found next week, a false one is shown now."""
+    out = [c is not None and c >= SAME_SUBJECT_CHUNK for c, _, _ in checks]
+    unclear = [i for i, (c, _, _) in enumerate(checks) if c is None or OTHER_SUBJECT_CHUNK < c < SAME_SUBJECT_CHUNK]
+    if not unclear:
+        return out
+    texts = list(dict.fromkeys(t for i in unclear for t in checks[i][1:]))
+    try:
+        vectors = dict(zip(texts, embed(texts), strict=True))
+    except Exception:  # noqa: BLE001 - any embedder failure: keep none of the unclear lines
+        logger.warning("Organise: same-subject embedding failed; %d line(s) not kept", len(unclear), exc_info=True)
+        return out
+    for i in unclear:
+        out[i] = _cosine(vectors[checks[i][1]], vectors[checks[i][2]]) >= SAME_SUBJECT_LINE
+    return out
 
 
 def title_version(title: str) -> tuple[str, tuple[int, ...]] | None:
@@ -351,33 +399,65 @@ def load_docs(conn, org_id: str, workspace_id: str | None) -> tuple[list[Doc], l
 
 def load_sentences(conn, org_id: str, doc_ids: list[str]) -> dict[str, dict[str, str]]:
     """Each document's own sentences, from its chunks in order."""
+    return load_text(conn, org_id, doc_ids)[0]
+
+
+def load_text(conn, org_id: str, doc_ids: list[str]) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, int]]]:
+    """`load_sentences` plus, per document, the chunk each sentence was first found in."""
     rows = conn.execute(
         """
-        SELECT document_id, content FROM chunks
+        SELECT document_id, chunk_index, content FROM chunks
          WHERE org_id = %s AND document_id = ANY(%s::uuid[])
          ORDER BY document_id, chunk_index
         """,
         (org_id, doc_ids),
     ).fetchall()
-    texts: dict[str, list[str]] = {}
-    for doc_id, content in rows:
-        texts.setdefault(str(doc_id), []).append(raw_chunk_text(content))
-    return {d: sentences("\n".join(parts)) for d, parts in texts.items()}
+    texts: dict[str, dict[str, str]] = {}
+    where: dict[str, dict[str, int]] = {}
+    for doc_id, index, content in rows:
+        d = str(doc_id)
+        for norm, written in sentences(raw_chunk_text(content)).items():
+            texts.setdefault(d, {}).setdefault(norm, written)
+            where.setdefault(d, {}).setdefault(norm, index)
+    return texts, where
 
 
-def find_pairs(conn, org_id: str, workspace_id: str | None) -> tuple[list[Pair], int, bool]:
+def chunk_cosines(conn, org_id: str, lines: list[tuple[str, int, str, int]]) -> list[float | None]:
+    """Cosine of the stored chunks ``(doc_a, chunk_a, doc_b, chunk_b)``, worked out in
+    SQL (no vectors leave the database); None where a chunk is gone."""
+    if not lines:
+        return []
+    cols = list(zip(*lines))
+    rows = conn.execute(
+        """
+        SELECT w.n, 1 - (ca.embedding <=> cb.embedding)
+          FROM unnest(%s::uuid[], %s::int[], %s::uuid[], %s::int[]) WITH ORDINALITY AS w(da, ia, db, ib, n)
+          JOIN chunks ca ON ca.org_id = %s AND ca.document_id = w.da AND ca.chunk_index = w.ia
+          JOIN chunks cb ON cb.org_id = %s AND cb.document_id = w.db AND cb.chunk_index = w.ib
+        """,
+        (*map(list, cols), org_id, org_id),
+    ).fetchall()
+    found = {int(n): float(c) for n, c in rows}
+    return [found.get(i + 1) for i in range(len(lines))]
+
+
+def find_pairs(conn, org_id: str, workspace_id: str | None, *,
+               embedder=None) -> tuple[list[Pair], int, bool]:
     """Every candidate pair of one scope, measured, one per two documents.
-    Returns ``(pairs, docs_read, truncated)``. Personal documents are skipped."""
+    Returns ``(pairs, docs_read, truncated)``. Personal documents are skipped.
+    ``embedder``: ``embed(texts)``; the configured provider is built only when a
+    line needs it (`same_subject`)."""
     docs, vectors, truncated = load_docs(conn, org_id, workspace_id)
     by_id = {d.id: d for d in docs}
     kept = [i for i, d in enumerate(docs) if not d.personal]
     raw = candidate_pairs([docs[i].id for i in kept], [vectors[i] for i in kept])
-    texts = load_sentences(conn, org_id, sorted({x for a, b, _ in raw for x in (a, b)}))
+    texts, where = load_text(conn, org_id, sorted({x for a, b, _ in raw for x in (a, b)}))
     pairs: dict[tuple[str, str], Pair] = {}
     for a, b, score in raw:
         sa, sb = texts.get(a, {}), texts.get(b, {})
         pairs[(a, b)] = Pair(by_id[a], by_id[b], score, containment(sa, sb), containment(sb, sa),
                              changed_sentences(sa, sb), number_conflicts(sa, sb))
+    _keep_same_subject(conn, org_id, list(pairs.values()), where, embedder)
     for old, new in outdated_pairs([docs[i] for i in kept]):
         key = (old.id, new.id) if old.id < new.id else (new.id, old.id)
         if key in pairs:
@@ -385,3 +465,28 @@ def find_pairs(conn, org_id: str, workspace_id: str | None) -> tuple[list[Pair],
         else:
             pairs[key] = Pair(by_id[key[0]], by_id[key[1]], 0.0, found_as="outdated")
     return list(pairs.values()), len(docs), truncated
+
+
+def _keep_same_subject(conn, org_id: str, pairs: list[Pair], where: dict[str, dict[str, int]],
+                       embedder) -> None:
+    """Drop each pair's conflict lines that are not about the same subject."""
+    flagged = [(p, la, lb) for p in pairs for la, lb in p.conflicts]
+    if not flagged:
+        return
+    cosines = chunk_cosines(conn, org_id, [
+        (p.a.id, where.get(p.a.id, {}).get(_norm(la), -1), p.b.id, where.get(p.b.id, {}).get(_norm(lb), -1))
+        for p, la, lb in flagged])
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        if embedder is not None:
+            return embedder(texts)
+        from app.embeddings.factory import build_embedding_provider
+        return build_embedding_provider().embed(texts)
+
+    keep = same_subject([(c, f"{p.a.title}: {la}", f"{p.b.title}: {lb}")
+                         for c, (p, la, lb) in zip(cosines, flagged)], embed)
+    for p in pairs:
+        p.conflicts = []
+    for ok, (p, la, lb) in zip(keep, flagged):
+        if ok:
+            p.conflicts.append((la, lb))

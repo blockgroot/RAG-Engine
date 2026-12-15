@@ -1,9 +1,12 @@
 """Cleanup asks a file's owner first (docs/cleanup-issues.md): an item whose
 files all have one owner who is a member goes to that owner; no owner, owners
-who differ, a conflict, or an owner who left goes to the admin, and so does an
-owner's item after 14 days. A file removed from Handbook only is skipped by sync."""
+who differ, or an owner who left goes to the admin, and so does an owner's item
+after 14 days. A conflict between two owners' files tells each about their own
+side only, never the other file. A file removed from Handbook only is skipped by sync."""
 
 from __future__ import annotations
+
+import json
 
 import uuid
 
@@ -44,8 +47,8 @@ def test_drive_owner_is_read_from_the_file():
     assert owners.owner_email("notion", {"people": [{"role": "creator", "email": "c@x.com"}]}) == "c@x.com"
 
 
-def _doc(store, org, title, owner, *, provider="google", stale=False):
-    doc = store.add_document(org, title, [f"{title} text."], [[1.0] + [0.0] * 1023])
+def _doc(store, org, title, owner, *, provider="google", stale=False, text=None):
+    doc = store.add_document(org, title, [text or f"{title} text."], [[1.0] + [0.0] * 1023])
     role = "owner" if provider == "google" else "creator"
     meta = {"people": [{"key": f"email:{owner}", "provider": provider, "role": role, "email": owner}]} if owner else None
     with get_connection() as conn:
@@ -80,20 +83,33 @@ def test_owner_first_admin_as_fallback(store, org_cleanup, client):
     left_stale = _doc(store, org, "Old Offsite Agenda", f"left-{tag}@example.com", stale=True)
     c1, c2 = _doc(store, org, "Leave Policy", rahul_email), _doc(store, org, "Leave Policy copy", rahul_email)
     d1, d2 = _doc(store, org, "Travel Guide", rahul_email), _doc(store, org, "Travel Guide copy", priya_email)
-    e1, e2 = _doc(store, org, "Bonus A", rahul_email), _doc(store, org, "Bonus B", rahul_email)
+    says = lambda n: f"Every employee gets {n} days of paid leave each calendar year."  # noqa: E731
+    e1, e2 = (_doc(store, org, "Bonus A", rahul_email, text=says(21)),
+              _doc(store, org, "Bonus B", rahul_email, text=says(18)))
+    f1, f2 = (_doc(store, org, "Rahul's Leave FAQ", rahul_email, text=says(20)),
+              _doc(store, org, "Priya's Secret Leave Notes", priya_email, text=says(25)))
+    g1, g2 = (_doc(store, org, "Rahul's Old FAQ", rahul_email, text=says(30)),
+              _doc(store, org, "Left Notes", f"left-{tag}@example.com", text=says(12)))
     o1, o2 = _doc(store, org, "Holidays 2025", None), _doc(store, org, "Holidays 2026", None)  # shared drive
     _pair(org, c1, c2, "duplicate")
     _pair(org, d1, d2, "duplicate")   # two owners: the admin's
-    _pair(org, e1, e2, "conflict")    # conflicts: always the admin's
+    _pair(org, e1, e2, "conflict")    # one owner: his to decide
+    _pair(org, f1, f2, "conflict")    # two owners: each told about their own side
+    # Stored as the weekly run judged them, [doc_a's line, doc_b's line]: each owner gets their own side.
+    with get_connection() as conn:
+        lines = [says(20), says(25)] if f1 < f2 else [says(25), says(20)]
+        conn.execute("UPDATE duplicate_pairs SET conflict_lines = %s::jsonb WHERE org_id = %s AND doc_a = %s",
+                     (json.dumps([lines]), org, min(f1, f2)))
+    _pair(org, g1, g2, "conflict")    # one owner left: the admin's
     _pair(org, o1, o2, "outdated")    # no owner: the admin's
     client.put("/admin/organise", json={"enabled": True}, cookies=admin)
 
     with get_connection(org_id=org) as conn:
-        assert owners.refresh(conn, org, None) == 3
+        assert owners.refresh(conn, org, None) == 7
     with get_connection() as conn:
         asked = {r[0] for r in conn.execute("SELECT document_id::text FROM organise_asks WHERE org_id = %s",
                                             (org,)).fetchall()}
-    assert asked == {mine_stale, c1, c2}
+    assert asked == {mine_stale, c1, c2, e1, e2, f1, f2}
 
     # The admin sees everything, marked; the bell counts only the admin's items.
     page = client.get("/admin/organise", cookies=admin).json()
@@ -102,15 +118,33 @@ def test_owner_first_admin_as_fallback(store, org_cleanup, client):
     assert waiting[",".join(sorted((d1, d2)))] is None
     stale_waiting = {d["id"]: d["waiting"] for d in page["stale"]}
     assert stale_waiting[mine_stale]["escalated"] is False and stale_waiting[left_stale] is None
-    assert review.open_group_count(org, None) == 4  # d group, conflict, old version, left_stale
+    conflicts = {",".join(sorted(d["id"] for d in c["documents"])): c["waiting"] for c in page["conflicts"]}
+    assert conflicts[",".join(sorted((e1, e2)))]["owner"] == rahul_email
+    both = conflicts[",".join(sorted((f1, f2)))]
+    assert both["both"] is True and both["owner"] == " and ".join(sorted((rahul_email, priya_email)))
+    assert conflicts[",".join(sorted((g1, g2)))] is None
+    assert review.open_group_count(org, None) == 4  # d group, g conflict, old version, left_stale
 
     # The owner: their own items only, and a bell line.
     mine = client.get("/organise/mine", cookies=rahul).json()
     assert [{d["id"] for d in g["documents"]} for g in mine["groups"]] == [{c1, c2}]
     assert [d["id"] for d in mine["stale"]] == [mine_stale] and mine["outdated"] == []
+    assert [{d["id"] for d in c["documents"]} for c in mine["conflicts"]] == [{e1, e2}]
+    [notice] = mine["notices"]
+    assert notice["document"]["id"] == f1 and notice["colleague"] == priya_email
+    assert notice["lines"] == [says(20)]
+    raw = client.get("/organise/mine", cookies=rahul).text
+    assert f2 not in raw and "Secret" not in raw and says(25) not in raw  # her file is never sent
     bell = client.get("/notifications", cookies=rahul).json()["items"]
-    assert any(i["title"] == "3 of your files to tidy up" and i["href"] == "/cleanup" for i in bell)
-    assert client.get("/organise/mine", cookies=priya).json()["groups"] == []
+    assert any(i["title"] == "6 of your files to tidy up" and i["href"] == "/cleanup" for i in bell)
+    hers = client.get("/organise/mine", cookies=priya).json()
+    assert hers["groups"] == [] and hers["conflicts"] == []
+    assert [(n["document"]["id"], n["colleague"]) for n in hers["notices"]] == [(f2, rahul_email)]
+    assert hers["notices"][0]["lines"] == [says(25)]
+    assert f1 not in str(hers) and says(20) not in str(hers)
+    assert client.post("/organise/mine/dismiss", json={"documents": [f1, f2]},
+                       cookies=priya).status_code == 404  # neither decides it alone
+    assert client.post("/organise/mine/remove", json={"document": f2}, cookies=rahul).status_code == 404
     assert client.post("/organise/mine/keep", json={"documents": [c1, c2], "keep": c1},
                        cookies=priya).status_code == 404
     assert client.post("/organise/mine/keep", json={"documents": [d1, d2], "keep": d1},
@@ -124,7 +158,7 @@ def test_owner_first_admin_as_fallback(store, org_cleanup, client):
     assert client.post("/organise/mine/remove", json={"document": c1}, cookies=rahul).status_code == 404
 
     # The weekly digest: one email per owner, once.
-    assert owners.send_digests(org) == 1
+    assert owners.send_digests(org) == 2  # Rahul and Priya
     assert owners.send_digests(org) == 0
 
     # 14 days undecided: the admin is told too.
@@ -155,3 +189,4 @@ def test_owner_first_admin_as_fallback(store, org_cleanup, client):
         conn.execute("DELETE FROM users WHERE id = %s", (str(rahul_user.id),))
     page = client.get("/admin/organise", cookies=admin).json()
     assert {d["id"]: d["waiting"] for d in page["stale"]}[mine_stale] is None
+    assert all(c["waiting"] is None for c in page["conflicts"])

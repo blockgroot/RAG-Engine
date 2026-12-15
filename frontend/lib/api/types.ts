@@ -783,7 +783,11 @@ export type DuplicateDocument = {
 };
 
 /** Cleanup asks a file's owner first; after 14 days (`escalated`) the admin is told too. */
-export type Waiting = { owner: string; since: string; escalated: boolean };
+export type Waiting = { owner: string; since: string; escalated: boolean; both?: boolean };
+
+/** The owner's own file disagrees with a colleague's: only their side and who to
+ * talk to. The colleague's file is never sent. */
+export type ConflictNotice = { id: string; document: DuplicateDocument; lines: string[]; colleague: string };
 
 /** Copies of one document: `duplicate` (each holds the other) or `contained`
  * (one is part of the other). `changed` pairs sentences that differ slightly. */
@@ -811,6 +815,7 @@ export type ConflictPair = {
   id: string;
   documents: DuplicateDocument[];
   conflicts: [string, string][];
+  waiting?: Waiting | null;
 };
 
 /** An old version: `documents` is [older, newer], by the titles' years or versions. */
@@ -825,10 +830,12 @@ export type OutdatedPair = {
 
 export type RemovedFile = { provider: string; external_id: string; title: string | null; removed_at: string };
 
-/** A file owner's own items (`/organise/mine`): no switch, conflicts or kept list. */
+/** A file owner's own items (`/organise/mine`): no switch or kept list. */
 export type MyOrganisePage = {
   connected: Record<string, boolean>;
   groups: DuplicateGroup[];
+  conflicts: ConflictPair[];
+  notices: ConflictNotice[];
   outdated: OutdatedPair[];
   stale: DuplicateDocument[];
 };
@@ -841,6 +848,8 @@ export type OrganisePage = {
   decided: DecidedGroup[];
   groups: DuplicateGroup[];
   conflicts: ConflictPair[];
+  /** Owner's page only: their files that disagree with a colleague's. */
+  notices?: ConflictNotice[];
   outdated: OutdatedPair[];
   /** Possibly outdated: lone files not edited in a year and unused in answers for 90 days, oldest edit first. */
   stale: DuplicateDocument[];

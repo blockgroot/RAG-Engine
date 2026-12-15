@@ -5,8 +5,12 @@ Trash, and they know their own file best. An item (a group of copies, an old
 version, a possibly outdated file) is the owner's when every file in it has the
 SAME owner (Drive: the file's owner; Notion: the page's creator) who is a member
 of that scope. Otherwise (the owner left or isn't on Handbook, a shared drive,
-owners differ, and every conflict) the admin, or the space's owner, decides as
-before. An owner who hasn't decided in `ESCALATE_DAYS` is the admin's too; the
+owners differ) the admin, or the space's owner, decides as before.
+
+A conflict between two owners' files is NOT decided by either: each is told that
+a colleague's file says something different, sees only their OWN file and lines,
+and is asked to talk to them (the other file is never shown or named). The
+admin decides it if it is still open after `ESCALATE_DAYS`, or at any time. An owner who hasn't decided in `ESCALATE_DAYS` is the admin's too; the
 admin may act on any item at any time.
 
 The weekly run keeps the asks (``organise_asks``) and emails each owner one
@@ -83,7 +87,7 @@ def _members(conn, org_id: str, workspace_id: str | None, emails: set[str]) -> d
 
 def _items(conn, org_id: str, workspace_id: str | None) -> list[set[str]]:
     """The scope's open items an owner may decide: groups of copies, old versions,
-    possibly outdated files. Never conflicts (two documents, often two owners)."""
+    possibly outdated files. Conflicts are `_conflicts` (each side its own owner)."""
     copies, _ = review._open_pairs(conn, org_id, workspace_id)
     outdated, _ = review._open_pairs(conn, org_id, workspace_id, ("outdated",))
     lone = stale._rows(conn, org_id, workspace_id, Viewer.unrestricted(), limit=review.MAX_PAIRS)
@@ -91,6 +95,11 @@ def _items(conn, org_id: str, workspace_id: str | None) -> list[set[str]]:
     items += [{a, b} for a, b, _ in review._not_replaced(org_id, outdated)]
     items += [{r[0]} for r in lone]
     return items
+
+
+def _conflicts(conn, org_id: str, workspace_id: str | None) -> list[tuple[str, str, str]]:
+    pairs, _ = review._open_pairs(conn, org_id, workspace_id, ("conflict",))
+    return review._not_replaced(org_id, pairs)
 
 
 # --- the weekly run ------------------------------------------------------------------
@@ -156,6 +165,15 @@ def refresh(conn, org_id: str, workspace_id: str | None) -> int:
         owners = {members.get(emails.get(d) or "") for d in item}
         if len(owners) == 1 and None not in owners:
             asks.update(dict.fromkeys(item, owners.pop()))
+    # A conflict: each side's owner is told about their own file, when BOTH sides
+    # have an owner here (else no one can be pointed to: the admin decides).
+    conflicts = _conflicts(conn, org_id, workspace_id)
+    emails.update(_owner_emails(conn, org_id, sorted({d for a, b, _ in conflicts for d in (a, b)})))
+    members.update(_members(conn, org_id, workspace_id, {e for e in emails.values() if e} - set(members)))
+    for a, b, _ in conflicts:
+        oa, ob = (members.get(emails.get(d) or "") for d in (a, b))
+        if oa and ob:
+            asks.update({a: oa, b: ob})
     for doc_id, owner_id in asks.items():
         conn.execute(
             """
@@ -229,33 +247,39 @@ def _asks(conn, org_id: str, doc_ids: list[str]) -> dict[str, tuple[str, str, da
     return {r[0]: (r[1], r[2], r[3]) for r in rows}
 
 
-def _waiting(asks: dict, item: set[str] | list[str]) -> dict | None:
-    """The owner an item waits on, or None (it is the admin's)."""
+def _waiting(asks: dict, item: set[str] | list[str], conflict: bool = False) -> dict | None:
+    """The owner an item waits on, or None (it is the admin's). A conflict may
+    wait on two owners (``both``), each told about their own side."""
     found = {asks.get(d) and asks[d][0] for d in item}
-    if len(found) != 1 or None in found:
+    if None in found or len(found) != 1 and not (conflict and len(found) == 2):
         return None
     since = min(asks[d][2] for d in item)
     escalated = since < datetime.now(timezone.utc) - timedelta(days=ESCALATE_DAYS)
-    return {"owner": asks[next(iter(item))][1], "since": since.isoformat(), "escalated": escalated}
+    return {"owner": " and ".join(sorted({asks[d][1] for d in item})), "both": len(found) == 2,
+            "since": since.isoformat(), "escalated": escalated}
 
 
 def annotate(org_id: str, page: dict) -> dict:
     """Mark each item that waits on its owner: ``waiting`` {owner, since, escalated}."""
     lists = [(g, [d["id"] for d in g["documents"]]) for g in page.get("groups", []) + page.get("outdated", [])]
     lists += [(d, [d["id"]]) for d in page.get("stale", [])]
+    pairs = [(c, [d["id"] for d in c["documents"]]) for c in page.get("conflicts", [])]
     with get_connection() as conn:
-        asks = _asks(conn, org_id, sorted({d for _, ids in lists for d in ids}))
+        asks = _asks(conn, org_id, sorted({d for _, ids in lists + pairs for d in ids}))
     for item, ids in lists:
         item["waiting"] = _waiting(asks, ids)
+    for item, ids in pairs:
+        item["waiting"] = _waiting(asks, ids, conflict=True)
     return page
 
 
-def admin_items(org_id: str, items: list[set[str]]) -> list[set[str]]:
-    """The items the admin is notified about: no owner, or the owner is past
+def admin_items(org_id: str, items: list[set[str]], conflicts: list[set[str]] = ()) -> int:
+    """How many items the admin is notified about: no owner, or the owner is past
     `ESCALATE_DAYS` (for the bell; the page lists every item)."""
     with get_connection() as conn:
-        asks = _asks(conn, org_id, sorted({d for item in items for d in item}))
-    return [i for i in items if not ((w := _waiting(asks, i)) and not w["escalated"])]
+        asks = _asks(conn, org_id, sorted({d for item in [*items, *conflicts] for d in item}))
+    mine = lambda i, c: (w := _waiting(asks, i, c)) and not w["escalated"]  # noqa: E731
+    return sum(not mine(i, False) for i in items) + sum(not mine(i, True) for i in conflicts)
 
 
 # --- what the owner sees and decides -------------------------------------------------
@@ -273,18 +297,53 @@ def mine(org_id: str, user_id: str, viewer: Viewer) -> dict:
     by_scope: dict[str | None, set[str]] = {}
     for doc_id, ws in rows:
         by_scope.setdefault(ws, set()).add(doc_id)
-    out: dict = {"groups": [], "outdated": [], "stale": []}
+    out: dict = {"groups": [], "conflicts": [], "outdated": [], "stale": [], "notices": []}
     for ws, docs in by_scope.items():
         if not review.switch(org_id, ws)["enabled"]:
             continue
         page = review.groups(org_id, ws, viewer, only=docs)
-        for key in ("groups", "outdated"):
+        for key in ("groups", "conflicts", "outdated"):
             out[key] += [{**item, "workspace_id": ws} for item in page[key]
                          if {d["id"] for d in item["documents"]} <= docs]
         with get_connection() as conn:
             lone = [d for d in sorted(docs) if stale.is_stale(conn, org_id, ws, d, viewer)]
             out["stale"] += [{**doc, "workspace_id": ws} for doc in
                              review.documents(conn, org_id, lone, viewer).values() if doc.pop("visible")]
+        out["notices"] += [{**n, "workspace_id": ws} for n in _notices(org_id, ws, user_id, docs, viewer)]
+    return out
+
+
+def _notices(org_id: str, workspace_id: str | None, user_id: str, docs: set[str],
+             viewer: Viewer) -> list[dict]:
+    """This person's files that disagree with a COLLEAGUE's: their own file and
+    lines only, and who to talk to. The other file is never shown or named (they
+    may not be able to open it). Re-checked on the current text."""
+    from . import detect
+
+    with get_connection(org_id=org_id) as conn:
+        pairs = [(a, b) for a, b, _ in _conflicts(conn, org_id, workspace_id) if (a in docs) != (b in docs)]
+        if not pairs:
+            return []
+        others = {b if a in docs else a for a, b in pairs}
+        asks = _asks(conn, org_id, sorted(others))
+        names = dict(conn.execute(
+            "SELECT id::text, coalesce(nullif(display_name, ''), email) FROM users WHERE org_id = %s"
+            " AND id = ANY(%s::uuid[])", (org_id, sorted({v[0] for v in asks.values()}))).fetchall())
+        own = review.documents(conn, org_id, sorted(docs), viewer)
+        texts = detect.load_sentences(conn, org_id, sorted({d for p in pairs for d in p}))
+        stored = review.stored_lines(conn, org_id, pairs)
+    out = []
+    for a, b in pairs:
+        mine_, other = (a, b) if a in docs else (b, a)
+        doc, ask = own.get(mine_), asks.get(other)
+        if not doc or not doc.pop("visible", False) or not ask or ask[0] == user_id:
+            continue
+        lines = review.conflict_lines(stored.get((a, b)), a, b, texts)
+        lines = [(x if mine_ == a else y, None) for x, y in lines]
+        if lines:
+            # The id names their own file only: the other one's id is not sent either.
+            out.append({"id": f"{mine_}:{len(out)}", "document": doc, "lines": [x for x, _ in lines],
+                        "colleague": names.get(ask[0]) or ask[1]})
     return out
 
 

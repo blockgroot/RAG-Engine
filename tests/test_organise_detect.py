@@ -160,3 +160,55 @@ def test_old_version_without_a_year_in_the_title():
     assert _pair("Leave Policy summary", "Leave Policy", summary, new, **dated).verdict == "conflict"
     # A series of records is never versions.
     assert _pair("Status 12 Nov", "Status 19 Nov", old, new, **dated).verdict == "related"
+
+
+class _Embed:
+    """A fake embedder: each text's vector is set by the test; counts calls."""
+
+    def __init__(self, vectors=None, fail=False):
+        self.vectors, self.fail, self.calls = vectors or {}, fail, []
+
+    def __call__(self, texts):
+        self.calls.append(texts)
+        if self.fail:
+            raise RuntimeError("embedding service down")
+        return [self.vectors[t] for t in texts]
+
+
+def _unit(cos):
+    """Two unit vectors with this cosine."""
+    return [1.0, 0.0], [cos, (1 - cos * cos) ** 0.5]
+
+
+def test_template_line_on_different_subjects_is_dropped_free():
+    embed = _Embed()
+    assert detect.same_subject([(0.54, "Referral: effective 21 Jan", "Bonus: effective 5 Aug")], embed) == [False]
+    assert embed.calls == []
+
+
+def test_same_subject_chunk_is_kept_free():
+    embed = _Embed()
+    assert detect.same_subject([(0.999, "Leave: 21 days", "Leave copy: 18 days")], embed) == [True]
+    assert embed.calls == []
+
+
+def test_unclear_line_is_embedded_once():
+    near, far = _unit(0.92), _unit(0.83)
+    embed = _Embed({"WFH: 2 days": near[0], "Handbook: 3 days": near[1],
+                    "A: questions to hr": far[0], "B: questions to hr": far[1]})
+    checks = [(0.65, "WFH: 2 days", "Handbook: 3 days"), (0.7, "A: questions to hr", "B: questions to hr"),
+              (0.95, "x", "y")]
+    assert detect.same_subject(checks, embed) == [True, False, True]
+    assert len(embed.calls) == 1 and "x" not in embed.calls[0]
+
+
+def test_missing_chunk_is_unclear():
+    v = _unit(0.9)
+    embed = _Embed({"a": v[0], "b": v[1]})
+    assert detect.same_subject([(None, "a", "b")], embed) == [True]
+    assert len(embed.calls) == 1
+
+
+def test_embedding_failure_drops_only_the_unclear_lines():
+    embed = _Embed(fail=True)
+    assert detect.same_subject([(0.7, "a", "b"), (0.95, "c", "d")], embed) == [False, True]

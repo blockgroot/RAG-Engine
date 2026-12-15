@@ -28,19 +28,21 @@ Each problem: what it is, what we do, what we avoid.
 
 ---
 
-## 2. Conflicting documents owned by different employees *(later)*
+## 2. Conflicting documents owned by different employees
 
-**Problem:** A's doc says 21 days, B's says 25. Both should decide, but each must be allowed to open the other's doc, or the conflict itself leaks it.
+**Problem:** A's doc says 21 days, B's says 25. Showing each the other's doc could reveal a doc they aren't allowed to open.
 
 **Solution:**
-- If each owner can open the other's doc: notify both. They see both side by side and pick the right one.
-- If they disagree or don't respond: the admin decides.
-- If either can't open the other's doc: only the admin is notified.
+- Notify both. Each sees only their own doc and its lines that disagree, plus who to talk to: "Priya has a file that gives different figures for this. Talk to them and agree which is right."
+- The other doc's title, text and link are never shown. Neither owner can dismiss or trash the conflict alone.
+- It goes away once one of them corrects their doc and it syncs.
+- Still open after 14 days: the admin decides. The admin can decide at any time.
+- One owner left or unknown: only the admin is notified.
+- Same owner on both docs: that owner decides, like copies.
 
 **Avoid:**
-- **Notifying both regardless of access:** it reveals a document one of them may not open.
-
-*Until this is built, conflicts between different owners go to the admin.*
+- **Showing both docs side by side to the owners:** it reveals a document one of them may not open.
+- **Letting one owner decide:** each only knows their own side.
 
 ---
 

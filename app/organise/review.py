@@ -126,6 +126,32 @@ def _open_pairs(conn, org_id: str, workspace_id: str | None,
     return [tuple(r) for r in rows[:MAX_PAIRS]], len(rows) > MAX_PAIRS
 
 
+def stored_lines(conn, org_id: str, pairs: list[tuple[str, str]]) -> dict[tuple[str, str], list | None]:
+    """``conflict_lines`` of these pairs (``doc_a < doc_b``), as the weekly run judged them."""
+    if not pairs:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT doc_a::text, doc_b::text, conflict_lines FROM duplicate_pairs
+         WHERE org_id = %s AND (doc_a, doc_b) IN (SELECT * FROM unnest(%s::uuid[], %s::uuid[]))
+        """,
+        (org_id, [a for a, _ in pairs], [b for _, b in pairs]),
+    ).fetchall()
+    return {(a, b): lines for a, b, lines in rows}
+
+
+def conflict_lines(stored: list | None, a: str, b: str,
+                   texts: dict[str, dict[str, str]]) -> list[tuple[str, str]]:
+    """A conflict's lines ``(in a, in b)``, ``a < b``: those the weekly run kept that
+    both documents still say (one edited since is not shown); a row from before
+    the stored lines is worked out on the words as it was."""
+    sa, sb = texts.get(a, {}), texts.get(b, {})
+    if stored is None:
+        return detect.number_conflicts(sa, sb)
+    in_a, in_b = set(sa.values()), set(sb.values())
+    return [(x, y) for x, y in stored if x in in_a and y in in_b]
+
+
 def _not_replaced(org_id: str, pairs: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
     """Conflicts and old versions whose documents are both still in use. A
     reviewer who kept one copy has one conflict left, not one per copy: the
@@ -145,9 +171,10 @@ def open_group_count(org_id: str, workspace_id: str | None) -> int:
         others, _ = _open_pairs(conn, org_id, workspace_id, ("conflict", "outdated"))
         lone = (stale._rows(conn, org_id, workspace_id, Viewer.unrestricted(), limit=stale.MAX_STALE)
                 if switch(org_id, workspace_id)["enabled"] else [])
+    others = _not_replaced(org_id, others)
     items = (_union([(a, b) for a, b, _ in pairs])
-             + [{a, b} for a, b, _ in _not_replaced(org_id, others)] + [{r[0]} for r in lone])
-    return len(owners.admin_items(org_id, items))
+             + [{a, b} for a, b, v in others if v == "outdated"] + [{r[0]} for r in lone])
+    return owners.admin_items(org_id, items, [{a, b} for a, b, v in others if v == "conflict"])
 
 
 def documents(conn, org_id: str, ids: list[str], viewer: Viewer) -> dict[str, dict]:
@@ -225,17 +252,18 @@ def findings(org_id: str, workspace_id: str | None, viewer: Viewer, only: set[st
     """
     with get_connection(org_id=org_id) as conn:
         pairs, more = _open_pairs(conn, org_id, workspace_id,
-                                  ("outdated",) if only is not None else ("conflict", "outdated"), only)
+                                  ("conflict", "outdated"), only)
     pairs = _not_replaced(org_id, pairs)
     with get_connection(org_id=org_id) as conn:
         docs = documents(conn, org_id, sorted({x for a, b, _ in pairs for x in (a, b)}), viewer)
         visible = [p for p in pairs if docs.get(p[0], {}).get("visible") and docs.get(p[1], {}).get("visible")]
         texts = detect.load_sentences(conn, org_id, sorted({x for a, b, _ in visible for x in (a, b)}))
+        stored = stored_lines(conn, org_id, [(a, b) for a, b, v in visible if v == "conflict"])
     shown = lambda d: {k: v for k, v in docs[d].items() if k != "visible"}  # noqa: E731
     conflicts, outdated = [], []
     for a, b, verdict in visible:
         if verdict == "conflict":
-            lines = detect.number_conflicts(texts.get(a, {}), texts.get(b, {}))
+            lines = conflict_lines(stored.get((a, b)), a, b, texts)
             if lines and len(conflicts) < MAX_GROUPS:
                 conflicts.append({"id": f"{a},{b}", "documents": [shown(a), shown(b)],
                                   "conflicts": [list(line) for line in lines]})

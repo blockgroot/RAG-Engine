@@ -37,7 +37,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import {
-  ApiError, MINE, api, type ConflictPair, type DecidedGroup, type DuplicateDocument,
+  ApiError, MINE, api, type ConflictNotice, type ConflictPair, type DecidedGroup, type DuplicateDocument,
   type DuplicateGroup, type OrganisePage, type OutdatedPair, type Waiting,
 } from "@/lib/api/index";
 
@@ -74,7 +74,7 @@ function Marked({ text, other }: { text: string; other: string }) {
   );
 }
 
-/** The owner's page has no switch, conflicts, kept list or hidden count. */
+/** The owner's page has no switch, kept list or hidden count. */
 const MINE_DEFAULTS = {
   enabled: true, company_enabled: true, decided: [], conflicts: [], hidden: 0, more: false, removed: [],
 };
@@ -173,12 +173,12 @@ export function Cleanup({ workspaceId, mine = false }: { workspaceId?: string | 
   const blockedByCompany = !!workspaceId && !page.company_enabled;
 
   const counts: Record<Tab, number> = {
-    review: page.groups.length, conflicts: page.conflicts.length, outdated: page.outdated.length, stale: page.stale.length,
+    review: page.groups.length, conflicts: page.conflicts.length + (page.notices?.length ?? 0), outdated: page.outdated.length, stale: page.stale.length,
     kept: page.decided.length + page.removed.length,
   };
   const shown: Tab = tab ?? (["review", "conflicts", "outdated", "stale", "kept"] as Tab[]).find((t) => counts[t]) ?? "review";
   const TABS = ([["review", "Copies"], ["conflicts", "Conflicts"], ["outdated", "Old versions"], ["stale", "Possibly outdated"], ["kept", "Kept"]] as [Tab, string][])
-    .filter(([t]) => !mine || (t !== "conflicts" && t !== "kept"));
+    .filter(([t]) => !mine || t !== "kept");
   const finding = shown !== "kept";
 
   return (
@@ -247,6 +247,7 @@ export function Cleanup({ workspaceId, mine = false }: { workspaceId?: string | 
               onRemove={(d) => { setSaid(null); setAsk({ lead: `Remove ${d.title}? ${c.documents.find((x) => x.id !== d.id)?.title} stays.`, docs: [d] }); }}
             />
           ))}
+          {page.notices?.map((n, i) => <NoticeItem key={n.id} notice={n} index={page.conflicts.length + i} />)}
         </ol>
       )}
 
@@ -352,9 +353,13 @@ function WaitingNote({ w }: { w?: Waiting | null }) {
   if (!w) return null;
   return (
     <p className="rv-aside">
-      {w.escalated
-        ? `Its owner, ${w.owner}, hasn't decided in 14 days. You can decide now.`
-        : `Waiting on its owner, ${w.owner}, since ${when(w.since)}. You're asked if they don't decide in 14 days.`}
+      {w.both
+        ? (w.escalated
+          ? `Its owners, ${w.owner}, were asked to sort it out 14 days ago. You can decide now.`
+          : `Its owners, ${w.owner}, were asked on ${when(w.since)} to sort it out together. You're asked if it's still open in 14 days.`)
+        : w.escalated
+          ? `Its owner, ${w.owner}, hasn't decided in 14 days. You can decide now.`
+          : `Waiting on its owner, ${w.owner}, since ${when(w.since)}. You're asked if they don't decide in 14 days.`}
     </p>
   );
 }
@@ -524,6 +529,7 @@ function ConflictItem({ pair, index, busy, onDismiss, onRemove }: {
       <p className="rv-sub">
         People may be told either. Correct the wrong one in its tool (this goes once the change syncs), or remove it.
       </p>
+      <WaitingNote w={pair.waiting} />
       <div className="rv-choices">
         <Side doc={a} label="Says" lines={pair.conflicts.map(([x, y]) => ({ text: x, other: y }))}
           onRemove={TRASHABLE.has(a.provider) ? () => onRemove(a) : undefined} />
@@ -534,6 +540,38 @@ function ConflictItem({ pair, index, busy, onDismiss, onRemove }: {
         <button type="button" className="rv-link" disabled={busy} onClick={onDismiss}>
           {busy ? "Saving…" : "Not a conflict"}
         </button>
+      </div>
+    </li>
+  );
+}
+
+/** The owner's file disagrees with a colleague's file. Only their own side is
+ * shown; the colleague's file is not (they may not be able to open it). */
+function NoticeItem({ notice, index }: { notice: ConflictNotice; index: number }) {
+  const d = notice.document;
+  return (
+    <li className="rv-card" style={{ ["--i" as string]: index }}>
+      <div className="rv-card-head">
+        <div>
+          <p className="rv-kicker">Different figures</p>
+          <h3 className="rv-question">{d.title}</h3>
+        </div>
+      </div>
+      <p className="rv-sub">
+        {notice.colleague} has a file that gives different figures for this. Talk to them and agree which is right,
+        then correct the file that's wrong. This goes once the change syncs.
+      </p>
+      <div className="rv-choices">
+        <div className="rv-choice rv-side">
+          <span className="rv-choice-top">
+            <ToolLogo provider={d.provider} />
+            <span className="rv-choice-tool">{TOOL[d.provider] ?? d.provider}</span>
+            <span className="rv-choice-pick">Your file says</span>
+          </span>
+          <b className="rv-choice-title">{d.title}</b>
+          {notice.lines.map((line, i) => <span key={i} className="rv-choice-quote">{line}</span>)}
+          <span className="rv-side-foot"><OpenLink uri={d.uri} title={d.title} /></span>
+        </div>
       </div>
     </li>
   );
