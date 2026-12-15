@@ -152,6 +152,10 @@ CREATE INDEX IF NOT EXISTS idx_duplicate_pairs_scope
 ALTER TABLE duplicate_pairs DROP CONSTRAINT IF EXISTS duplicate_pairs_verdict_check;
 ALTER TABLE duplicate_pairs ADD CONSTRAINT duplicate_pairs_verdict_check
     CHECK (verdict IN ('duplicate', 'contained', 'outdated', 'conflict'));
+-- A conflict's lines as the weekly run judged them (same subject: detect.same_subject),
+-- `[[line in doc_a, line in doc_b], ...]`. Read on a page view instead of re-judged,
+-- so a view makes no embedding call. NULL before the column: worked out as before.
+ALTER TABLE duplicate_pairs ADD COLUMN IF NOT EXISTS conflict_lines JSONB;
 -- Possibly outdated (app/organise/stale.py): a lone document the reviewer said is
 -- "Still current". It is not listed again until `decided_at` is a year old.
 -- Rows go with the document.

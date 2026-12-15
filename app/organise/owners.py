@@ -331,13 +331,15 @@ def _notices(org_id: str, workspace_id: str | None, user_id: str, docs: set[str]
             " AND id = ANY(%s::uuid[])", (org_id, sorted({v[0] for v in asks.values()}))).fetchall())
         own = review.documents(conn, org_id, sorted(docs), viewer)
         texts = detect.load_sentences(conn, org_id, sorted({d for p in pairs for d in p}))
+        stored = review.stored_lines(conn, org_id, pairs)
     out = []
     for a, b in pairs:
         mine_, other = (a, b) if a in docs else (b, a)
         doc, ask = own.get(mine_), asks.get(other)
         if not doc or not doc.pop("visible", False) or not ask or ask[0] == user_id:
             continue
-        lines = detect.number_conflicts(texts.get(mine_, {}), texts.get(other, {}))
+        lines = review.conflict_lines(stored.get((a, b)), a, b, texts)
+        lines = [(x if mine_ == a else y, None) for x, y in lines]
         if lines:
             # The id names their own file only: the other one's id is not sent either.
             out.append({"id": f"{mine_}:{len(out)}", "document": doc, "lines": [x for x, _ in lines],

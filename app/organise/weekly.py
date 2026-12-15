@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import logging
 
+from psycopg.types.json import Jsonb
+
 from ..db.connection import get_connection
 from . import detect
 
@@ -80,15 +82,18 @@ def save_scope(conn, org_id: str, workspace_id: str | None, pairs: list[detect.P
     """
     kept = [p for p in pairs if p.verdict != "related"]
     for p in kept:
+        lines = None
+        if p.verdict == "conflict":  # stored as [doc_a's line, doc_b's line], doc_a < doc_b
+            lines = Jsonb([[x, y] if p.a.id < p.b.id else [y, x] for x, y in p.conflicts])
         conn.execute(
             """
-            INSERT INTO duplicate_pairs (org_id, workspace_id, doc_a, doc_b, verdict)
-            VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO duplicate_pairs (org_id, workspace_id, doc_a, doc_b, verdict, conflict_lines)
+            VALUES (%s, %s, %s, %s, %s, %s)
             ON CONFLICT (org_id, doc_a, doc_b) DO UPDATE
-               SET verdict = EXCLUDED.verdict, found_at = now()
+               SET verdict = EXCLUDED.verdict, conflict_lines = EXCLUDED.conflict_lines, found_at = now()
              WHERE duplicate_pairs.status = 'open'
             """,
-            (org_id, workspace_id, *sorted((p.a.id, p.b.id)), p.verdict),
+            (org_id, workspace_id, *sorted((p.a.id, p.b.id)), p.verdict, lines),
         )
     if not truncated:
         # now() is the transaction's start: every row refreshed above has it.

@@ -6,6 +6,8 @@ side only, never the other file. A file removed from Handbook only is skipped by
 
 from __future__ import annotations
 
+import json
+
 import uuid
 
 import pytest
@@ -93,6 +95,11 @@ def test_owner_first_admin_as_fallback(store, org_cleanup, client):
     _pair(org, d1, d2, "duplicate")   # two owners: the admin's
     _pair(org, e1, e2, "conflict")    # one owner: his to decide
     _pair(org, f1, f2, "conflict")    # two owners: each told about their own side
+    # Stored as the weekly run judged them, [doc_a's line, doc_b's line]: each owner gets their own side.
+    with get_connection() as conn:
+        lines = [says(20), says(25)] if f1 < f2 else [says(25), says(20)]
+        conn.execute("UPDATE duplicate_pairs SET conflict_lines = %s::jsonb WHERE org_id = %s AND doc_a = %s",
+                     (json.dumps([lines]), org, min(f1, f2)))
     _pair(org, g1, g2, "conflict")    # one owner left: the admin's
     _pair(org, o1, o2, "outdated")    # no owner: the admin's
     client.put("/admin/organise", json={"enabled": True}, cookies=admin)
@@ -133,6 +140,7 @@ def test_owner_first_admin_as_fallback(store, org_cleanup, client):
     hers = client.get("/organise/mine", cookies=priya).json()
     assert hers["groups"] == [] and hers["conflicts"] == []
     assert [(n["document"]["id"], n["colleague"]) for n in hers["notices"]] == [(f2, rahul_email)]
+    assert hers["notices"][0]["lines"] == [says(25)]
     assert f1 not in str(hers) and says(20) not in str(hers)
     assert client.post("/organise/mine/dismiss", json={"documents": [f1, f2]},
                        cookies=priya).status_code == 404  # neither decides it alone
