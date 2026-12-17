@@ -32,6 +32,7 @@ from ..agent.routing import (
 from ..config.settings import (
     AttachmentSettings,
     GraphSettings,
+    MemorySettings,
     RagSettings,
     RateLimitSettings,
     RequestBudgetSettings,
@@ -56,6 +57,8 @@ from ..memory import personal as personal_memory
 from ..rag import progress
 from ..rag import reshape as reshape_answers
 from ..rag.deep import reset_deep_read, use_deep_read
+from ..rag import check_memo
+from ..rag.check_memo import close_check_memo, open_check_memo
 from ..rag.request_budget import watch_abandon
 from ..security.ai_spend import charge_to
 from ..security.rate_limit import give_back_place, take_place
@@ -869,8 +872,12 @@ def _stream_answer(
     )
     # Personal memory shapes how the question is read; only the question is read
     # for new facts.
+    # Ask's question check also answers the pipeline's small questions for this
+    # request ("about the whole space?", the rewrite, the split, new facts).
+    scope_token = open_check_memo()
     facts, memory_turn = _start_personal_memory(question, org_id, conversation_id, session)
     facts_token = personal_memory.use_asker_facts(tuple((f.kind, f.text) for f in facts))
+    _note_follow_up(question, conversation_id)
     deep_token = use_deep_read(deep_mode, extra=extra_effort)
     try:
         yield from _with_progress(lambda: _stream_answer_body(
@@ -882,7 +889,8 @@ def _stream_answer(
         # the token is not valid; there the copy dies with the call anyway.
         for reset, token in ((reset_live_request, live_token),
                              (personal_memory.reset_asker_facts, facts_token),
-                             (reset_deep_read, deep_token)):
+                             (reset_deep_read, deep_token),
+                             (close_check_memo, scope_token)):
             try:
                 reset(token)
             except ValueError:
@@ -905,6 +913,8 @@ class _MemoryTurn:
     #: grace period): announced on THIS answer, so saving is never silent.
     pending: list
     future: object | None = None
+    #: ``(question, conversation_id, known facts)`` when the question is read.
+    read: tuple | None = None
 
 
 def _start_personal_memory(question, org_id, conversation_id, session):
@@ -919,12 +929,51 @@ def _start_personal_memory(question, org_id, conversation_id, session):
         return [], None
     turn = _MemoryTurn(org_id, user_id, pending=[f for f in facts if not f.announced])
     if conversation_id and personal_memory.worth_reading(question):
-        turn.future = _MEMORY_POOL.submit(
-            personal_memory.remember_from_question, question, org_id=org_id,
-            user_id=user_id, conversation_id=conversation_id,
-            known=tuple(f.text for f in facts),
-        )
+        # Read by Ask's question check when it runs (`_read_facts`, after routing).
+        turn.read = (question, conversation_id, tuple(f.text for f in facts))
+        check_memo.note(check_memo.FACTS_WANTED, question, turn.read[2])
     return facts, turn
+
+
+def _read_facts(turn) -> None:
+    """Save the facts Ask's question check found in the question, or read the
+    question with its own call when the check did not run. Never raises."""
+    if turn is None or turn.read is None or turn.future is not None:
+        return
+    question, conversation_id, known = turn.read
+    raw = check_memo.recall(check_memo.FACTS, question)
+    try:
+        if raw is not None:
+            turn.future = _MEMORY_POOL.submit(
+                personal_memory.remember_checked, raw, org_id=turn.org_id,
+                user_id=turn.user_id, conversation_id=conversation_id, known=known)
+        else:
+            turn.future = _MEMORY_POOL.submit(
+                personal_memory.remember_from_question, question, org_id=turn.org_id,
+                user_id=turn.user_id, conversation_id=conversation_id, known=known)
+    except Exception:  # noqa: BLE001 - memory may only ever add
+        logger.warning("personal memory: could not start", exc_info=True)
+
+
+def _note_follow_up(question: str, conversation_id: str | None) -> None:
+    """What the pipeline's follow-up rewrite would read, so Ask's question check
+    writes the rewrite in its own call. Turns not yet folded into the summary are
+    read verbatim (``get_context``), so nothing is missing. Never raises."""
+    if not conversation_id:
+        return
+    try:
+        from ..memory import build_conversation_store
+
+        context = build_conversation_store().get_context(
+            conversation_id, MemorySettings.from_env().recent_turns)
+    except Exception:  # noqa: BLE001 - the pipeline rewrites with its own call
+        logger.warning("could not read the conversation for the question check", exc_info=True)
+        return
+    asker = personal_memory.current_asker_context()
+    if context.is_empty() and not asker:
+        return  # the pipeline would not rewrite either
+    check_memo.note(check_memo.CONVERSATION, question, check_memo.FollowUp(
+        context.summary, [(t.question, t.answer) for t in context.recent_turns], asker))
 
 
 def _remembered(turn) -> list[dict]:
@@ -933,6 +982,7 @@ def _remembered(turn) -> list[dict]:
     slower one stays unannounced and appears on the NEXT answer."""
     if turn is None:
         return []
+    _read_facts(turn)  # a path that never routed still reads the question
     facts = list(turn.pending)
     if turn.future is not None:
         try:
@@ -999,6 +1049,7 @@ def _stream_answer_body(
         )
 
     decision = route(can_reshape)
+    _read_facts(memory_turn)  # after the check, which may have read them already
     if decision.reason == "reshape":
         progress.report("Rewriting the last answer")
         rewritten = reshape_answers.reshape(question, last, org_id=org_id)

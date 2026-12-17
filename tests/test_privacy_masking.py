@@ -190,11 +190,11 @@ def test_wrapper_passes_attributes_through():
 
 
 def test_both_factory_providers_are_masked():
-    from app.llm.factory import build_aux_llm_provider, build_llm_provider
+    from app.llm.factory import build_background_llm_provider, build_llm_provider
 
-    s = LLMSettings(model="m", aux_model=None, api_key="k", base_url="https://example.com/v1")
+    s = LLMSettings(model="m", api_key="k", base_url="https://example.com/v1")
     assert isinstance(build_llm_provider(s), MaskingLLMProvider)
-    assert isinstance(build_aux_llm_provider(s), MaskingLLMProvider)
+    assert isinstance(build_background_llm_provider(s), MaskingLLMProvider)
 
 
 # -- search and the guard ------------------------------------------------------------

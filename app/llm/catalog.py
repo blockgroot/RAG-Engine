@@ -56,7 +56,7 @@ class ModelChoice:
 MODELS: tuple[ModelChoice, ...] = ()
 
 #: Groq, Gemini and Ollama: none offered. Production answers on Claude only;
-#: background work runs on Gemini as the AUX model, never picked here. The
+#: background work runs on the main endpoint (``LLM_BACKGROUND_MODEL``), never picked here. The
 #: backends stay for re-adding a model verified by scripts/dev/verify_models.py.
 GROQ_MODELS: tuple[ModelChoice, ...] = ()
 GEMINI_MODELS: tuple[ModelChoice, ...] = ()

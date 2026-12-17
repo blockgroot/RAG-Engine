@@ -204,6 +204,26 @@ def get_org_model(org_id: str) -> OrgModel | None:
     )
 
 
+def has_own_model(org_id: str | None) -> bool:
+    """Has this company saved its own model? Then Handbook restricts nothing on
+    it: no daily background cap, no pacing against our key's minute window; only
+    the limits its admin sets (``org_ai_limits``). A read fault reads as no, so
+    our key stays protected."""
+    if not org_id:
+        return False
+    try:
+        with get_connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM oauth_connections "
+                "WHERE org_id = %s AND provider = %s AND workspace_id IS NULL",
+                (org_id, PROVIDER),
+            ).fetchone()
+    except Exception:  # noqa: BLE001
+        logger.warning("could not read whether org %s has its own model", org_id, exc_info=True)
+        return False
+    return row is not None
+
+
 def get_org_model_summary(org_id: str) -> dict | None:
     """What the admin page shows. **Never decrypts, never returns the key**, so
     the display path cannot leak one."""

@@ -11,7 +11,13 @@ import json
 from ..config.settings import DatabaseSettings
 from ..core.exceptions import ProviderError
 from ..db.connection import get_connection
-from .base import ConversationContext, ConversationStore, RetrievedChunkRecord, Turn
+from .base import (
+    FOLD_EVERY,
+    ConversationContext,
+    ConversationStore,
+    RetrievedChunkRecord,
+    Turn,
+)
 
 
 class PgConversationStore(ConversationStore):
@@ -97,7 +103,7 @@ class PgConversationStore(ConversationStore):
     def get_context(self, conversation_id: str, recent_turns: int) -> ConversationContext:
         with get_connection(self._settings) as conn:
             summary_row = conn.execute(
-                "SELECT summary FROM conversations WHERE id = %s::uuid",
+                "SELECT summary, folded_through FROM conversations WHERE id = %s::uuid",
                 (conversation_id,),
             ).fetchone()
             rows = conn.execute(
@@ -108,10 +114,12 @@ class PgConversationStore(ConversationStore):
                 ORDER BY turn_index DESC
                 LIMIT %s
                 """,
-                (conversation_id, recent_turns),
+                (conversation_id, recent_turns + FOLD_EVERY - 1),
             ).fetchall()
 
         summary = summary_row[0] if summary_row else None
+        folded = summary_row[1] if summary_row and summary_row[1] is not None else -1
+        rows = [r for i, r in enumerate(rows) if i < recent_turns or r[0] > folded]
         from .conversations import cited_for_history
 
         recent = [

@@ -40,6 +40,9 @@ _SPENDER: ContextVar[tuple[str | None, str | None]] = ContextVar(
 
 #: Whose key answers a call: Handbook's, or the company's own (Admin > Model).
 OURS, COMPANY = "ours", "company"
+#: Background work (rewrite, audit, contextualizing...): never charged to the
+#: person whose question it serves; bounded by the company's daily call count.
+BACKGROUND = "background"
 
 
 def billing_of(model: str | None) -> str:
@@ -190,7 +193,7 @@ def charge_call(
     (only its admin's token buckets). Returns dollars charged to our credit.
     A store fault is logged and the call stands."""
     user_id, org_id = _SPENDER.get()
-    if not (user_id or org_id):
+    if billing == BACKGROUND or not (user_id or org_id):
         return 0.0
     settings = settings or RateLimitSettings.from_env()
     if not settings.enabled:

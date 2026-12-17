@@ -671,16 +671,19 @@ def test_a_chart_ask_in_a_channel_charts_any_tool_as_its_room(monkeypatch):
 
     def choose(q, org, workspace_id=None, **kwargs):
         asked.append((q, kwargs))
+        # Routing's own question check reads the ask to SEE a chart: no second check.
         return type("D", (), {"agent_key": "insights", "chart_spec": None,
-                              "chart_refusal": "no"})()
+                              "chart_refusal": "no", "chart_ask": "visual"})()
 
     _capture_choose(monkeypatch)
     monkeypatch.setattr(slack_events, "choose_agent", choose)
-    monkeypatch.setattr(slack_events, "_asks_for_chart", lambda q: True)
     monkeypatch.setattr(slack_events, "_naming_channel", lambda q, *a: f"{q} (in #eng)")
     slack_events._answer("chart tickets per team", "org-1", None, [channel_tag("C9")],
                          None, viewer=None, channel_id="C9")
-    question, kwargs = asked[0]
+    # Routed once as an ordinary question; its check said "visual".
+    assert asked[0][0] == "chart tickets per team" and "chart_mode" not in asked[0][1]
+    assert len(asked) == 2
+    question, kwargs = asked[1]
     assert question == "chart tickets per team (in #eng)"
     assert kwargs["chart_mode"] is True and "channel_tag" not in kwargs
     # The room's viewer, never the asker's.
@@ -693,7 +696,6 @@ def test_a_channel_question_reads_every_tool_as_its_room(monkeypatch):
     from app.vectorstore.base import Viewer
 
     seen = _capture_choose(monkeypatch)
-    monkeypatch.setattr(slack_events, "_asks_for_chart", lambda q: False)
     monkeypatch.setattr(slack_events, "_connected_plan", lambda *a: None)
     room = Viewer(public_only=True, channels=("C9",), room=("doc:1",), room_members=("a@b.com",))
     slack_events._answer("summarise this and the Linear ticket", "org-1", None,
@@ -707,7 +709,6 @@ def test_a_channel_never_answers_as_the_asker(monkeypatch):
     from app.vectorstore.base import Viewer
 
     seen = _capture_choose(monkeypatch)
-    monkeypatch.setattr(slack_events, "_asks_for_chart", lambda q: False)
     monkeypatch.setattr(slack_events, "_connected_plan", lambda *a: None)
     for wrong in (Viewer(email="ada@acme.com"),
                   Viewer(public_only=True, channels=("C1",), room=("doc:1",))):
@@ -721,7 +722,6 @@ def test_the_channel_talk_joins_the_answer_like_an_attached_file(monkeypatch):
     from app.vectorstore.base import Viewer
 
     _capture_choose(monkeypatch)
-    monkeypatch.setattr(slack_events, "_asks_for_chart", lambda q: False)
     monkeypatch.setattr(slack_events, "_connected_plan", lambda *a: None)
     got = {}
 
@@ -949,7 +949,6 @@ def test_a_github_answer_in_a_channel_reads_the_conversation_too(monkeypatch):
     from app.vectorstore.base import Viewer
 
     _capture_choose(monkeypatch)
-    monkeypatch.setattr(slack_events, "_asks_for_chart", lambda q: False)
     monkeypatch.setattr(slack_events, "_connected_plan", lambda *a: None)
     monkeypatch.setattr(slack_events, "choose_agent", lambda q, org, **k: type(
         "D", (), {"agent_key": "github", "chart_spec": None, "chart_refusal": None})())
@@ -979,7 +978,6 @@ def test_a_refusal_keeps_what_the_thread_answers_and_says_what_is_missing(monkey
     from app.vectorstore.base import Viewer
 
     _capture_choose(monkeypatch)
-    monkeypatch.setattr(slack_events, "_asks_for_chart", lambda q: False)
     monkeypatch.setattr(slack_events, "_connected_plan", lambda *a: None)
     refusal = ("I found something in Google Drive that looks like it answers this, but not "
                "everyone in this channel can open it, so I can't use it here.")

@@ -200,8 +200,7 @@ Set in `.env`, under **AI model**. Run `docker compose up -d` after a change. Ha
 
 | Variable | What it does |
 | --- | --- |
-| `LLM_AUX_MODEL` | Another model on the same key |
-| `LLM_AUX_ADAPTER` + `LLM_AUX_API_KEY` | Its own provider and key, so it has its own quota. Set both or neither. `custom` also needs `LLM_AUX_BASE_URL` |
+| `LLM_BACKGROUND_MODEL` | Another model on the same key |
 | `LLM_MAX_RPM` | Requests a minute your plan allows (default 15). Raise it on a paid plan, or the first sync is slow |
 
 Changing `LLM_MODEL`? Also add it to the [limits](#limits-on-ai-use).

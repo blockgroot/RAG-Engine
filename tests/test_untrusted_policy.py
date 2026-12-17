@@ -56,6 +56,10 @@ def _built_prompts() -> dict[str, str]:
         "summary_fold": prompts.build_summary_prompt(ATTACK, [("q?", ATTACK)]),
         "reshape": prompts.build_reshape_prompt("shorter", ATTACK),
         "ask_question_check_reshape": _route_prompt(ATTACK, github=False, reshape=True),
+        "ask_question_check_merged": _route_prompt(
+            ATTACK, github=False, parts=True, facts_known=(ATTACK,),
+            follow_up=__import__("app.rag.check_memo", fromlist=["x"]).FollowUp(
+                ATTACK, [("q?", ATTACK)], (ATTACK,))),
         "github_decision": prompts.build_github_decision_prompt("q?", ATTACK),
         "github_decision_with_talk": prompts.build_github_decision_prompt("q?", "- r", ATTACK),
         "live_decision": prompts.build_live_decision_prompt("q?", ATTACK, "idk", web=True),
@@ -72,7 +76,8 @@ def _built_prompts() -> dict[str, str]:
         "act_cover": __import__("app.actions.prompts", fromlist=["x"]).build_cover_prompt(["a", "b"], "Linear", ATTACK),
         "act_intent": __import__("app.api.slack_act", fromlist=["x"]).build_intent_prompt(ATTACK),
         "act_revise": __import__("app.actions.prompts", fromlist=["x"]).build_revise_prompt({"body": ATTACK}, "shorter"),
-        "gap_topic": __import__("app.feedback.topics", fromlist=["x"]).build_prompt(ATTACK, [ATTACK]),
+        "gap_topic": __import__("app.feedback.topics", fromlist=["x"]).build_prompt(
+            [ATTACK], [(ATTACK, []), (ATTACK, ["T1", "Q1"])]),
         "ask_friend_summary": __import__("app.askfriend.summary", fromlist=["x"]).build_summary_prompt(
             [("q?", ATTACK)], "q?", left_out=0),
     }

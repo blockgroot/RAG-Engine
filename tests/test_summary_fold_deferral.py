@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 
+from app.memory.base import FOLD_EVERY
 from app.config.settings import MemorySettings, RagSettings, RecoverySettings, ReuseSettings
 from app.rag.pipeline import RagPipeline
 from app.rag.summary_fold import (
@@ -73,13 +74,14 @@ def test_answer_returns_before_summary_fold_completes():
     pipe, memory = _pipeline(llm)
     cid = memory.create_conversation(ORG)
 
-    for i in range(WINDOW):
+    # The window fills, then FOLD_EVERY - 1 turns wait: still no fold.
+    for i in range(WINDOW + FOLD_EVERY - 1):
         pipe.answer(f"warm-up question {i}?", ORG, conversation_id=cid)
     wait_for_pending_summary_folds(timeout=5.0)
     assert llm.summary_finished == 0
 
     t0 = time.perf_counter()
-    result = pipe.answer("fourth leave question?", ORG, conversation_id=cid)
+    result = pipe.answer("next leave question?", ORG, conversation_id=cid)
     answer_ms = (time.perf_counter() - t0) * 1000
 
     # Returned before the slow fold finished (fold still in flight or just started).
@@ -114,7 +116,7 @@ def test_deferred_summary_still_usable_on_later_turn():
     pipe, memory = _pipeline(llm)
     cid = memory.create_conversation(ORG)
 
-    for i in range(WINDOW + 1):
+    for i in range(WINDOW + FOLD_EVERY - 1):
         pipe.answer(f"leave question {i}?", ORG, conversation_id=cid)
 
     # Next turn's rewrite barrier waits for the fold; summary must be present
@@ -124,8 +126,8 @@ def test_deferred_summary_still_usable_on_later_turn():
 
     assert memory.get_summary(cid) is not None
     # Turns are KEPT now; the marker records what the summary covers.
-    # WINDOW + 1 in the loop, then one more turn below = 5 (indices 0..4),
-    # so the last WINDOW stay verbatim and indices 0..1 are folded.
-    assert len(memory.get_turns(cid)) == WINDOW + 2
-    assert memory.get_folded_through(cid) == 1
+    # The loop and one more turn = 6 (indices 0..5): the last WINDOW stay
+    # verbatim and indices 0..2 are folded in one call.
+    assert len(memory.get_turns(cid)) == WINDOW + FOLD_EVERY
+    assert memory.get_folded_through(cid) == FOLD_EVERY - 1
     assert len(llm.summary_prompts) >= 1

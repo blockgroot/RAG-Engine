@@ -7,10 +7,10 @@ CLIENTS (the default endpoint vs a selected backend), and satisfies
 ``LLMProvider`` so nothing downstream knows selection exists.
 
 ``# ponytail: request-scoped ContextVar. If two DIFFERENT models are ever
-needed within one request beyond the existing main/aux split, thread it
+needed within one request beyond the existing main/background split, thread it
 explicitly instead of widening this.``
 
-``build_aux_llm_provider`` does not wrap: ingest contextualization must be
+``build_background_llm_provider`` does not wrap: ingest contextualization must be
 written by one consistent model across a corpus.
 """
 
@@ -278,6 +278,7 @@ class RoutedLLMProvider(LLMProvider):
             extra_body=extra_body,
             extra_body_optional=extra_optional,
             billing="company",  # their key: only their admin's limits
+            paced=False,  # nor our key's minute window
         )
         self._clients[cache_key] = client
         return client

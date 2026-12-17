@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ..config.settings import LLMSettings
 from ..privacy import build_detector
 from . import adapters
+from .background import CompanyKeyFirst
 from .base import LLMProvider
 from .masking import MaskingLLMProvider
 from .routed import RoutedLLMProvider
@@ -35,38 +38,26 @@ def main_endpoint(settings: LLMSettings) -> adapters.Endpoint:
     )
 
 
-def aux_endpoint(settings: LLMSettings) -> adapters.Endpoint:
-    """The background model's endpoint: its own when fully configured, else
-    the main one with ``LLM_AUX_MODEL`` swapped in."""
-    model = settings.aux_model or settings.model
-    if settings.aux_has_own_endpoint:
-        return adapters.resolve(
-            settings.aux_adapter, base_url=settings.aux_base_url, model=model,
-            api_key=settings.aux_api_key, env_prefix="LLM_AUX",
-        )
+def background_endpoint(settings: LLMSettings) -> adapters.Endpoint:
+    """The main endpoint and key, with ``LLM_BACKGROUND_MODEL`` (default the
+    main model). One endpoint: background work is paced under its rate limit."""
     main = main_endpoint(settings)
-    return adapters.Endpoint(
-        adapter=main.adapter, base_url=main.base_url, model=model,
-        api_key=main.api_key, kind=main.kind,
-    )
+    return replace(main, model=settings.background_model or main.model)
 
 
-def build_aux_llm_provider(settings: LLMSettings | None = None) -> LLMProvider:
-    """Build the auxiliary LLM for background and classification stages.
+def build_background_llm_provider(settings: LLMSettings | None = None) -> LLMProvider:
+    """Build the model for background and classification stages.
 
     Never wrapped for per-request model selection: ingest contextualization
-    must be written by one model across a corpus. A test reads this source.
-
-    Uses its own endpoint (``LLM_AUX_ADAPTER`` or ``LLM_AUX_BASE_URL``, plus
-    ``LLM_AUX_API_KEY``) only when BOTH halves are set, so background work has
-    its own rate limit; otherwise the main endpoint. Never per field: a foreign
-    URL with the main key fails silently. Identifier masking still applies.
+    must be written by one model across a corpus. Never charged to the person
+    whose question it serves (``billing="background"``); the company's daily
+    count of these calls bounds it (``aux_budget``). Work done ``for_company``
+    with its own key runs on that company's default model and key
+    (``background.py``). Identifier masking applies.
     """
     settings = settings or LLMSettings.from_env()
-    return MaskingLLMProvider(
-        adapters.build_provider(
-            aux_endpoint(settings), timeout=settings.timeout,
-            reasoning_effort=settings.reasoning_effort,
-        ),
-        build_detector(),
+    ours = adapters.build_provider(
+        background_endpoint(settings), timeout=settings.timeout,
+        reasoning_effort=settings.reasoning_effort, billing="background",
     )
+    return MaskingLLMProvider(CompanyKeyFirst(ours, timeout=settings.timeout), build_detector())

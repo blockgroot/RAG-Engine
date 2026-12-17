@@ -2,7 +2,7 @@
 
 The rewrite becomes the trusted QUESTION of the grounded prompt. A figure the
 asker never typed came from an earlier answer, which may be wrong ("Rs. 15,000"
-for a Rs. 5,000 allowance): the rewrite is redone from the asker's questions only.
+for a Rs. 5,000 allowance): the question is then used as typed, in one call.
 """
 
 from __future__ import annotations
@@ -53,14 +53,10 @@ def test_a_rewrite_without_a_copied_figure_is_kept_in_one_call():
     assert got == "How much is the health allowance?" and len(llm.rewrite_prompts) == 1
 
 
-def test_a_figure_from_an_earlier_answer_is_rewritten_from_questions_only():
-    got, llm = _rewrite(
-        ["What can I spend the Rs. 15,000 health allowance on?",
-         "What can I spend the health allowance on?"],
-        "what can I spend that allowance on?", WRONG)
-    assert got == "What can I spend the health allowance on?"
-    retry = llm.rewrite_prompts[1]
-    assert "Rs. 15,000 per year" not in retry and "What is the health allowance?" in retry
+def test_a_figure_from_an_earlier_answer_falls_back_to_the_question_in_one_call():
+    got, llm = _rewrite(["What can I spend the Rs. 15,000 health allowance on?"],
+                        "what can I spend that allowance on?", WRONG)
+    assert got == "what can I spend that allowance on?" and len(llm.rewrite_prompts) == 1
 
 
 def test_a_figure_the_asker_typed_is_kept():
@@ -69,9 +65,11 @@ def test_a_figure_the_asker_typed_is_kept():
     assert got == "Is the Rs. 15,000 limit for the health allowance?"
 
 
-def test_a_retry_that_still_copies_a_figure_falls_back_to_the_question():
-    got, _ = _rewrite(["Is it Rs. 15,000?", "Is it Rs. 15,000 a year?"], "how much is it?", WRONG)
-    assert got == "how much is it?"
+def test_a_long_earlier_answer_is_clipped_in_the_rewrite_prompt():
+    long = [("What is the leave policy?", "Annual leave is 20 days. " + "x" * 5000 + " TAIL")]
+    _, llm = _rewrite(["What is the leave policy?"], "what about it?", long)
+    assert "Annual leave is 20 days." in llm.rewrite_prompts[0]
+    assert "TAIL" not in llm.rewrite_prompts[0]
 
 
 def test_the_prompt_forbids_copying_claims_and_attaching_old_topics():

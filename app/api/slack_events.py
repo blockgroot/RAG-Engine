@@ -235,23 +235,6 @@ class SlackAnswer:
     with_values: str = ""
 
 
-def _asks_for_chart(question: str) -> bool:
-    """Does this channel question ask to SEE a chart?
-
-    The same check Ask runs (``resolve.classify_route``), read from the whole
-    question. A count is not a chart ask: it is routed like any question, and
-    charted only when narrowed (Ask's count-chart rule). Never raises: a failed
-    check is an ordinary question.
-    """
-    try:
-        from ..insights.resolve import classify_route
-
-        return classify_route(question, github=False).chart_ask == "visual"
-    except Exception:  # noqa: BLE001
-        logger.warning("slack: chart question check failed", exc_info=True)
-        return False
-
-
 #: Other spaces a DM chart is tried in when the probed one has none. Each try
 #: is a classifier call (and maybe a paragraph read), so it is bounded.
 MAX_DM_CHART_SCOPES = 3
@@ -298,27 +281,27 @@ def _answer(
             channels=(channel_id,) if channel_id else (),
         )
 
-    chart_in_channel = bool(tags) and _asks_for_chart(question)
-    if chart_in_channel:
-        # Any connector's chart, as the ROOM (only what every member can open). The
-        # model reads which channel it was asked in, so "this channel" means it.
+    # Slack has no Chart toggle: a chart ask goes to Chart mode. The viewer
+    # offers the asker's document tables and paragraph figures. A channel draws
+    # only a chart of itself (below), so its words never pick another tool's.
+    decision = choose_agent(question, org_id, workspace_id=workspace_id,
+                            viewer=viewer, chart_from_words=scope_label is not None)
+    if tags and getattr(decision, "chart_ask", None) == "visual":
+        # Routing's own question check read an ask to SEE a chart (one check, not
+        # a second one before routing): any connector's chart, as the ROOM (only
+        # what every member can open). The model reads which channel it was asked
+        # in, so "this channel" means it.
         decision = choose_agent(
             _naming_channel(question, org_id, workspace_id, channel_id), org_id,
             workspace_id=workspace_id, viewer=viewer, chart_mode=True)
-    else:
-        # Slack has no Chart toggle: a chart ask goes to Chart mode. The viewer
-        # offers the asker's document tables and paragraph figures. A channel draws
-        # only a chart of itself (above), so its words never pick another tool's.
-        decision = choose_agent(question, org_id, workspace_id=workspace_id,
-                                viewer=viewer, chart_from_words=scope_label is not None)
-        if other_scopes and _chart_refused(decision):
-            # A DM tries the asker's other scopes in turn; the label names the one that answered.
-            for scope_id, name in other_scopes[:MAX_DM_CHART_SCOPES]:
-                other = choose_agent(question, org_id, workspace_id=scope_id,
-                                     viewer=viewer, chart_mode=True)
-                if getattr(other, "chart_spec", None) is not None:
-                    decision, workspace_id, scope_label = other, scope_id, name
-                    break
+    elif other_scopes and _chart_refused(decision):
+        # A DM tries the asker's other scopes in turn; the label names the one that answered.
+        for scope_id, name in other_scopes[:MAX_DM_CHART_SCOPES]:
+            other = choose_agent(question, org_id, workspace_id=scope_id,
+                                 viewer=viewer, chart_mode=True)
+            if getattr(other, "chart_spec", None) is not None:
+                decision, workspace_id, scope_label = other, scope_id, name
+                break
     from ..agent.orchestration import build_agent_graph
     from .chat_stream import _agent_getters
 
@@ -862,20 +845,27 @@ def _handle(event: dict, team_id: str, *, waited: bool = False) -> None:
                 room = pool.submit(_channel_room, org_id, token, channel)
                 talk = pool.submit(_channel_conversation, token, channel, event)
                 viewer, conversation = room.result(), talk.result()
-        reply = _answer(
-            text,
-            org_id,
-            answer_workspace_id,
-            tags,
-            scope_label,
-            user_id=user.id,
-            viewer=viewer,
-            # The room the reply lands in, so a channel answer may read that
-            # channel's own threads without being anybody.
-            channel_id=channel,
-            other_scopes=other_scopes,
-            conversation=conversation,
-        )
+        # Ask's question check answers "about the whole space?" for this reply.
+        from ..rag.check_memo import close_check_memo, open_check_memo
+
+        scope_token = open_check_memo()
+        try:
+            reply = _answer(
+                text,
+                org_id,
+                answer_workspace_id,
+                tags,
+                scope_label,
+                user_id=user.id,
+                viewer=viewer,
+                # The room the reply lands in, so a channel answer may read that
+                # channel's own threads without being anybody.
+                channel_id=channel,
+                other_scopes=other_scopes,
+                conversation=conversation,
+            )
+        finally:
+            close_check_memo(scope_token)
         if getattr(viewer, "room_note", None):
             # Never a partial room that reads as whole.
             import dataclasses

@@ -30,6 +30,7 @@ from app.core.exceptions import LLMProviderError
 from app.llm.base import LLMProvider
 from app.embeddings.base import EmbeddingProvider
 from app.memory.base import (
+    FOLD_EVERY,
     ConversationContext,
     ConversationStore,
     RetrievedChunkRecord,
@@ -90,10 +91,6 @@ class RecordingLLM(LLMProvider):
         recovery_queries: list[str] | None = None,
         decompose_subquestions: list[str] | None = None,
         raise_on_recovery: bool = False,
-        question_tone: str | None = "FACTUAL",
-        empathy_opener: str | None = (
-            "I'm sorry you're going through that — that sounds really hard."
-        ),
         audit_verdict: str | None = "VERDICT: GROUNDED\nREASON: (none)",
     ) -> None:
         self.prompts: list[str] = []
@@ -105,11 +102,7 @@ class RecordingLLM(LLMProvider):
         self._recovery_queries = recovery_queries
         self._decompose_subquestions = decompose_subquestions
         self._raise_on_recovery = raise_on_recovery
-        self._question_tone = question_tone
-        self._empathy_opener = empathy_opener
         self._audit_verdict = audit_verdict
-        self.tone_classify_calls = 0
-        self.empathy_opener_calls = 0
         self.recovery_calls = 0
         self.decompose_calls = 0
         self.audit_calls = 0
@@ -137,12 +130,6 @@ class RecordingLLM(LLMProvider):
             if self._decompose_subquestions is None:
                 return "SINGLE"
             return "\n".join(self._decompose_subquestions)
-        if "QUESTION_TONE_LABEL:" in prompt:
-            self.tone_classify_calls += 1
-            return self._question_tone or "FACTUAL"
-        if prompt.rstrip().endswith("OPENER:") or "\nOPENER:" in prompt:
-            self.empathy_opener_calls += 1
-            return self._empathy_opener or ""
         if "DRAFT ANSWER:" in prompt:
             self.audit_calls += 1
             return self._audit_verdict or ""
@@ -206,7 +193,10 @@ class InMemoryConversationStore(ConversationStore):
 
     def get_context(self, conversation_id: str, recent_turns: int) -> ConversationContext:
         turns = self._turns[conversation_id]
-        recent = turns[-recent_turns:] if recent_turns > 0 else []
+        folded = self._folded.get(conversation_id, -1)
+        last = turns[-(recent_turns + FOLD_EVERY - 1):]
+        recent = [t for i, t in enumerate(last)
+                  if t.turn_index > folded or len(last) - i <= recent_turns]
         return ConversationContext(
             summary=self._summaries.get(conversation_id), recent_turns=list(recent)
         )

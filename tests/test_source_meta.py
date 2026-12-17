@@ -458,7 +458,7 @@ def test_deferred_enrichment_replaces_chunks_and_never_rewrites_the_row():
     n = enrich_source_contextual(
         _Adapter({"d1": restricted}), "org", provider="google", external_ids=["d1"],
         embedder=_Embedder(), store=store, llm=_LLM(),
-        contextual=ContextualSettings(enabled=True, defer=True, concurrency=1),
+        contextual=ContextualSettings(enabled=True, defer=True, concurrency=1, min_chunks=1),
     )
     assert n == 1
     assert store.upserts == [] and store.acks == []
@@ -476,7 +476,7 @@ def test_a_slack_thread_is_still_enriched_though_its_fetch_carries_no_sharing():
     n = enrich_source_contextual(
         _Adapter({"d1": thread}), "org", provider="slack", external_ids=["d1"],
         embedder=_Embedder(), store=store, llm=_LLM(),
-        contextual=ContextualSettings(enabled=True, defer=True, concurrency=1),
+        contextual=ContextualSettings(enabled=True, defer=True, concurrency=1, min_chunks=1),
     )
     assert n == 1 and len(store.chunk_replacements) == 1
 
@@ -487,7 +487,7 @@ def test_enrichment_does_not_count_a_document_removed_since_ingest():
     n = enrich_source_contextual(
         _Adapter({"d1": _doc()}), "org", provider="notion", external_ids=["d1"],
         embedder=_Embedder(), store=store, llm=_LLM(),
-        contextual=ContextualSettings(enabled=True, defer=True, concurrency=1),
+        contextual=ContextualSettings(enabled=True, defer=True, concurrency=1, min_chunks=1),
     )
     assert n == 0
 
