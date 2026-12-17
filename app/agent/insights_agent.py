@@ -79,7 +79,8 @@ class InsightsAgent(Agent):
             )
         except CannotChart as exc:
             return AgentResponse(
-                answer=str(exc), grounded=False, source=SOURCE_NONE, chart=None
+                answer=str(exc), grounded=False, source=SOURCE_NONE, chart=None,
+                choices=exc.choices, choice_typed=exc.typed,
             )
         except ProviderError:
             return AgentResponse(
@@ -161,7 +162,8 @@ def _answer_table(spec: ChartSpec, *, org_id, workspace_id, viewer,
             uploads=uploads,
         )
     except CannotChart as exc:
-        return AgentResponse(answer=str(exc), grounded=False, source=SOURCE_NONE, chart=None)
+        return AgentResponse(answer=str(exc), grounded=False, source=SOURCE_NONE, chart=None,
+                             choices=exc.choices, choice_typed=exc.typed)
     except ProviderError:
         return AgentResponse(answer="Could not run that chart.", grounded=False,
                              source=SOURCE_NONE, chart=None)
@@ -442,7 +444,8 @@ def _match_table_value(table, key, raw) -> str:
     col = table.column(key) or {}
     named = enforce_link_provenance(raw, [], ())
     if len(partial) > 1:
-        raise CannotChart(f"\"{named}\" matches more than one: {_listed(partial)}. Which one?")
+        raise CannotChart(f"\"{named}\" matches more than one: {_listed(partial)}. Which one?",
+                          choices=tuple(partial[:_LISTED]), typed=raw)
     raise CannotChart(
         f"{table.name} has no {col.get('name', 'value')} \"{named}\". "
         f"What it has: {_listed(values)}."
@@ -763,7 +766,8 @@ def _resolve_value(
     if len(partial) > 1:
         raise CannotChart(
             f"\"{named}\" matches more than one: "
-            f"{_listed(partial)}. Which one?"
+            f"{_listed(partial)}. Which one?",
+            choices=tuple(partial[:_LISTED]), typed=raw,
         )
     noun = _DIM_NOUN.get(dim) or _dim_label(metric, dim, attrs)
     raise CannotChart(
@@ -777,7 +781,11 @@ def _squash(value: str) -> str:
     return "".join(ch for ch in value.lower() if ch.isalnum())
 
 
-def _listed(values: list[str], limit: int = 6) -> str:
+#: Values a refusal names; the rest are counted ("and 3 more"), never offered.
+_LISTED = 6
+
+
+def _listed(values: list[str], limit: int = _LISTED) -> str:
     shown = values[:limit]
     rest = len(values) - len(shown)
     text = ", ".join(shown)

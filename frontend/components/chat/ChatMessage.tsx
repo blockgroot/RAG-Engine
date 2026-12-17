@@ -45,6 +45,7 @@ export function ChatMessageView({
   onEnableChart,
   onDisableChart,
   onAskDeep,
+  onChoose,
 }: {
   message: Message;
   /** The chat this answer belongs to; with no id there are no thumbs. */
@@ -61,6 +62,8 @@ export function ChatMessageView({
   onDisableChart?: () => void;
   /** Asks this answer's question again in Deep analysis. Absent = no button. */
   onAskDeep?: () => void;
+  /** Sends a "Which one?" choice's question. Absent = no buttons. */
+  onChoose?: (question: string) => void;
 }) {
   if (message.role === "user") {
     return <div className="chat-bubble chat-bubble-user">{message.text}</div>;
@@ -151,6 +154,12 @@ export function ChatMessageView({
               Turn off Chart
             </button>
           )}
+          {onChoose && message.done?.choices?.map((c) => (
+            <button key={c.label} type="button" className="chat-chart-hint"
+              onClick={() => onChoose(c.ask)}>
+              {c.label}
+            </button>
+          ))}
           {message.done?.deep_hint && onAskDeep && (
             <button type="button" className="chat-chart-hint" onClick={onAskDeep}>
               <DeepIcon /> Try Deep analysis

@@ -413,6 +413,19 @@ def _shown_live(result) -> list[dict]:
     return shown
 
 
+def _choices(question: str, result) -> list[dict]:
+    """Each value a refusal offered, as the question re-asked with it in place
+    of the asker's word. The re-ask is their own words but that one value, so
+    it runs the whole path again (nothing reused). A word not found in the
+    question as typed offers nothing: no guessed rewrite."""
+    typed = (getattr(result, "choice_typed", None) or "").strip()
+    at = question.lower().find(typed.lower()) if typed else -1
+    if at < 0:
+        return []
+    return [{"label": value, "ask": f"{question[:at]}{value}{question[at + len(typed):]}"}
+            for value in getattr(result, "choices", None) or ()]
+
+
 def _done_event(conversation_id: str | None, question: str, payload: dict) -> str:
     """The ``done`` event, and who answered saved on the turn it closes.
 
@@ -1160,6 +1173,8 @@ def _stream_answer_body(
             "model": _answering_model(),
             "chart": getattr(result, "chart", None),
             "chart_period": getattr(result, "chart_period", None),
+            # "Which one?": the values the refusal named, each a one-click re-ask.
+            "choices": _choices(question, result),
             # Which connectors answered LIVE, and when. Empty when nothing was
             # refreshed -- the indexed copy answered.
             "live_sources": _shown_live(result),

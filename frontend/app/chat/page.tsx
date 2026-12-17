@@ -1075,6 +1075,7 @@ function ChatPageInner({ workspaceId }: { workspaceId: string | null }) {
                   model={model}
                   onEnableChart={() => toggleChartMode(true)}
                   onDisableChart={() => toggleChartMode(false)}
+                  onChoose={(q) => void ask(q)}
                   onAskDeep={() => {
                     const q = messages[i - 1]?.role === "user" ? messages[i - 1].text : "";
                     toggleDeepMode(true);
