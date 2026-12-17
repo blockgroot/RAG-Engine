@@ -171,6 +171,28 @@ class RequestBudgetSettings:
 
 
 @dataclass(frozen=True)
+class OrgKeyCacheSettings:
+    """The company's own model row, its key still ENCRYPTED, kept in Redis
+    (``llm/org_model.py``) so every model call does not read the database. The
+    plain key never goes there: it is decrypted on the server each call."""
+
+    redis_url: str | None = None
+    #: How long a copy lives; 0 = off (read the database every call).
+    ttl_seconds: int = 3600
+
+    @classmethod
+    def from_env(cls) -> "OrgKeyCacheSettings":
+        try:
+            ttl = int(os.getenv("ORG_KEY_CACHE_SECONDS") or cls.ttl_seconds)
+        except ValueError:
+            ttl = cls.ttl_seconds
+        return cls(
+            redis_url=(os.getenv("REDIS_URL") or "").strip() or None,
+            ttl_seconds=max(0, ttl),
+        )
+
+
+@dataclass(frozen=True)
 class RateLimitSettings:
     """Token-bucket rate limits (``app/ratelimit``) and the answers-at-once cap.
 

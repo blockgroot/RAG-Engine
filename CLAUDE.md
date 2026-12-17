@@ -644,8 +644,12 @@ MCP host are not limited. Chat answers being written at once are places
 (`take_place`, leased so a dead server's free themselves): a person's own cap is
 refused at once, the shared cap waits. Every refusal is logged with the limit's
 name, never the question or an IP. A limiter fault lets the request through.
-Redis (Valkey, `maxmemory-policy volatile-lru`) holds rate limits only, and every key
-we write has a TTL.
+Redis (Valkey, `maxmemory-policy volatile-lru`) holds rate limits and each company's own
+model row with its key still ENCRYPTED (`llm/org_model._row`, `llmkey:<org>`,
+`ORG_KEY_CACHE_SECONDS`), never a plain key; every key we write has a TTL. The database stays
+the source of truth: every write to that row clears the copy (`credentials._forget_cached`),
+a Redis fault reads the database (and pauses Redis 30 s), and `OrgModel.version` hashes the
+ciphertext, since the upsert keeps `created_at`.
 AI usage is limited in two layers (`security/ai_spend.py`), as Anthropic, LiteLLM and
 Kong do: TOKENS a minute per model (`AI_TOKEN_LIMITS`: input and output apart, person and
 company, each model its own buckets keyed by its listed id) and DOLLARS a day, one wallet

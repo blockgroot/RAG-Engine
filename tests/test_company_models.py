@@ -65,7 +65,7 @@ def test_a_refused_key_and_a_missing_list_are_told_apart(monkeypatch):
     assert not isinstance(refused.value, org_model.ModelListUnavailable)
     _serve(monkeypatch, status=404, body={})
     with pytest.raises(org_model.ModelListUnavailable):
-        org_model.list_provider_models(get_preset("perplexity"), "k")
+        org_model.list_provider_models(get_preset("cohere"), "k")
 
 
 def _listed(monkeypatch, models):
@@ -98,10 +98,10 @@ def test_a_provider_without_a_list_tests_each_typed_model_at_once(monkeypatch):
     monkeypatch.setattr(org_model, "list_provider_models", unavailable)
     probed = []
     monkeypatch.setattr(llm_model, "_probe", lambda preset, model, key: probed.append(model))
-    assert llm_model.checked_models({"preset": "perplexity", "api_key": "k"}, "org") == "no list"
+    assert llm_model.checked_models({"preset": "cohere", "api_key": "k"}, "org") == "no list"
     _, _, models = llm_model.checked_models(
-        {"preset": "perplexity", "api_key": "k", "models": ["sonar", "sonar-pro"]}, "org")
-    assert models == ["sonar", "sonar-pro"] and sorted(probed) == ["sonar", "sonar-pro"]
+        {"preset": "cohere", "api_key": "k", "models": ["command-a", "command-r"]}, "org")
+    assert models == ["command-a", "command-r"] and sorted(probed) == ["command-a", "command-r"]
 
 
 def test_every_offered_model_routes_on_the_company_key_and_no_other(monkeypatch):
@@ -221,3 +221,8 @@ def test_the_chat_menu_holds_at_most_max_offered_models(monkeypatch):
         llm_model.put_offered({"offered": many}, session=session)
     assert refused.value.status_code == 400 and str(org_model.MAX_OFFERED) in refused.value.detail
     assert saved == []
+
+
+def test_perplexity_is_not_offered():
+    """Its models search the web while answering: not held to the passages."""
+    assert "perplexity" not in {p.id for p in org_model.PRESETS}

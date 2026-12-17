@@ -1,5 +1,6 @@
 import { API_BASE_URL, type ActCard, type InsightPanel } from "./api";
 import { apiFetch } from "./serverWake";
+import { wordTyper } from "./typer";
 
 export interface CitedSource {
   n: number;
@@ -122,28 +123,36 @@ export async function streamChat(
     return;
   }
 
+  // The server sends the checked answer at once; it is typed out here, and
+  // "done" (sources, buttons) waits until the last word is shown.
+  const typer = wordTyper(handlers.onToken);
+
   // A dropped connection makes the read throw mid-answer. Uncaught, the chat
   // stayed busy with a spinner until a reload.
   try {
     for await (const { event, data } of sseEvents(response.body, STREAM_IDLE_MS)) {
       if (event === "token") {
-        handlers.onToken(JSON.parse(data) as string);
+        typer.push(JSON.parse(data) as string);
       } else if (event === "status") {
         handlers.onStatus?.(JSON.parse(data) as string);
       } else if (event === "done") {
+        await typer.finish();
         handlers.onDone(JSON.parse(data) as ChatDonePayload);
         return;
       } else if (event === "error") {
+        typer.stop();
         const payload = JSON.parse(data) as { message?: string };
         handlers.onError(payload.message || "Something went wrong.");
         return;
       }
     }
   } catch {
+    typer.stop();
     handlers.onError("The connection dropped before the answer finished. Please try again.");
     return;
   }
 
+  typer.stop();
   handlers.onError("The answer stream ended unexpectedly. Please try again.");
 }
 

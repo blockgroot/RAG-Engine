@@ -15,7 +15,10 @@ encryption and org-delete cascade as OAuth tokens.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import time
 from dataclasses import dataclass
 
 from ..core.exceptions import ConfigurationError
@@ -42,7 +45,8 @@ class Preset:
 
 
 # Every vendor here serves an OpenAI-compatible ``/chat/completions``. Absent
-# on purpose: Azure OpenAI and self-hosted/Ollama (customer-supplied host,
+# on purpose: Perplexity (its models search the web while answering, so an
+# answer is no longer held to the company's passages), Azure OpenAI and self-hosted/Ollama (customer-supplied host,
 # the SSRF surface refused above), Bedrock and Vertex (signed requests, not
 # a bearer key).
 PRESETS: tuple[Preset, ...] = (
@@ -121,13 +125,6 @@ PRESETS: tuple[Preset, ...] = (
         models_url="https://inference-docs.cerebras.ai/models/overview",
     ),
     Preset(
-        id="perplexity",
-        label="Perplexity",
-        # No `/v1`: Perplexity serves `/chat/completions` at the domain root.
-        base_url="https://api.perplexity.ai",
-        models_url="https://docs.perplexity.ai/getting-started/models",
-    ),
-    Preset(
         id="cohere",
         label="Cohere",
         base_url="https://api.cohere.ai/compatibility/v1",
@@ -167,11 +164,52 @@ class OrgModel:
     # Request shape is per-preset DATA (`routed._PRESET_EXTRA_BODY`), not a bool.
 
 
-def get_org_model(org_id: str) -> OrgModel | None:
-    """This org's configured model with the key decrypted, or ``None`` (the
-    common case, not an error)."""
+#: Redis key of one company's row. The value holds the key's CIPHERTEXT only.
+_CACHE_PREFIX = "llmkey:"
+#: Redis waits at most this long: it sits in front of every model call.
+_REDIS_TIMEOUT = 0.5
+#: After a Redis fault this process reads the database directly for this long,
+#: so a Redis outage costs one timeout, not one per model call.
+_REDIS_PAUSE_SECONDS = 30.0
+_redis_clients: dict[str, object] = {}
+_redis_paused_until = 0.0
+
+
+def _redis():
+    """``(client, ttl)``, or ``(None, 0)`` with no ``REDIS_URL``, the cache off, or
+    Redis paused after a fault: then every call reads the database, as before."""
+    from ..config.settings import OrgKeyCacheSettings
+
+    settings = OrgKeyCacheSettings.from_env()
+    if not settings.redis_url or settings.ttl_seconds <= 0:
+        return None, 0
+    if time.monotonic() < _redis_paused_until:
+        return None, 0
+    client = _redis_clients.get(settings.redis_url)
+    if client is None:
+        import redis
+
+        client = redis.Redis.from_url(
+            settings.redis_url,
+            socket_connect_timeout=_REDIS_TIMEOUT,
+            socket_timeout=_REDIS_TIMEOUT,
+        )
+        _redis_clients[settings.redis_url] = client
+    return client, settings.ttl_seconds
+
+
+def _redis_failed(action: str) -> None:
+    """Log (never the value) and pause Redis for this process."""
+    global _redis_paused_until
+    _redis_paused_until = time.monotonic() + _REDIS_PAUSE_SECONDS
+    logger.warning("org key cache: Redis %s failed; reading the database", action, exc_info=True)
+
+
+def _read_row(org_id: str) -> tuple | None:
+    """The row from the database: the source of truth. ``(model, label,
+    ciphertext, config, created_epoch)``."""
     with get_connection() as conn:
-        row = conn.execute(
+        return conn.execute(
             "SELECT external_workspace_id, external_workspace_name, "
             "access_token_encrypted, source_config, "
             "extract(epoch from created_at)::bigint "
@@ -179,6 +217,60 @@ def get_org_model(org_id: str) -> OrgModel | None:
             "WHERE org_id = %s AND provider = %s AND workspace_id IS NULL",
             (org_id, PROVIDER),
         ).fetchone()
+
+
+def _row(org_id: str) -> tuple | None:
+    """This company's row, from Redis when it holds a copy, else the database
+    (then copied to Redis for the TTL). "No model" is copied too: it is the
+    common case, read by pacing and the background budget on every call.
+
+    ``# ponytail: a reader that read the database just before a save may copy the
+    old row after the save cleared it; the TTL bounds that staleness.``
+    """
+    client, ttl = _redis()
+    key = _CACHE_PREFIX + org_id
+    if client is not None:
+        try:
+            raw = client.get(key)
+        except Exception:  # noqa: BLE001 - any client/server fault
+            _redis_failed("read")
+            client = None
+        else:
+            if raw is not None:
+                try:
+                    data = json.loads(raw)
+                    row = data["row"]
+                    return tuple(row) if row is not None else None
+                except (ValueError, KeyError, TypeError):
+                    logger.warning("org key cache: unreadable copy for %s; reading the database", org_id)
+
+    row = _read_row(org_id)
+    if client is not None:
+        try:
+            client.set(key, json.dumps({"row": list(row) if row else None}), ex=ttl)
+        except Exception:  # noqa: BLE001
+            _redis_failed("write")
+    return row
+
+
+def forget_org_model(org_id: str) -> None:
+    """Drop the Redis copy: every write to the row calls this after it, so all
+    servers read the new row on their next call. A failed delete leaves the old
+    copy until its TTL, and is logged."""
+    client, _ttl = _redis()
+    if client is None:
+        return
+    try:
+        client.delete(_CACHE_PREFIX + org_id)
+    except Exception:  # noqa: BLE001
+        _redis_failed("delete")
+
+
+def get_org_model(org_id: str) -> OrgModel | None:
+    """This org's configured model with the key decrypted, or ``None`` (the
+    common case, not an error). The row comes from Redis or the database
+    (``_row``); the key is decrypted here, on every call, never stored plain."""
+    row = _row(org_id)
     if not row:
         return None
 
@@ -198,8 +290,9 @@ def get_org_model(org_id: str) -> OrgModel | None:
         base_url=preset.base_url,
         preset=preset_id,
         label=label or model,
-        # No `updated_at` column; the save path rewrites created_at on upsert.
-        version=str(created),
+        # The upsert keeps created_at, so the ciphertext names the version too:
+        # every save encrypts afresh, so a new key never reuses an old client.
+        version=f"{created}-{hashlib.sha256(encrypted.encode()).hexdigest()[:12]}",
         models=_models_of(model, config),
     )
 
@@ -212,16 +305,10 @@ def has_own_model(org_id: str | None) -> bool:
     if not org_id:
         return False
     try:
-        with get_connection() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM oauth_connections "
-                "WHERE org_id = %s AND provider = %s AND workspace_id IS NULL",
-                (org_id, PROVIDER),
-            ).fetchone()
+        return _row(org_id) is not None
     except Exception:  # noqa: BLE001
         logger.warning("could not read whether org %s has its own model", org_id, exc_info=True)
         return False
-    return row is not None
 
 
 def get_org_model_summary(org_id: str) -> dict | None:
@@ -265,6 +352,7 @@ def delete_org_model(org_id: str) -> None:
             "WHERE org_id = %s AND provider = %s AND workspace_id IS NULL",
             (org_id, PROVIDER),
         )
+    forget_org_model(org_id)
 
 
 #: At most this many company models are in the chat menu: past it the menu is a

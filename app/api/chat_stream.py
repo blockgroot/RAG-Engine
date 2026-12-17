@@ -8,7 +8,6 @@ import contextvars
 import dataclasses
 import json
 import logging
-import os
 import queue
 import threading
 import time
@@ -76,35 +75,6 @@ from .deps import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _stream_word_delay_seconds() -> float:
-    raw = os.getenv("CHAT_STREAM_WORD_DELAY_MS")
-    if raw is None or raw.strip() == "":
-        return 0.05
-    try:
-        return max(0.0, float(raw) / 1000.0)
-    except ValueError:
-        return 0.05
-
-
-def _word_chunks(text: str) -> Iterator[str]:
-    """Yield one word at a time (trailing whitespace stays with the word)."""
-    if not text:
-        return
-    i = 0
-    n = len(text)
-    while i < n:
-        j = i
-        while j < n and not text[j].isspace():
-            j += 1
-        while j < n and text[j].isspace():
-            j += 1
-        if j == i:
-            yield text[i:]
-            return
-        yield text[i:j]
-        i = j
 
 
 def _is_own_model(org_id: str, model: str | None) -> bool:
@@ -564,11 +534,7 @@ def _stream_attachment_answer(
     response = RagPipelineAgent._to_response(result)
     deep_hint = not deep_mode and _deep_would_help(response, attached)
     shown = _shown_answer(response, deep_hint)
-    delay = _stream_word_delay_seconds()
-    for chunk in _word_chunks(shown):
-        yield _sse_event("token", chunk)
-        if delay:
-            time.sleep(delay)
+    yield _sse_event("token", shown)
 
     # Ask a friend is offered exactly where a gap is recorded: a missing document,
     # never a withheld one or a chart refusal.
@@ -654,11 +620,7 @@ def _stream_reshape(question, last, rewritten, org_id, conversation_id, decision
             build_conversation_store().append_turn(conversation_id, question, answer, cited)
         except Exception:  # noqa: BLE001 - the answer exists; losing the save is the old bug
             logger.warning("could not save the reshaped turn", exc_info=True)
-    delay = _stream_word_delay_seconds()
-    for chunk in _word_chunks(answer):
-        yield _sse_event("token", chunk)
-        if delay:
-            time.sleep(delay)
+    yield _sse_event("token", answer)
     yield _done_event(conversation_id, question, {
         "answer": answer,
         "grounded": True,
@@ -1173,11 +1135,9 @@ def _stream_answer_body(
 
     deep_hint = small_talk is None and not deep_mode and not chart_mode and _deep_would_help(result)
     shown = _shown_answer(result, deep_hint)
-    delay = _stream_word_delay_seconds()
-    for chunk in _word_chunks(shown):
-        yield _sse_event("token", chunk)
-        if delay:
-            time.sleep(delay)
+    # The whole checked answer in one event: the browser types it out (lib/sse.ts).
+    # Dripping it here slept ~15 s per answer while holding one of the shared places.
+    yield _sse_event("token", shown)
     yield _done_event(
         conversation_id,
         question,

@@ -186,7 +186,7 @@ Set in `.env`, under **AI model**. Run `docker compose up -d` after a change. Ha
 | Variable | What it is |
 | --- | --- |
 | `LLM_API_KEY` | The provider's API key |
-| `LLM_ADAPTER` | The provider: empty or `anthropic` (Claude), `openai`, `google`, `groq`, `mistral`, `deepseek`, `xai`, `together`, `fireworks`, `cerebras`, `cohere`, `openrouter`, `nvidia`, `perplexity`, or `custom` |
+| `LLM_ADAPTER` | The provider: empty or `anthropic` (Claude), `openai`, `google`, `groq`, `mistral`, `deepseek`, `xai`, `together`, `fireworks`, `cerebras`, `cohere`, `openrouter`, `nvidia`, or `custom` |
 | `LLM_BASE_URL` | Only with `custom`: the service's address, usually ending in `/v1` |
 | `LLM_MODEL` | The model, as the provider names it. Empty: `claude-haiku-5-5` |
 | `LLM_REASONING_EFFORT` | `low` for a reasoning model, or answers can come back empty. Leave empty for Claude |
