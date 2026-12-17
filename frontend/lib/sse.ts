@@ -63,8 +63,9 @@ export interface ChatDonePayload {
   chart_hint?: boolean;
   /** A text question asked in Chart mode: offer to turn Chart off. */
   ask_hint?: boolean;
-  /** A chart refusal's "Which one?": each real value, with the question re-asked
-   *  with it in place of the asker's word. Clicking sends `ask` as typed. */
+  /** "Which one?": a chart refusal's real values, or an answer's ask-back
+   *  options (quoted from the passages), each with the question re-asked with
+   *  it. Clicking sends `ask` as typed. */
   choices?: { label: string; ask: string }[];
   /** Refused in normal Ask though relevant documents were found: offer Deep analysis. */
   deep_hint?: boolean;

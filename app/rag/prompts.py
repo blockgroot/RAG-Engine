@@ -210,6 +210,21 @@ _ASSEMBLE_RULE = (
     "documents."
 )
 
+#: Off by default (``RAG_ASK_WHICH``): asking back replaces a mixed or guessed
+#: answer, at no extra model call. Code keeps the reply only when every option
+#: is quoted from its block (``rag/clarify.py``), else it is a refusal.
+_ASK_WHICH_RULE = (
+    "Instead of A or B you may ask back, but ONLY when CONTEXT gives materially "
+    "different answers for several distinct kinds or cases of what the QUESTION "
+    "asks about (separate leave types, offices, plans), the QUESTION does not say "
+    "which one it means, and nothing about the asker settles it. Then begin with "
+    "'MODE: Q' on its own line, a blank line, ONE short question asking which one, "
+    "then 2 to 5 lines '- <name> [n]': each name copied word for word from CONTEXT "
+    "block n (that kind's own name or heading, at most 60 characters). State no "
+    "facts. When one short answer can cover every kind, or the QUESTION names one, "
+    "answer in mode A instead."
+)
+
 
 def build_grounded_prompt(
     question: str,
@@ -223,6 +238,7 @@ def build_grounded_prompt(
     conflict_rule: bool = False,
     assemble_rule: bool = False,
     readings_rule: bool = False,
+    ask_which_rule: bool = False,
     earlier_turns: tuple[tuple[str, str], ...] = (),
 ) -> str:
     """Build the grounded-answer prompt (facts from CONTEXT only).
@@ -313,7 +329,8 @@ def build_grounded_prompt(
             for n, rule in enumerate(
                 [r for on, r in ((focus_rule, _FOCUS_RULE), (partial_rule, _PARTIAL_RULE),
                                  (conflict_rule, _CONFLICT_RULE), (assemble_rule, _ASSEMBLE_RULE),
-                                 (readings_rule, _READINGS_RULE)) if on],
+                                 (readings_rule, _READINGS_RULE),
+                                 (ask_which_rule, _ASK_WHICH_RULE)) if on],
                 start=6,
             )
         )

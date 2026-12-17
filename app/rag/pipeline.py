@@ -98,6 +98,7 @@ from ..llm.background import for_company
 from .summary_fold import schedule_summary_fold, wait_for_conversation_fold
 from .query_normalize import CorpusSpellNormalizer
 from .source_meta import uses_source_meta_language
+from . import clarify
 from .prompts import (
     POLICY_PROMPT_PROFILE,
     REFRESH_ITEM_TOOL,
@@ -370,6 +371,8 @@ class RagResult:
     final_answer_source: str | None = None
     latency_ms: float | None = None
     response_mode: str | None = None
+    #: Mode Q: the options the answer asked the asker to pick from.
+    choices: tuple[str, ...] = ()
     tone_retry_used: bool = False
     question_decomposed: bool = False
     sub_questions: list[str] = field(default_factory=list)
@@ -1659,6 +1662,7 @@ class RagPipeline:
             assemble_rule=self._settings.assemble_rule and extra_effort_on(),
             # A worked figure and the part of it the question may have meant.
             readings_rule=any(NARROWER in a.text for a in current_answers()),
+            ask_which_rule=self._settings.ask_which,
             earlier_turns=_EARLIER_TURNS.get(),
         )
         answer_cap = self._read_settings().max_answer_tokens  # extra effort may answer longer
@@ -1671,6 +1675,13 @@ class RagPipeline:
         ).strip()
         truncated = _LAST_TRUNCATED.get()
         mode, text = _parse_tagged_mode(raw)
+        asked = None
+        if self._settings.ask_which and clarify.is_tagged(raw):
+            # Kept only when every option is quoted from its block; else a refusal.
+            asked = clarify.parse(raw, contexts)
+            mode = "Q"
+            text = asked.text() if asked else self._settings.fallback_response
+            logger.info("answer.ask_back org=%s kept=%s", org_id, asked is not None)
         if current_live_request() is not None:
             # A live handle the model echoed ("per [L1]") is machinery, never shown.
             text = strip_handles(text)
@@ -1730,8 +1741,9 @@ class RagPipeline:
         if (
             answered
             # A reply with no MODE tag is audited too: a model that drops the
-            # tag must not skip the check (only Mode C, a refusal, skips it).
-            and mode != "C"
+            # tag must not skip the check (only Mode C, a refusal, skips it,
+            # and Mode Q, which states no fact and was verified above).
+            and mode not in ("C", "Q")
             and (self._audit_settings.enabled or unbacked)
             and budget is not None
             and budget.can_spend(self._budget_settings.min_stage_seconds)
@@ -1774,6 +1786,7 @@ class RagPipeline:
             audit_reason=audit_reason,
             personalized=bool(asker),
             cited=cited if answered else [],
+            choices=asked.options if answered and asked else (),
         )
 
     def _audit_answer(
