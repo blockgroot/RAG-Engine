@@ -14,6 +14,8 @@ from app.sources.linear import LinearAdapter
 
 
 class _FakeResponse:
+    status_code = 200  # read by the rate-limit backoff (`sources.backoff.should_retry`)
+
     def __init__(self, payload):
         self._payload = payload
 
@@ -61,6 +63,20 @@ def test_list_documents_paginates(monkeypatch):
     adapter = LinearAdapter(token="tok-acme")
     refs = adapter.list_documents()
     assert [r.external_id for r in refs] == ["1", "2"]
+    assert adapter.listing_complete is True
+
+
+def test_a_listing_cut_at_the_bound_deletes_nothing(monkeypatch):
+    """At _MAX_ISSUES the listing is partial, so an unlisted issue is not gone."""
+    monkeypatch.setattr("app.sources.linear._MAX_ISSUES", 1)
+    page = {"data": {"issues": {
+        "nodes": [{"id": "1", "title": "A", "url": "u1", "updatedAt": "2026-01-01T00:00:00Z"}],
+        "pageInfo": {"hasNextPage": True, "endCursor": "c1"},
+    }}}
+    monkeypatch.setattr("app.sources.linear.httpx.post", lambda *a, **k: _FakeResponse(page))
+    adapter = LinearAdapter(token="tok-acme")
+    assert [r.external_id for r in adapter.list_documents()] == ["1"]
+    assert adapter.listing_complete is False
 
 
 def test_fetch_document_flattens_description_and_comments(monkeypatch):

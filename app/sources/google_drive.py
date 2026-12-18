@@ -190,27 +190,29 @@ def _doc_uri(file_id: str) -> str:
 
 
 class GoogleDriveAdapter(SourceAdapter):
-    """Fetches native Google Docs living under one Drive folder (recursively)."""
+    """Fetches the files under one or more Drive folders (recursively)."""
 
     def __init__(
         self,
         token: str,
-        folder_id: str,
+        folder_id: str | list[str],
         *,
         timeout: float = 15.0,
         settings: GoogleSettings | None = None,
     ) -> None:
-        """Build an adapter from a resolved access token and folder id."""
+        """Build an adapter from a resolved access token and one folder id, or
+        several (the admin picked more than one; walked within the same bounds)."""
         if not token:
             raise ConfigurationError(
                 "GoogleDriveAdapter requires a non-empty Google OAuth access token."
             )
-        if not folder_id:
+        roots = [f for f in ([folder_id] if isinstance(folder_id, str) else folder_id) if f]
+        if not roots:
             raise ConfigurationError(
                 "GoogleDriveAdapter requires a non-empty Drive folder id."
             )
         self._token = token
-        self._folder_id = folder_id
+        self._folder_ids = list(dict.fromkeys(roots))
         self._timeout = timeout
         limits = settings or GoogleSettings.from_env()
         self._max_walk_folders = max(1, limits.max_walk_folders)
@@ -222,7 +224,7 @@ class GoogleDriveAdapter(SourceAdapter):
 
     def list_documents(self) -> list[SourceRef]:
         try:
-            files = self._walk_folder(self._folder_id)
+            files = self._walk_folder(self._folder_ids)
         except SourceError:
             raise
         except Exception as exc:
@@ -341,11 +343,17 @@ class GoogleDriveAdapter(SourceAdapter):
             raise SourceError(f"Google Drive files.list failed: {exc}", cause=exc) from exc
         return response.json()
 
-    def _walk_folder(self, root_folder_id: str) -> list[dict]:
-        """Breadth-first walk of one Drive folder tree, within configured bounds."""
+    #: ``False`` after a walk cut at its bounds: the pipeline deletes nothing from it.
+    listing_complete: bool = True
+
+    def _walk_folder(self, root_folder_ids: list[str]) -> list[dict]:
+        """Breadth-first walk of the picked folder trees, within configured bounds
+        shared by all of them. A file in two picked folders (or a picked folder
+        inside another) is listed once."""
         docs: list[dict] = []
+        seen: set[str] = set()
         visited: set[str] = set()
-        queue: list[tuple[str, int]] = [(root_folder_id, 0)]
+        queue: list[tuple[str, int]] = [(root, 0) for root in root_folder_ids]
         truncated: str | None = None
 
         while queue:
@@ -370,7 +378,8 @@ class GoogleDriveAdapter(SourceAdapter):
                     if mime == _FOLDER_MIME:
                         if file["id"] not in visited:
                             queue.append((file["id"], depth + 1))
-                    elif mime in _SUPPORTED_MIMES:
+                    elif mime in _SUPPORTED_MIMES and file["id"] not in seen:
+                        seen.add(file["id"])
                         docs.append(file)
                 if len(docs) >= self._max_documents:
                     truncated = f"document limit reached ({self._max_documents})"
@@ -383,13 +392,14 @@ class GoogleDriveAdapter(SourceAdapter):
 
         if truncated:
             logger.warning(
-                "Google Drive walk of folder %s was truncated: %s. Raise "
+                "Google Drive walk of folder(s) %s was truncated: %s. Raise "
                 "GOOGLE_MAX_WALK_FOLDERS / GOOGLE_MAX_DOCUMENTS, or point the "
-                "connection at a narrower folder.",
-                root_folder_id,
+                "connection at narrower folders.",
+                ", ".join(root_folder_ids),
                 truncated,
             )
 
+        self.listing_complete = truncated is None
         return docs[: self._max_documents]
 
     def _export_markdown(self, file_id: str) -> str:
