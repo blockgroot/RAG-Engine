@@ -21,10 +21,10 @@ from ..embeddings.base import EmbeddingProvider
 from ..guard import InjectionGuard, build_injection_guard
 from ..ingestion.chunking import chunk_text
 from ..ingestion.sanitize import sanitize_ingest_text
-from ..ingestion.contextualize import contextualize_chunks
+from ..ingestion.contextualize import chunk_key, context_prefixes, with_prefix
 from ..ingestion.keywords import append_keyword_line
 from ..ingestion.preprocessing import preprocess
-from ..llm import build_aux_llm_provider
+from ..llm import build_background_llm_provider
 from ..llm.base import LLMProvider
 from ..sources.base import SourceAdapter, SourceDocument, SourceRef
 from ..sources.factory import ACL_CAPABLE
@@ -77,8 +77,11 @@ class IngestResult:
     # shown to the admin.
     documents_permission_unreadable: int = 0
     document_ids: list[str] = field(default_factory=list)
-    # External ids written this run — used by deferred contextual enrich.
+    # External ids written this run.
     ingested_external_ids: list[str] = field(default_factory=list)
+    # Of those, the ones still missing a context (``context_pending``): all that
+    # deferred enrich has to do. One whose prefixes were all reused is done.
+    context_external_ids: list[str] = field(default_factory=list)
     # Indexed documents whose `source_meta` the metadata refresh captured.
     meta_refreshed_external_ids: list[str] = field(default_factory=list)
 
@@ -418,20 +421,27 @@ def _reindex_slack_docs_missing_channel_prefix(
 
 
 def _guard_document(
-    guard: InjectionGuard | None, threshold: float, raw_chunks: list[str], *, external_id: str
+    guard: InjectionGuard | None, threshold: float, raw_chunks: list[str], *, external_id: str,
+    reused: list[float | None] | None = None,
 ) -> tuple[list[float | None] | None, bool]:
     """Injection scores for a document's raw chunks, and whether it is flagged.
 
     Scored before contextualization: a flagged document skips it whole, since
-    every call carries the full text. A guard failure is ``(None, False)``.
+    every call carries the full text. ``reused``: scores an unchanged chunk
+    already has (`_reused_scores`); only the rest are sent. A guard failure is
+    ``(None, False)``.
     """
     if guard is None:
         return None, False
+    scores = list(reused or [None] * len(raw_chunks))
+    missing = [i for i, sc in enumerate(scores) if sc is None]
     try:
-        scores = guard.score(raw_chunks)
+        fresh = guard.score([raw_chunks[i] for i in missing]) if missing else []
     except Exception:  # noqa: BLE001 - scoring must never fail an ingest job
         logger.warning("Injection scoring failed for %s; left unscored", external_id, exc_info=True)
         return None, False
+    for i, sc in zip(missing, fresh):
+        scores[i] = sc
     flagged = [i for i, sc in enumerate(scores) if sc is not None and sc >= threshold]
     if flagged:
         logger.warning(
@@ -441,6 +451,33 @@ def _guard_document(
     return scores, bool(flagged)
 
 
+def _reused_scores(store, guard: InjectionGuard | None, org_id: str, provider: str,
+                   external_id: str, workspace_id: str | None, raw_chunks: list[str],
+                   known: dict[str, str], hq: bool, keywords) -> list[float | None]:
+    """Each raw chunk's stored score when its stored row is EXACTLY what this chunk
+    builds (same text, same prefix, same keyword line) and the same guard model
+    scored it; read before the upsert replaces the rows. ``None`` = score it."""
+    unknown: list[float | None] = [None] * len(raw_chunks)
+    if guard is None:
+        return unknown
+    try:
+        stored = store.stored_injection_scores(
+            org_id, provider=provider, external_id=external_id,
+            workspace_id=workspace_id, model=guard.model)
+    except Exception:  # noqa: BLE001 - a cache must never fail an ingest
+        logger.warning("guard: stored scores unreadable for %s", external_id, exc_info=True)
+        return unknown
+    if not stored:
+        return unknown
+    out: list[float | None] = []
+    for raw in raw_chunks:
+        content = with_prefix(known.get(chunk_key(raw, hypothetical_questions=hq)), raw)
+        if keywords.enabled:
+            content = append_keyword_line(content, raw, keywords.top_n)
+        out.append(stored.get(content))
+    return out
+
+
 def _store_scores(store: VectorStore, document_id: str, scores, guard: InjectionGuard | None) -> None:
     if guard is None or scores is None:
         return
@@ -448,6 +485,42 @@ def _store_scores(store: VectorStore, document_id: str, scores, guard: Injection
         store.set_injection_scores(document_id, dict(enumerate(scores)), guard.model)
     except Exception:  # noqa: BLE001 - a missing score is retried by the backfill
         logger.warning("Could not store injection scores for %s", document_id, exc_info=True)
+
+
+#: Documents an earlier sync left without context, taken up per enrich run.
+PENDING_PER_SYNC = 100
+
+
+def _known_contexts(store, org_id: str, provider: str, external_id: str,
+                    workspace_id: str | None) -> dict[str, str]:
+    """Stored prefixes of this document, by chunk hash; ``{}`` if unreadable
+    (every chunk is then a call, as before)."""
+    try:
+        return store.chunk_contexts(
+            org_id, provider=provider, external_id=external_id, workspace_id=workspace_id
+        )
+    except Exception:  # noqa: BLE001 - a cache must never fail an ingest
+        logger.warning("contextualize: stored contexts unreadable for %s", external_id,
+                       exc_info=True)
+        return {}
+
+
+def _save_contexts(store, org_id: str, document_id: str, raw_chunks: list[str],
+                   prefixes: list[str | None], hypothetical_questions: bool,
+                   *, pending: bool) -> None:
+    """Keep this document's prefixes for its next sync (stale ones go).
+
+    ``pending``: chunks it should have context for have none yet (deferred, the
+    day's background calls spent, a 429), so a later sync's enrich takes it up.
+    """
+    try:
+        store.save_chunk_contexts(org_id, document_id, {
+            chunk_key(c, hypothetical_questions=hypothetical_questions): p
+            for c, p in zip(raw_chunks, prefixes) if p
+        }, pending=pending)
+    except Exception:  # noqa: BLE001 - a cache must never fail an ingest
+        logger.warning("contextualize: could not store contexts for %s", document_id,
+                       exc_info=True)
 
 
 def _store_tables(document_id, doc, *, org_id: str, workspace_id: str | None) -> None:
@@ -463,6 +536,7 @@ def _store_tables(document_id, doc, *, org_id: str, workspace_id: str | None) ->
     text = base.DocumentText(
         external_id=doc.external_id, title=doc.title, content=doc.content or "",
         tables=tuple(doc.tables) if doc.tables is not None else None,
+        org_id=org_id,
     )
     try:
         adapters = factory.build_dataset_adapters()
@@ -488,7 +562,7 @@ def _store_tables(document_id, doc, *, org_id: str, workspace_id: str | None) ->
                 mark_read(document_id, org_id=org_id, workspace_id=workspace_id,
                           external_id=doc.external_id, title=doc.title or "")
         except Exception as exc:  # noqa: BLE001 - see docstring; Chart mode can still read it
-            from ..core.exceptions import LLMRateLimitError
+            from ..core.exceptions import AuxBudgetExhausted, LLMRateLimitError
             from ..doctables.text_adapter import UnreadableReply
 
             if isinstance(exc, UnreadableReply) and _unreadable_again(document_id, doc, org_id,
@@ -496,6 +570,8 @@ def _store_tables(document_id, doc, *, org_id: str, workspace_id: str | None) ->
                 # A cut or garbled reply says nothing about the page: read it
                 # again on a later sync, a few times, never "no figures".
                 retry_later = True
+            elif isinstance(exc, AuxBudgetExhausted):
+                retry_later = True  # the company's day is spent; a later backfill reads it
             elif isinstance(exc.__cause__, LLMRateLimitError):
                 # The quota, not this document: left unchecked so the next
                 # sync's backfill reads it once the quota is back.
@@ -658,7 +734,7 @@ def ingest_source(
     guard = guard or build_injection_guard()
     guard_threshold = GuardSettings.from_env().threshold
     if apply_contextual_inline and llm is None:
-        llm = build_aux_llm_provider()
+        llm = build_background_llm_provider()
 
     def report(phase: str, processed: int, total: int) -> None:
         """Surface progress without letting observability break the run."""
@@ -730,6 +806,7 @@ def ingest_source(
     permission_unreadable = 0
     doc_ids: list[str] = []
     ingested_external_ids: list[str] = []
+    context_external_ids: list[str] = []
     added_n = 0
     updated_n = 0
 
@@ -799,10 +876,26 @@ def ingest_source(
             report("indexing", done, total_work)
             continue
 
-        scores, flagged = _guard_document(
-            guard, guard_threshold, raw_chunks, external_id=doc.external_id
+        # Read before the upsert, which replaces the document row, its chunks and
+        # their stored prefixes and scores: an unchanged chunk keeps its context
+        # and its injection score with no call, deferred or not.
+        hq = contextual.hypothetical_questions
+        stored_contexts = (
+            _known_contexts(store, org_id, provider, doc.external_id, workspace_id)
+            if contextual.enabled else {}
         )
-        if apply_contextual_inline and llm is not None and not flagged:
+        scores, flagged = _guard_document(
+            guard, guard_threshold, raw_chunks, external_id=doc.external_id,
+            reused=_reused_scores(store, guard, org_id, provider, doc.external_id,
+                                  workspace_id, raw_chunks, stored_contexts, hq, keywords),
+        )
+        known = stored_contexts if not flagged else {}
+        wants_context = (contextual.enabled and not flagged
+                         and contextual.min_chunks <= len(raw_chunks) <= contextual.max_chunks)
+        prefixes: list[str | None] = [known.get(chunk_key(c, hypothetical_questions=hq))
+                                      for c in raw_chunks]
+        if (apply_contextual_inline and llm is not None and not flagged
+                and len(chunks) >= contextual.min_chunks):
             if len(chunks) > contextual.max_chunks:
                 logger.warning(
                     "Skipping contextual enrichment for %s (%s chunks > max_chunks=%s); "
@@ -813,14 +906,17 @@ def ingest_source(
                 )
             else:
                 report("contextualizing", done - 1, total_work)
-                chunks = contextualize_chunks(
+                prefixes = context_prefixes(
                     llm,
                     clean,
-                    chunks,
+                    raw_chunks,
                     org_id=org_id,
                     concurrency=contextual.concurrency,
-                    hypothetical_questions=contextual.hypothetical_questions,
+                    hypothetical_questions=hq,
+                    batch_size=contextual.batch_size,
+                    known=known,
                 )
+        chunks = [with_prefix(p, c) for p, c in zip(prefixes, raw_chunks)]
 
         if keywords.enabled:
             chunks = [
@@ -848,6 +944,11 @@ def ingest_source(
             editor_key=meta_editor,
         )
         _store_scores(store, document_id, scores, guard)
+        needs_context = wants_context and None in prefixes
+        _save_contexts(store, org_id, document_id, raw_chunks, prefixes, hq,
+                       pending=needs_context)
+        if needs_context:
+            context_external_ids.append(doc.external_id)
         _store_tables(document_id, doc, org_id=org_id, workspace_id=workspace_id)
         doc_ids.append(document_id)
         ingested_external_ids.append(doc.external_id)
@@ -899,6 +1000,7 @@ def ingest_source(
         documents_permission_unreadable=permission_unreadable,
         document_ids=doc_ids,
         ingested_external_ids=ingested_external_ids,
+        context_external_ids=context_external_ids,
         meta_refreshed_external_ids=meta_refreshed,
     )
 
@@ -978,16 +1080,28 @@ def enrich_source_contextual(
     on_progress: ProgressCallback | None = None,
     guard: InjectionGuard | None = None,
 ) -> int:
-    """Re-apply deferred contextual retrieval to pages already stored."""
-    if not external_ids:
-        return 0
+    """Re-apply deferred contextual retrieval to pages already stored.
+
+    Also takes up to ``PENDING_PER_SYNC`` of this connection's documents an
+    earlier sync left without context (``context_pending``). Stops when the
+    company's background calls for the day are spent; the rest stay pending.
+    """
     contextual = contextual or ContextualSettings.from_env()
     if not contextual.enabled:
         return 0
+    store = store or build_vector_store()
+    try:
+        pending = store.context_pending_ids(
+            org_id, provider=provider, workspace_id=workspace_id, limit=PENDING_PER_SYNC)
+    except Exception:  # noqa: BLE001 - a missed backlog is picked up next sync
+        logger.warning("contextualize: could not list pending documents", exc_info=True)
+        pending = []
+    external_ids = list(dict.fromkeys([*external_ids, *pending]))
+    if not external_ids:
+        return 0
     keywords = keywords or KeywordExtractionSettings.from_env()
     embedder = embedder or build_embedding_provider()
-    store = store or build_vector_store()
-    llm = llm or build_aux_llm_provider()
+    llm = llm or build_background_llm_provider()
     guard = guard or build_injection_guard()
     guard_threshold = GuardSettings.from_env().threshold
 
@@ -1004,12 +1118,18 @@ def enrich_source_contextual(
     total = len(external_ids)
     enriched = 0
     report("enriching", 0, total)
+    from ..llm import aux_budget
+
     for i, external_id in enumerate(external_ids, start=1):
+        if aux_budget.spent(org_id):
+            logger.info("contextualize: background calls spent for today; "
+                        "%d documents left for a later sync", total - i + 1)
+            break
         try:
             doc = adapter.fetch_document(external_id)
             clean = preprocess(sanitize_ingest_text(doc.content))
             chunks = chunk_text(clean, chunking)
-            if not chunks:
+            if len(chunks) < contextual.min_chunks:
                 report("enriching", i, total)
                 continue
             if len(chunks) > contextual.max_chunks:
@@ -1023,21 +1143,35 @@ def enrich_source_contextual(
                 report("enriching", i, total)
                 continue
             raw_chunks = chunks
-            # A flagged document keeps its plain, already-scored rows.
+            hq = contextual.hypothetical_questions
+            known = _known_contexts(store, org_id, provider, external_id, workspace_id)
+            # A flagged document keeps its plain, already-scored rows. Ingest just
+            # scored these chunks: their stored scores are reused, not re-sent.
             scores, flagged = _guard_document(
-                guard, guard_threshold, raw_chunks, external_id=external_id
+                guard, guard_threshold, raw_chunks, external_id=external_id,
+                reused=_reused_scores(store, guard, org_id, provider, external_id,
+                                      workspace_id, raw_chunks, known, hq, keywords),
             )
             if flagged:
                 report("enriching", i, total)
                 continue
-            chunks = contextualize_chunks(
+            prefixes = context_prefixes(
                 llm,
                 clean,
-                chunks,
+                raw_chunks,
                 org_id=org_id,
                 concurrency=contextual.concurrency,
-                hypothetical_questions=contextual.hypothetical_questions,
+                hypothetical_questions=hq,
+                batch_size=contextual.batch_size,
+                known=known,
             )
+            if all(p is None or known.get(chunk_key(c, hypothetical_questions=hq)) == p
+                   for c, p in zip(raw_chunks, prefixes)):
+                # Nothing gained beyond what ingest already embedded (the day's
+                # calls spent, a 429): no re-embedding; it stays pending.
+                report("enriching", i, total)
+                continue
+            chunks = [with_prefix(p, c) for p, c in zip(prefixes, raw_chunks)]
             if keywords.enabled:
                 chunks = [
                     append_keyword_line(stored, raw, keywords.top_n)
@@ -1058,6 +1192,8 @@ def enrich_source_contextual(
             if document_id is not None:
                 # Replacing the chunk rows dropped their ingest-time scores.
                 _store_scores(store, document_id, scores, guard)
+                _save_contexts(store, org_id, document_id, raw_chunks, prefixes, hq,
+                               pending=None in prefixes)
                 enriched += 1
         except Exception:  # noqa: BLE001 - one bad page must not abort enrich
             pass

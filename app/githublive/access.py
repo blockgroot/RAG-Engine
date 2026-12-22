@@ -37,6 +37,8 @@ ROOM_CHECK_BUDGET = 200
 _WORKERS = 8
 
 _cache: dict[tuple[str, str, str], tuple[float, bool]] = {}
+#: Expired entries are only skipped on read: past this many, start over (a re-check).
+_CACHE_MAX = 4096
 _lock = threading.Lock()
 
 
@@ -87,6 +89,8 @@ class RestrictedReader(GitHubReader):
             logger.warning("github access: could not check %s for %s", repo.full_name, login)
             return False
         with _lock:
+            if len(_cache) >= _CACHE_MAX:
+                _cache.clear()
             _cache[key] = (now, allowed)
         return allowed
 
@@ -240,6 +244,7 @@ def restricted_message(reader: GitHubReader) -> str | None:
 #: Seconds a viewer's visible-repo list is reused: one chart reads it several times.
 _VISIBLE_TTL_SECONDS = 60.0
 _visible: dict[tuple, tuple[float, list[str]]] = {}
+_VISIBLE_MAX = 1024
 
 
 def visible_repo_names(org_id: str, workspace_id: str | None, viewer: Viewer | None) -> list[str] | None:
@@ -265,5 +270,7 @@ def visible_repo_names(org_id: str, workspace_id: str | None, viewer: Viewer | N
         logger.info("github access: no visible repos for charts in %s", org_id)
         return []
     with _lock:
+        if len(_visible) >= _VISIBLE_MAX:
+            _visible.clear()
         _visible[key] = (now, names)
     return names

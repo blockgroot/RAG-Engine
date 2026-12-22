@@ -101,7 +101,7 @@ class RagSettings:
         "I don't have information on that in the available policy documents."
     )
     max_context_chars: int = 6000
-    max_answer_tokens: int | None = 700
+    max_answer_tokens: int | None = 2000
     # A question pinned to a TAG (one Slack channel) is read whole when both
     # bounds hold, else ranked retrieval runs, so the read is never silently
     # partial. 25 threads were ~38 chunks / ~27k chars: ~2x headroom.
@@ -388,19 +388,6 @@ class ReuseSettings:
 
 
 @dataclass(frozen=True)
-class ToneSettings:
-    """Question-tone classification settings."""
-
-    enabled: bool = True
-
-    @classmethod
-    def from_env(cls) -> "ToneSettings":
-        return cls(
-            enabled=env_bool("TONE_CLASSIFY_ENABLED", cls.enabled),
-        )
-
-
-@dataclass(frozen=True)
 class RecoverySettings:
     """Bounded retrieval-recovery settings."""
 
@@ -473,6 +460,11 @@ class AuditSettings:
     # (scripts/dev/bench_answer_check.py) was 0.61; re-measure on your own labels.
     lettuce_threshold: float = 0.6
     lettuce_timeout: float = 8.0
+    #: A figure no passage holds is always LOGGED (``security/numbers.py``, no
+    #: model call). On, it also sends that answer to the audit even when
+    #: ``enabled`` is off. Off by default until the logs show how often it
+    #: happens: the LLM audit also rejects good answers (12/30 in our bench).
+    check_figures: bool = False
 
     @classmethod
     def from_env(cls) -> "AuditSettings":
@@ -497,6 +489,7 @@ class AuditSettings:
             lettuce_timeout=float(
                 os.getenv("RAG_AUDIT_LETTUCE_TIMEOUT") or cls.lettuce_timeout
             ),
+            check_figures=env_bool("RAG_AUDIT_CHECK_FIGURES", cls.check_figures),
         )
 
 

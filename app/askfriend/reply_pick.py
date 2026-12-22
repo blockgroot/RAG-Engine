@@ -48,18 +48,22 @@ def build_prompt(question: str, messages: list[dict]) -> str:
     )
 
 
-def answering(question: str, messages: list[dict], *, llm=None) -> list[dict]:
+def answering(question: str, messages: list[dict], *, llm=None,
+              org_id: str | None = None) -> list[dict]:
     """The messages that answer ``question``, in order. A model failure keeps them
     all: the colleague and the reviewer still see and decide on every word."""
     if not messages:
         return []
     try:
         if llm is None:
-            from ..llm.factory import build_aux_llm_provider
+            from ..llm.factory import build_background_llm_provider
 
-            llm = build_aux_llm_provider()
+            llm = build_background_llm_provider()
         # ~10 tokens per number plus any prose before the JSON.
-        reply = llm.generate(build_prompt(question, messages), max_tokens=400)
+        from ..llm.background import for_company
+
+        with for_company(org_id):  # the company's own key, when it has one
+            reply = llm.generate(build_prompt(question, messages), max_tokens=400)
         picked = json.loads(re.search(r"\{.*\}", reply or "", re.S).group(0)).get("answer")
     except Exception:  # noqa: BLE001 - see docstring
         logger.warning("askfriend: could not pick the answering messages", exc_info=True)

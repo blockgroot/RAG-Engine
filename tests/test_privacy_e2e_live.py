@@ -136,7 +136,6 @@ def ctx(outbound):
 
     mp = pytest.MonkeyPatch()
     mp.setenv("AUTH_JWT_SECRET", "test-jwt-secret-do-not-use-in-prod")
-    mp.setenv("CHAT_STREAM_WORD_DELAY_MS", "0")
     mp.setattr(attach_store, "blobstore", FakeBlobStore())  # no uploads to Cloudinary
 
     with get_connection() as conn:

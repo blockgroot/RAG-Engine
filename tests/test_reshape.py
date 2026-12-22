@@ -84,7 +84,7 @@ def test_routing_returns_reshape_only_when_allowed(monkeypatch):
 
     seen = []
 
-    def classify(question, *, github, table=False, reshape=False, llm=None):
+    def classify(question, *, github, table=False, reshape=False, llm=None, overview=False, **_):
         seen.append(reshape)
         return resolve.AskIntent("qa", reshape=reshape)
 

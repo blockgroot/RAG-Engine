@@ -20,6 +20,15 @@ from typing import Any
 _MARKER = re.compile(r"[ \t]*\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\](?![(:])")
 
 
+def marked_blocks(answer: str) -> set[int]:
+    """The CONTEXT blocks the answer marks, 0-based, before renumbering."""
+    return {
+        int(raw) - 1
+        for m in _MARKER.finditer(answer or "")
+        for raw in m.group(1).split(",")
+    }
+
+
 def strip_citations(text: str) -> str:
     """The answer with every ``[n]`` marker removed."""
     return _MARKER.sub("", text or "")

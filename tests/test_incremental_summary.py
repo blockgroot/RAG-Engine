@@ -3,12 +3,11 @@
 Deterministic unit tests (no DB/LLM/model — see tests/fakes.py). They prove the
 running summary is updated *incrementally*:
 
-- after the verbatim window fills, the summary is updated after EVERY turn (a
-  continuous stream of small updates), not built all at once when a threshold
-  trips;
-- each update's input is the existing summary plus exactly ONE turn (the one that
-  just fell out of the window) — so the per-update cost stays small and does not
-  grow as the conversation gets longer.
+- after the verbatim window fills, the summary is updated once every
+  ``FOLD_EVERY`` turns (a third of the background calls), and the turns waiting
+  for it are still read verbatim;
+- each update's input is the existing summary plus those turns, so the
+  per-update cost stays small and does not grow as the conversation gets longer.
 
 The coherence / "early context still resolves after many rounds" property is
 proven end-to-end against the real LLM + Notion data in test_conversation.py.
@@ -16,6 +15,7 @@ proven end-to-end against the real LLM + Notion data in test_conversation.py.
 
 from __future__ import annotations
 
+from app.memory.base import FOLD_EVERY
 from app.config.settings import MemorySettings, RagSettings, RecoverySettings, ReuseSettings
 from app.rag.pipeline import RagPipeline
 from app.rag.summary_fold import wait_for_pending_summary_folds
@@ -63,39 +63,40 @@ def _drive(n_turns: int):
     return llm, memory, cid
 
 
-def test_summary_updates_incrementally_after_every_turn_past_the_window():
-    # 8 turns, window of 3. No summary while the window is filling (turns 1-3);
-    # then one summary update per turn for turns 4..8 (a continuous stream).
+def test_summary_folds_every_three_turns_past_the_window():
+    # 8 turns, window of 3: turns 0..4 leave the window. 0..2 are folded in ONE
+    # call (after turn 6); 3..4 wait for the next fold, read verbatim meanwhile.
     llm, memory, cid = _drive(8)
 
-    assert len(llm.summary_prompts) == 8 - WINDOW, (
-        "expected one incremental summary update per turn once the window is full, "
-        "not a single bulk summarization"
-    )
-    # Folded turns are KEPT, not deleted: the transcript is the person's
-    # record and the summary is the model's working memory, and one table was
-    # doing both. `get_context` bounds what the LLM sees on its own.
+    assert len(llm.summary_prompts) == 1, "one background call per three turns"
+    assert _count_folded_turns(llm.summary_prompts[0]) == FOLD_EVERY
+    # Folded turns are KEPT, not deleted: the transcript is the person's record.
     assert len(memory.get_turns(cid)) == 8
     assert memory.get_summary(cid) is not None
-    # The marker is what stops the fold re-reading folded turns. Indices 0..7,
-    # window 3, so everything up to index 4 is in the summary.
-    assert memory.get_folded_through(cid) == 8 - WINDOW - 1
+    assert memory.get_folded_through(cid) == FOLD_EVERY - 1
 
 
-def test_each_summary_update_folds_exactly_one_turn_and_input_does_not_grow():
-    # This is the cost guarantee: every update's input is the summary + ONE turn,
-    # regardless of how long the conversation has become.
-    llm, memory, cid = _drive(10)
+def test_turns_waiting_for_a_fold_are_still_read_verbatim():
+    # Nothing leaves the rewrite's view while a fold waits: 5 turns, window 3,
+    # nothing folded yet, so all five are context.
+    llm, memory, cid = _drive(5)
+    assert llm.summary_prompts == []
+    assert [t.turn_index for t in memory.get_context(cid, WINDOW).recent_turns] == [0, 1, 2, 3, 4]
+    # ...and once folded, only the window is verbatim beside the summary.
+    _, memory, cid = _drive(6)
+    context = memory.get_context(cid, WINDOW)
+    assert context.summary is not None
+    assert [t.turn_index for t in context.recent_turns] == [3, 4, 5]
+
+
+def test_each_fold_takes_three_turns_and_input_does_not_grow():
+    # The cost guarantee: every update's input is the summary + three turns,
+    # however long the conversation has become.
+    llm, memory, cid = _drive(12)
 
     folded = [_count_folded_turns(p) for p in llm.summary_prompts]
-    assert folded, "no summary updates were made"
-    assert all(count == 1 for count in folded), (
-        f"each update must fold exactly one turn; got per-update turn counts {folded}"
-    )
-    # Input size does NOT grow with conversation length. The very first update has
-    # no prior summary (shorter); from the second update on — when the running
-    # summary is present, i.e. the steady state of a long conversation — the input
-    # is identical every time (existing summary + one turn), never accumulating.
+    assert folded == [FOLD_EVERY] * 3, folded
+    # From the second update on the input is the same size every time.
     steady = [len(p) for p in llm.summary_prompts[1:]]
     assert len(set(steady)) == 1, (
         f"steady-state summary-update input size must stay constant, saw {steady}"
@@ -121,5 +122,6 @@ def test_a_long_conversation_keeps_every_turn_for_the_transcript():
 
     turns = memory.get_turns(cid)
     assert [t.turn_index for t in turns] == list(range(10))
-    # ...and the fold still knows where it got to, so it never re-folds.
-    assert memory.get_folded_through(cid) == 10 - WINDOW - 1
+    # ...and the fold still knows where it got to, so it never re-folds:
+    # indices 0..6 left the window, 0..5 are folded in two calls.
+    assert memory.get_folded_through(cid) == 5

@@ -28,6 +28,8 @@ CUT_ROOM = (
 )
 
 _cache: dict[tuple[str, str], tuple[float, Viewer]] = {}
+#: Expired rooms are only skipped on read: past this many, start over (a re-read).
+_CACHE_MAX = 2000
 _lock = threading.Lock()
 
 
@@ -77,5 +79,7 @@ def cached_room_viewer(org_id: str, channel_id: str, read_emails) -> Viewer:
     viewer = room_viewer(org_id, channel_id, read_emails())
     if viewer.room_note != UNKNOWN_ROOM:
         with _lock:
+            if len(_cache) >= _CACHE_MAX:
+                _cache.clear()
             _cache[key] = (now, viewer)
     return viewer

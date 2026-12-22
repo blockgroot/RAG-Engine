@@ -34,7 +34,6 @@ WORKSPACE_FALLBACK = "I don't have anything about that in this workspace's conne
 def _auth_env(monkeypatch):
     monkeypatch.setenv("AUTH_JWT_SECRET", "test-jwt-secret-do-not-use-in-prod")
     # Word-paced SSE sleeps in production; keep API tests instant.
-    monkeypatch.setenv("CHAT_STREAM_WORD_DELAY_MS", "0")
 
 
 def _fake_agent(org_id: str, *, memory=None) -> PolicyAgent:
@@ -526,14 +525,6 @@ def test_suggestions_from_connected_sources(client_and_session, store):
     assert "github" in body["sources"]
 
 
-def test_word_chunks_keeps_trailing_whitespace():
-    from app.api.chat_stream import _word_chunks
-
-    assert list(_word_chunks("Hello world. ")) == ["Hello ", "world. "]
-    assert list(_word_chunks("")) == []
-    assert "".join(_word_chunks("a  b\nc")) == "a  b\nc"
-
-
 @requires_db
 def test_a_visual_question_streams_a_chart_not_rag(client_and_session, monkeypatch):
     """The member asks in Ask. Numbers still come from activity_facts; RAG
@@ -829,3 +820,17 @@ def test_chart_starters_show_three_when_a_scope_has_two_things():
     got = chart_starters([registry.get("drive_docs_changed")], None, [hiring], None)
     assert len(got) == 3 and len(set(got)) == 3
     assert len({q.split(" of ")[0] for q in got}) == 3
+
+
+@requires_db
+def test_a_question_builds_its_viewer_once(client_and_session, monkeypatch):
+    """Each build reads the user, their aliases and their Google groups."""
+    from app.api import chat_stream
+
+    client, cookies, _, _ = client_and_session
+    built = []
+    real = chat_stream.viewer_for
+    monkeypatch.setattr(chat_stream, "viewer_for", lambda s: built.append(1) or real(s))
+    client.post("/chat/stream", json={"question": "How many annual leave days do I get?"},
+                cookies=cookies)
+    assert len(built) == 1

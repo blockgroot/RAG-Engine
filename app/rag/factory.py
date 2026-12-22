@@ -14,7 +14,6 @@ from ..config.settings import (
     RagSettings,
     QueryNormSettings,
     RecoverySettings,
-    ToneSettings,
     RetrievalSettings,
     ReuseSettings,
     WebSearchSettings,
@@ -22,7 +21,7 @@ from ..config.settings import (
 from ..core.exceptions import ProviderError
 from ..embeddings import build_embedding_provider
 from ..embeddings.base import EmbeddingProvider
-from ..llm import build_aux_llm_provider, build_llm_provider
+from ..llm import build_background_llm_provider, build_llm_provider
 from ..llm.base import LLMProvider
 from ..memory import build_conversation_store
 from ..memory.base import ConversationStore
@@ -48,7 +47,6 @@ def build_rag_pipeline(
     web_search: WebSearchProvider | None = _UNSET,  # type: ignore[assignment]
     retriever: HybridRetriever | None = _UNSET,  # type: ignore[assignment]
     recovery_settings: RecoverySettings | None = None,
-    tone_settings: ToneSettings | None = None,
     query_norm_settings: QueryNormSettings | None = None,
     prompt_profile: PromptProfile | None = None,
     source_provider: str | None = None,
@@ -59,7 +57,7 @@ def build_rag_pipeline(
     rag_settings = settings or RagSettings.from_env()
     store = store or build_vector_store()
     llm_main = llm or build_llm_provider()
-    llm_aux_impl = llm_aux or (build_aux_llm_provider() if llm is None else llm_main)
+    llm_aux_impl = llm_aux or (build_background_llm_provider() if llm is None else llm_main)
 
     if memory is _UNSET:
         memory = build_conversation_store()
@@ -102,7 +100,6 @@ def build_rag_pipeline(
         retriever=retriever,
         reuse_settings=ReuseSettings.from_env(),
         recovery_settings=recovery_settings or RecoverySettings.from_env(),
-        tone_settings=tone_settings or ToneSettings.from_env(),
         decompose_settings=DecomposeSettings.from_env(),
         query_norm_settings=query_norm_settings or QueryNormSettings.from_env(),
         prompt_profile=prompt_profile,

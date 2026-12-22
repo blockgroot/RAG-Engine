@@ -144,13 +144,13 @@ def test_selectable_rejects_anything_uncatalogued(value):
 def test_aux_provider_is_not_routable():
     """Ingest contextualization must never follow a member's model choice.
 
-    Guaranteed structurally — the aux factory does not wrap — because chunks
+    Guaranteed structurally — the background factory does not wrap — because chunks
     authored by different models would end up ranked against each other in one
     index.
     """
 
     import app.llm.factory as factory_module
-    source = __import__("inspect").getsource(factory_module.build_aux_llm_provider)
+    source = __import__("inspect").getsource(factory_module.build_background_llm_provider)
     assert "RoutedLLMProvider" not in source
 
 
@@ -383,10 +383,10 @@ def test_ingestion_uses_the_unrouted_aux_provider():
     import app.llm.factory as factory
 
     assert "RoutedLLMProvider" not in inspect.getsource(
-        factory.build_aux_llm_provider
-    ), "the aux provider must never be wrapped"
+        factory.build_background_llm_provider
+    ), "the background provider must never be wrapped"
     assert "build_llm_provider" not in inspect.getsource(ingest), (
-        "ingestion must use the aux (unrouted) provider only"
+        "ingestion must use the background (unrouted) provider only"
     )
 
 

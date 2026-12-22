@@ -96,11 +96,8 @@ services:
         sync: false
       - key: LLM_TIMEOUT
         value: "45"
-      # Background (ingest) endpoint. Leave BOTH empty to share the main key;
-      # set BOTH to give background work its own quota.
-      - key: LLM_AUX_BASE_URL
-        sync: false
-      - key: LLM_AUX_API_KEY
+      # Background work (ingest, figures, grouping) on the main key; its model.
+      - key: LLM_BACKGROUND_MODEL
         sync: false
       - key: LLM_MAX_RPM
         value: "15"

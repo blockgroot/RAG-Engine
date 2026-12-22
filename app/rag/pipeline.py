@@ -9,7 +9,6 @@ import re
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlparse
 
@@ -28,7 +27,6 @@ from ..config.settings import (
     RequestBudgetSettings,
     ReuseSettings,
     SecuritySettings,
-    ToneSettings,
     WebSearchSettings,
 )
 from ..core.answer_sources import (
@@ -47,12 +45,10 @@ from ..llm.metering import AUX_LLM_STAGES, log_llm_call
 from ..llm.stages import (
     STAGE_AUDIT,
     STAGE_DECOMPOSE,
-    STAGE_EMPATHY_OPENER,
     STAGE_GENERATE,
     STAGE_RECOVERY_EXPAND,
     STAGE_REWRITE,
     STAGE_SUMMARY_FOLD,
-    STAGE_TONE_CLASSIFY,
     STAGE_TONE_RETRY,
     STAGE_WEB_ANSWER,
     STAGE_WEB_DECISION,
@@ -61,7 +57,12 @@ from ..llm.stages import (
 from ..llm.openai_provider import last_call_truncated
 from ..llm.routed import default_model_only
 from .query_signals import log_query_signal
-from ..memory.base import ConversationContext, ConversationStore, RetrievedChunkRecord
+from ..memory.base import (
+    FOLD_EVERY,
+    ConversationContext,
+    ConversationStore,
+    RetrievedChunkRecord,
+)
 from ..vectorstore.base import DateRange, RetrievedChunk, VectorStore, Viewer
 from ..websearch.base import SearchResult, WebSearchProvider
 from .attachment_tools import (
@@ -80,28 +81,23 @@ from ..livetools.handles import resolve as resolve_handle
 from ..livetools.handles import strip_handles
 from ..guard.moderation import answer_is_unsafe
 from ..security.links import enforce_link_provenance, strip_links
+from ..security.numbers import unbacked_figures
 from ..security.outbound import user_worded_query
 from ..security.untrusted import leaks_canary, scrub_untrusted_text
 from .audit import lettuce_verdict, parse_audit_verdict
 from .retrieval import HybridRetriever, RetrievalResult, gate_document
-from .cite import link_citations, strip_citations
+from .cite import link_citations, marked_blocks, strip_citations
 from .context_assemble import assemble_context_texts, describe_hit
 from .decompose import looks_compound, parse_sub_questions
-from .scope_intent import OVERVIEW, classify_scope_intent
-from . import progress
+from .scope_intent import OVERVIEW, scope_intent_for
+from . import check_memo, progress
 from .deep import deep_read_on, extra_effort_on, reset_deep_read, use_deep_read  # noqa: F401 -- re-exported
 from .request_budget import RequestBudget
+from ..llm import aux_budget
+from ..llm.background import for_company
 from .summary_fold import schedule_summary_fold, wait_for_conversation_fold
 from .query_normalize import CorpusSpellNormalizer
 from .source_meta import uses_source_meta_language
-from .question_tone import (
-    QuestionTone,
-    build_empathy_opener_prompt,
-    build_question_tone_prompt,
-    compose_supportive_answer,
-    normalize_opener,
-    parse_question_tone,
-)
 from .prompts import (
     POLICY_PROMPT_PROFILE,
     REFRESH_ITEM_TOOL,
@@ -162,9 +158,35 @@ TRUNCATED_NOTE = (
     "for the rest._"
 )
 
-# Tone only adds an empathy opener, so it runs alongside generation, capped here.
-_TONE_GRACE_SECONDS = 1.0
 _AUX_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="rag-aux")
+
+#: Uncited passages the audit also sees, by size. The normal answer context
+#: (``max_context_chars``) fits whole; a wide or deep read does not.
+AUDIT_EXTRA_CHARS = 6000
+
+
+def audit_contexts(contexts: list[str], blocks: list, marked: set[int]) -> list[str]:
+    """What the audit checks the answer against, in CONTEXT order.
+
+    Always: every passage of a document the answer cites (a fact may sit in a
+    neighbouring chunk of it) and every uncitable block (an attachment, a live
+    read, graph facts), since the answer may use those without a marker. Then
+    the other passages, best ranked first, up to ``AUDIT_EXTRA_CHARS``: an
+    uncited fact usually comes from the top. Unaligned lists keep everything.
+    """
+    if len(blocks) != len(contexts):
+        return list(contexts)
+    cited_docs = {
+        blocks[i].document_id for i in marked if 0 <= i < len(blocks) and blocks[i] is not None
+    }
+    keep, room = [], AUDIT_EXTRA_CHARS
+    for i, block in enumerate(blocks):
+        if block is None or block.document_id in cited_docs:
+            keep.append(i)
+        elif len(contexts[i]) <= room:
+            keep.append(i)
+            room -= len(contexts[i])
+    return [contexts[i] for i in keep]
 
 #: The earlier turns this answer's prompt sees (``MemorySettings.answer_turns``);
 #: set around one ``_run``, so a nested or retried answer reads the same chat.
@@ -349,7 +371,6 @@ class RagResult:
     latency_ms: float | None = None
     response_mode: str | None = None
     tone_retry_used: bool = False
-    question_tone: str | None = None
     question_decomposed: bool = False
     sub_questions: list[str] = field(default_factory=list)
     budget_exhausted: bool = False
@@ -452,7 +473,6 @@ class RagPipeline:
         query_norm: CorpusSpellNormalizer | None = None,
         query_norm_settings: QueryNormSettings | None = None,
         prompt_profile: PromptProfile | None = None,
-        tone_settings: ToneSettings | None = None,
         source_provider: str | None = None,
         audit_settings: AuditSettings | None = None,
     ) -> None:
@@ -467,7 +487,6 @@ class RagPipeline:
         self._web_search_settings = web_search_settings or WebSearchSettings.from_env()
         self._reuse_settings = reuse_settings or ReuseSettings.from_env()
         self._recovery_settings = recovery_settings or RecoverySettings.from_env()
-        self._tone_settings = tone_settings or ToneSettings.from_env()
         self._decompose_settings = decompose_settings or DecomposeSettings.from_env()
         self._budget_settings = budget_settings or RequestBudgetSettings.from_env()
         self._query_norm = query_norm or CorpusSpellNormalizer(
@@ -494,13 +513,19 @@ class RagPipeline:
         max_tokens: int | None = None,
     ) -> str:
         provider = self._provider_for_stage(stage)
+        if stage == STAGE_AUDIT:
+            aux_budget.take(org_id)  # counted, never skipped: the audit stays
+        elif stage in AUX_LLM_STAGES:
+            # Every caller already carries on without its step on an LLM error.
+            aux_budget.require(org_id)
         if stage in USER_FACING_LLM_STAGES:
             # The reader sees this text, so it uses the model they chose (or the default).
             text = provider.generate(prompt, max_tokens=max_tokens)
         else:
             # Machinery (rewrite, web decision, audit) is pinned to the configured model:
-            # the grounding guarantees must not depend on a member's dropdown.
-            with default_model_only():
+            # the grounding guarantees must not depend on a member's dropdown. Background
+            # stages run on the company's own key when it has one.
+            with default_model_only(), for_company(org_id):
                 text = provider.generate(prompt, max_tokens=max_tokens)
         # From the provider's per-request flag, never its shared attribute: another
         # request's call could land between generate() and a read of that.
@@ -618,7 +643,7 @@ class RagPipeline:
             )
             self._remember_retrieval(conversation_id, org_id, result)
             cid = conversation_id
-            schedule_summary_fold(cid, lambda: self._update_running_summary(cid))
+            schedule_summary_fold(cid, lambda: self._update_running_summary(cid, org_id=org_id))
 
         log_query_signal(result, org_id=org_id, conversation_id=conversation_id)
         return result
@@ -674,7 +699,7 @@ class RagPipeline:
         budget = budget or RequestBudget.from_settings(self._budget_settings)
         min_stage = self._budget_settings.min_stage_seconds
         budget_exhausted = False
-        tone_question = user_question or question
+        asker_question = user_question or question
 
         attachment_contexts = (
             self.attachment_contexts(
@@ -810,7 +835,6 @@ class RagPipeline:
                             org_id=org_id,
                             conversation_id=conversation_id,
                             budget=budget,
-                            user_question=tone_question,
                         )
                     )
                 return _finalize(
@@ -824,7 +848,7 @@ class RagPipeline:
                         workspace_id=workspace_id,
                         viewer=viewer,
                         query_vec=query_vec,
-                        user_question=tone_question,
+                        user_question=asker_question,
                     )
                 )
 
@@ -845,7 +869,7 @@ class RagPipeline:
                         workspace_id=workspace_id,
                         viewer=viewer,
                         query_vec=query_vec,
-                        user_question=tone_question,
+                        user_question=asker_question,
                         live_withheld=next(iter(live.withheld.values())),
                     )
                 )
@@ -862,7 +886,6 @@ class RagPipeline:
             org_id=org_id,
             conversation_id=conversation_id,
             budget=budget,
-            user_question=tone_question,
             # Live blocks lead: they are the current state of the items below. In
             # `contexts`, so the audit and the link rule see them.
             extra_contexts=live.blocks + attachment_contexts,
@@ -908,7 +931,6 @@ class RagPipeline:
                             org_id=org_id,
                             conversation_id=conversation_id,
                             budget=budget,
-                            user_question=tone_question,
                         )
                     )
                 return _finalize(
@@ -922,7 +944,7 @@ class RagPipeline:
                         workspace_id=workspace_id,
                         viewer=viewer,
                         query_vec=query_vec,
-                        user_question=tone_question,
+                        user_question=asker_question,
                     )
                 )
             result = self._generate(
@@ -935,7 +957,6 @@ class RagPipeline:
                 org_id=org_id,
                 conversation_id=conversation_id,
                 budget=budget,
-                user_question=tone_question,
                 extra_contexts=live.blocks + attachment_contexts,
                 extra_blocks=live.cite_blocks + [None] * len(attachment_contexts),
                 superseded=live.refreshed,
@@ -960,7 +981,7 @@ class RagPipeline:
                     workspace_id=workspace_id,
                     viewer=viewer,
                     query_vec=query_vec,
-                    user_question=tone_question,
+                    user_question=asker_question,
                 )
             )
 
@@ -1118,7 +1139,7 @@ class RagPipeline:
     ) -> tuple[list[RetrievedChunk], float | None] | None:
         """Breadth retrieval for a question about the corpus AS A WHOLE.
 
-        Driven by the question (`scope_intent.classify_scope_intent`), not the
+        Driven by the question (`scope_intent.scope_intent_for`), not the
         data: "summarise the channel" and "what did Sana say about X" differ.
         ``None`` means "rank instead"; every failure returns it.
         """
@@ -1131,7 +1152,7 @@ class RagPipeline:
 
         # Classified before fetching: the read is the expensive half.
         try:
-            intent = classify_scope_intent(query_text, llm=self._llm)
+            intent = scope_intent_for(query_text, llm=self._llm)
         except Exception:  # noqa: BLE001 - a classifier must never cost an answer
             logger.warning("scope intent failed; ranking instead", exc_info=True)
             return None
@@ -1231,6 +1252,10 @@ class RagPipeline:
     ) -> tuple[list[str], bool]:
         if not self._decompose_settings.enabled or not looks_compound(question):
             return [question], False
+        checked = check_memo.recall(check_memo.PARTS, question)
+        if checked is not None:  # Ask's question check split it already
+            subs = parse_sub_questions("\n".join(checked), original=question)
+            return (subs, True) if len(subs) > 1 else ([question], False)
         if not budget.can_spend(self._budget_settings.min_stage_seconds):
             return [question], False
         try:
@@ -1323,54 +1348,6 @@ class RagPipeline:
 
 
 
-    def _classify_question_tone(
-        self,
-        question: str,
-        *,
-        org_id: str | None = None,
-        conversation_id: str | None = None,
-        budget: RequestBudget | None = None,
-    ) -> QuestionTone | None:
-        """Aux-LLM intent: factual policy ask vs personal supportive ask."""
-        if not self._tone_settings.enabled:
-            return None
-        min_stage = self._budget_settings.min_stage_seconds
-        if budget is not None and not budget.can_spend(min_stage):
-            return None
-        try:
-            raw = self._generate_text(
-                STAGE_TONE_CLASSIFY,
-                build_question_tone_prompt(question),
-                org_id=org_id,
-                conversation_id=conversation_id,
-                max_tokens=16,
-            )
-        except Exception:
-            return None
-        return parse_question_tone(raw)
-
-    def _empathy_opener(
-        self,
-        question: str,
-        *,
-        org_id: str | None = None,
-        conversation_id: str | None = None,
-        budget: RequestBudget | None = None,
-    ) -> str | None:
-        """One-sentence acknowledgment for SUPPORTIVE asks (aux LLM). Attempted even
-        on a tight budget."""
-        try:
-            raw = self._generate_text(
-                STAGE_EMPATHY_OPENER,
-                build_empathy_opener_prompt(question),
-                org_id=org_id,
-                conversation_id=conversation_id,
-                max_tokens=60,
-            )
-        except Exception:
-            return None
-        return normalize_opener(raw)
-
     def _answer_from_contexts(
         self,
         question: str,
@@ -1379,7 +1356,6 @@ class RagPipeline:
         org_id: str | None,
         conversation_id: str | None,
         budget: RequestBudget | None,
-        user_question: str | None,
     ) -> RagResult:
         """Generate from attachment contexts alone, labelled as such.
 
@@ -1394,7 +1370,6 @@ class RagPipeline:
             org_id=org_id,
             conversation_id=conversation_id,
             budget=budget,
-            user_question=user_question,
             contexts=contexts,
             profile=ATTACHMENT_PROMPT_PROFILE,
         )
@@ -1609,7 +1584,6 @@ class RagPipeline:
         org_id: str | None = None,
         conversation_id: str | None = None,
         budget: RequestBudget | None = None,
-        user_question: str | None = None,
         contexts: list[str] | None = None,
         extra_contexts: list[str] | None = None,
         extra_blocks: list | None = None,
@@ -1667,16 +1641,6 @@ class RagPipeline:
         if graph_facts:
             contexts = list(contexts) + [graph_facts]
             blocks = blocks + [None]
-        tone_source = user_question or question
-        # Tone runs alongside generation; only the empathy opener uses it.
-        tone_future = _AUX_POOL.submit(
-            contextvars.copy_context().run,
-            self._classify_question_tone,
-            tone_source,
-            org_id=org_id,
-            conversation_id=conversation_id,
-            budget=budget,
-        )
 
         asker = current_asker_facts()
         from ..insights.table_answers import NARROWER, current_answers
@@ -1731,19 +1695,6 @@ class RagPipeline:
             retry_mode, retry_text = _parse_tagged_mode(retry_raw)
             mode, text = retry_mode, retry_text
 
-        try:
-            question_tone = tone_future.result(timeout=_TONE_GRACE_SECONDS)
-        except FutureTimeout:
-            question_tone = None
-        opener: str | None = None
-        if question_tone == "supportive":
-            opener = self._empathy_opener(
-                tone_source,
-                org_id=org_id,
-                conversation_id=conversation_id,
-                budget=budget,
-            )
-
         answered = not self._is_refusal(text, self._settings.fallback_response)
         answer = text if answered else self._settings.fallback_response
         if answered and leaks_canary(answer):
@@ -1752,9 +1703,11 @@ class RagPipeline:
             answered, answer = False, self._settings.fallback_response
         moderation = None
         cited: list[dict] = []
+        marked: set[int] = set()
         if answered:
             # Before the audit, so the audit judges the text that will ship.
             answer = enforce_link_provenance(answer, contexts, self._link_allowlist)
+            marked = marked_blocks(answer)
             answer, cited = link_citations(answer, blocks)
             # In parallel with the audit below; a no-op when off.
             moderation = _AUX_POOL.submit(
@@ -1764,15 +1717,27 @@ class RagPipeline:
         audit_used = False
         audit_downgraded = False
         audit_reason: str | None = None
+        # A figure no passage or the question holds: always logged (code, no
+        # cost), and audited even with the audit off only when check_figures is on.
+        unbacked = (
+            unbacked_figures(strip_citations(answer), [question, *contexts])
+            if answered else []
+        )
+        if unbacked:
+            logger.info("answer.unbacked_figures org=%s count=%d", org_id, len(unbacked))
+        if not self._audit_settings.check_figures:
+            unbacked = []
         if (
             answered
-            and mode in ("A", "B")
-            and self._audit_settings.enabled
+            # A reply with no MODE tag is audited too: a model that drops the
+            # tag must not skip the check (only Mode C, a refusal, skips it).
+            and mode != "C"
+            and (self._audit_settings.enabled or unbacked)
             and budget is not None
             and budget.can_spend(self._budget_settings.min_stage_seconds)
         ):
             verdict = self._audit_answer(
-                question, contexts, strip_citations(answer),
+                question, audit_contexts(contexts, blocks, marked), strip_citations(answer),
                 org_id=org_id, conversation_id=conversation_id,
             )
             if verdict is not None and verdict.grounded is not None:
@@ -1791,11 +1756,6 @@ class RagPipeline:
             if unsafe:
                 answered, answer = False, self._settings.fallback_response
 
-        if answered and opener:
-            # Composed after the link rule, from the question alone: its own pass.
-            opener = enforce_link_provenance(opener, [], ())
-            answer = compose_supportive_answer(opener, answer)
-
         if answered and truncated:
             # Cut at the cap: said, never shown as whole (CLAUDE.md §5 "Model").
             answer = f"{answer}\n\n{TRUNCATED_NOTE}"
@@ -1809,7 +1769,6 @@ class RagPipeline:
             retrieval_reused=retrieval_reused,
             response_mode=mode,
             tone_retry_used=tone_retry_used,
-            question_tone=question_tone,
             audit_used=audit_used,
             audit_downgraded=audit_downgraded,
             audit_reason=audit_reason,
@@ -2310,7 +2269,7 @@ class RagPipeline:
             return None, web
         result = self._generate(
             question, chosen, top_score, retrieval_reused=False, org_id=org_id,
-            conversation_id=conversation_id, budget=budget, user_question=user_question,
+            conversation_id=conversation_id, budget=budget,
             extra_contexts=live.blocks, extra_blocks=live.cite_blocks,
             superseded=live.refreshed,
         )
@@ -2527,27 +2486,21 @@ class RagPipeline:
     ) -> str:
         recent = [(t.question, t.answer) for t in context.recent_turns]
         asker = current_asker_context()
-        line = self._rewrite_once(
+        # Ask's question check may already have written it, in the same words.
+        line = check_memo.recall(check_memo.STANDALONE, question) or self._rewrite_once(
             build_rewrite_prompt(question, context.summary, recent, asker_context=asker),
             org_id=org_id, conversation_id=conversation_id,
         )
         if line is None:
             return question
         # The rewrite becomes the trusted QUESTION: a figure the asker never typed
-        # came from an earlier answer, which may be wrong. Rewrite again from the
-        # asker's own questions only, so no answer can put words in their mouth.
+        # came from an earlier answer, which may be wrong, so no answer may put
+        # words in their mouth. Their question as typed, not a second call: the
+        # prompt already forbids the copy, and every call here is on our quota.
         typed = [question, *(t.question for t in context.recent_turns), *asker]
         if _numbers(line) - _numbers(" ".join(typed)):
-            logger.info("rewrite: a figure the asker never typed; rewriting from questions only")
-            line = self._rewrite_once(
-                build_rewrite_prompt(
-                    question, None, [(t.question, "") for t in context.recent_turns],
-                    asker_context=asker,
-                ),
-                org_id=org_id, conversation_id=conversation_id,
-            )
-            if line is None or _numbers(line) - _numbers(" ".join(typed)):
-                return question
+            logger.info("rewrite: a figure the asker never typed; using the question as typed")
+            return question
         return line
 
     def _rewrite_once(self, prompt: str, *, org_id, conversation_id) -> str | None:
@@ -2566,11 +2519,13 @@ class RagPipeline:
             return None
         return first_line
 
-    def _update_running_summary(self, conversation_id: str) -> None:
-        """Fold the turn(s) that left the verbatim window into the running summary.
+    def _update_running_summary(self, conversation_id: str, *, org_id: str | None = None) -> None:
+        """Fold the turns that left the verbatim window into the running summary.
 
-        Runs in the background after every turn. Input is the summary plus the
-        turns past the fold marker, so cost stays about constant.
+        Runs in the background after every turn, but calls the model only once
+        ``FOLD_EVERY`` turns have left the window; until then ``get_context``
+        still returns them verbatim. Input is the summary plus those turns, so
+        cost stays about constant.
         """
         window = self._memory_settings.recent_turns
         turns = self._memory.get_turns(conversation_id)
@@ -2587,8 +2542,8 @@ class RagPipeline:
             if t.turn_index <= newest_to_fold
             and (folded_through is None or t.turn_index > folded_through)
         ]
-        if not falling_out:
-            # Everything outside the window is already summarised: no LLM call.
+        if len(falling_out) < FOLD_EVERY:
+            # Too few to fold yet: they are still read verbatim. No LLM call.
             return
 
         existing = self._memory.get_summary(conversation_id)
@@ -2599,6 +2554,7 @@ class RagPipeline:
             summary = self._generate_text(
                 STAGE_SUMMARY_FOLD,
                 prompt,
+                org_id=org_id,
                 conversation_id=conversation_id,
             ).strip()
         except LLMProviderError:

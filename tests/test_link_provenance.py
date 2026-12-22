@@ -111,7 +111,7 @@ def test_the_stored_conversation_summary_is_cleaned_before_it_is_saved():
         saved = None
 
         def get_turns(self, cid):
-            return [Turn(question=f"q{i}?", answer=f"a{i}", turn_index=i) for i in range(4)]
+            return [Turn(question=f"q{i}?", answer=f"a{i}", turn_index=i) for i in range(5)]
 
         def get_folded_through(self, cid):
             return None

@@ -85,7 +85,6 @@ def test_chat_rate_limit_returns_429(store, org_cleanup, monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
     monkeypatch.setenv("RATE_LIMIT_QUESTION_BURST", "2")
     monkeypatch.setenv("RATE_LIMIT_QUESTIONS_PER_MINUTE", "1")
-    monkeypatch.setenv("CHAT_STREAM_WORD_DELAY_MS", "0")
 
     org_id = store.create_organization(f"RateLimitOrg-{uuid.uuid4().hex[:8]}")
     org_cleanup.append(org_id)
