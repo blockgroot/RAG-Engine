@@ -38,12 +38,15 @@ def channel_tag(channel_id: str) -> str:
 
 
 def post_message(
-    token: str, channel: str, text: str, thread_ts: str | None = None
+    token: str, channel: str, text: str, thread_ts: str | None = None,
+    *, blocks: list[dict] | None = None,
 ) -> str | None:
     """Post one message, optionally into a thread. Never raises (the caller runs
     after Slack was acknowledged). Returns the message ``ts`` for `update_message`,
-    or ``None`` when the post failed."""
+    or ``None`` when the post failed. With ``blocks``, ``text`` is the notification."""
     payload: dict = {"channel": channel, "text": text, **_NO_UNFURL}
+    if blocks:
+        payload["blocks"] = blocks
     if thread_ts:
         payload["thread_ts"] = thread_ts
     try:
@@ -227,7 +230,8 @@ def open_dm(token: str, user_id: str) -> str | None:
     return ((body.get("channel") or {}).get("id") or None) if body.get("ok") else None
 
 
-def update_message(token: str, channel: str, ts: str, text: str) -> bool:
+def update_message(token: str, channel: str, ts: str, text: str,
+                   *, blocks: list[dict] | None = None) -> bool:
     """Replace the text of a message we posted, to show progress. Never raises.
 
     `assistant.threads.setStatus` only works in assistant threads, not the
@@ -236,7 +240,8 @@ def update_message(token: str, channel: str, ts: str, text: str) -> bool:
     try:
         response = httpx.post(
             f"{_API_BASE}/chat.update",
-            json={"channel": channel, "ts": ts, "text": text, **_NO_UNFURL},
+            json={"channel": channel, "ts": ts, "text": text, **_NO_UNFURL,
+                  **({"blocks": blocks} if blocks else {})},
             headers={"Authorization": f"Bearer {token}"},
             timeout=_TIMEOUT,
         )

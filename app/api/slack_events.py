@@ -233,6 +233,9 @@ class SlackAnswer:
     chart: dict | None = None
     period: str = "month"
     with_values: str = ""
+    #: A "Which one?" reply drawn as buttons (`_choice_blocks`); ``text`` stays the
+    #: notification and the fallback. None: plain text.
+    blocks: list[dict] | None = None
 
 
 #: Other spaces a DM chart is tried in when the probed one has none. Each try
@@ -406,7 +409,82 @@ def _answer(
     if getattr(response, "github_link_hint", False):
         # The web chat's "Link your GitHub account" button, as a Slack link.
         with_values += _account_link()
-    return SlackAnswer(with_values)
+    from .chat_stream import _choices
+
+    choices = _choices(question, response)
+    shown = label + _to_slack_mrkdwn(_without_choice_lines(_with_chart_values(response), choices))
+    return SlackAnswer(with_values, blocks=_choice_blocks(shown, choices))
+
+
+#: A "Which one?" button's action id is this plus its position (Slack wants
+#: them unique in a block); its value is the question re-asked with that option.
+CHOOSE = "hb_choose_"
+#: Slack's own limits: a section's text, a button's label and its value.
+_SECTION_CHARS, _BUTTON_CHARS, _VALUE_CHARS = 3000, 75, 2000
+
+
+def _without_choice_lines(text: str, choices: list[dict]) -> str:
+    """The reply without its "- option" lines, which the buttons show (the web
+    chat's `withoutButtonLines`). Only a line that IS a button's label goes."""
+    labels = {f"- {c['label']}" for c in choices}
+    return "\n".join(line for line in text.split("\n") if line.strip() not in labels).rstrip()
+
+
+def _choice_blocks(shown: str, choices: list[dict]) -> list[dict] | None:
+    """The reply with one button per option, or None (no options, or one that
+    Slack could not hold: then the plain reply, its list included, is posted)."""
+    if not choices or len(shown) > _SECTION_CHARS or any(
+            len(c["ask"]) > _VALUE_CHARS for c in choices):
+        return None
+    return [
+        {"type": "section", "text": {"type": "mrkdwn", "text": shown}},
+        {"type": "actions", "block_id": "hb_choices", "elements": [
+            {"type": "button", "action_id": f"{CHOOSE}{i}", "value": c["ask"],
+             "text": {"type": "plain_text", "text": c["label"][:_BUTTON_CHARS]}}
+            for i, c in enumerate(choices)]},
+        {"type": "context", "elements": [
+            {"type": "mrkdwn", "text": "Or ask again in your own words."}]},
+    ]
+
+
+def choose(payload: dict, action: dict) -> None:
+    """A "Which one?" button: the clicker asks the question again with that
+    option, in the same place (that thread, or the DM), as if they had typed it.
+    It goes through `_handle` whole, so the clicker's account, limits and the
+    room's access all apply, and it is kept like a typed question until answered.
+    The buttons are replaced by who picked what, so it is picked once."""
+    from .slack_act import _respond_raw
+
+    question = str(action.get("value") or "").strip()
+    channel = ((payload.get("channel") or {}).get("id")
+               or (payload.get("container") or {}).get("channel_id") or "")
+    clicker = (payload.get("user") or {}).get("id") or ""
+    team_id = (payload.get("team") or {}).get("id") or (payload.get("user") or {}).get("team_id") or ""
+    message = payload.get("message") or {}
+    if not question or not channel or not clicker:
+        return
+    label = ((action.get("text") or {}).get("text") or "").replace(
+        "&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    kept = [b for b in message.get("blocks") or [] if b.get("type") == "section"]
+    _respond_raw(payload.get("response_url"), {
+        "replace_original": True, "text": message.get("text") or "",
+        "blocks": kept + [{"type": "context", "elements": [
+            {"type": "mrkdwn", "text": f"<@{clicker}> picked *{label}*"}]}],
+    })
+    event = {
+        "type": "message", "channel": channel, "user": clicker, "text": question,
+        # A DM's id starts with D; there the answer stays inline, as typed.
+        "channel_type": "im" if channel.startswith("D") else "channel",
+        "ts": message.get("ts"), "thread_ts": message.get("thread_ts"),
+    }
+    event_id = f"choose:{action.get('action_ts') or payload.get('trigger_id') or ''}"
+    first = _first_delivery(event_id, team_id, event)
+    if first is False:
+        return
+    if first:
+        _answer_durably(event_id, event, team_id, waited=False)
+    else:
+        _handle(event, team_id)
 
 
 def _account_link() -> str:
@@ -876,7 +954,7 @@ def _handle(event: dict, team_id: str, *, waited: bool = False) -> None:
         reply = SlackAnswer(_ERROR)
 
     # Edit the placeholder if any, else post; a failed edit still delivers the answer.
-    reply_ts = _deliver(token, channel, placeholder_ts, reply.text, thread_ts)
+    reply_ts = _deliver(token, channel, placeholder_ts, reply.text, thread_ts, blocks=reply.blocks)
     if reply.chart is None:
         return
     status = _upload_chart(token, channel, thread_ts, reply)
@@ -895,12 +973,15 @@ _RECONNECT_FOR_IMAGES = "_An admin can reconnect Slack to get chart images._"
 
 
 def _deliver(
-    token: str, channel: str, ts: str | None, text: str, thread_ts: str | None
+    token: str, channel: str, ts: str | None, text: str, thread_ts: str | None,
+    *, blocks: list[dict] | None = None,
 ) -> str | None:
     """Edit message ``ts`` into ``text``, or post it fresh. Returns the message ts."""
-    if ts and update_message(token, channel, ts, text):
+    # Only a reply with buttons passes blocks: every other reply is sent as before.
+    extra = {"blocks": blocks} if blocks else {}
+    if ts and update_message(token, channel, ts, text, **extra):
         return ts
-    return post_message(token, channel, text, thread_ts)
+    return post_message(token, channel, text, thread_ts, **extra)
 
 
 def _upload_chart(token: str, channel: str, thread_ts: str | None, reply: SlackAnswer) -> str:

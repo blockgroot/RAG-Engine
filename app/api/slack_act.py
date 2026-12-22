@@ -740,6 +740,13 @@ async def _interact(
         return {}                                   # closes the pop-up; the card is redrawn
     if payload.get("type") != "block_actions":
         return {}
+    from .slack_events import CHOOSE, choose
+
+    chose = next((a for a in payload.get("actions") or []
+                  if str(a.get("action_id") or "").startswith(CHOOSE)), None)
+    if chose is not None:  # a "Which one?" button: asked again with that option
+        background.add_task(choose, payload, chose)
+        return {}
     shared = next((a for a in payload.get("actions") or []
                    if a.get("action_id") in (answers.SHARE, answers.DECLINE)), None)
     if shared is not None:  # Ask a friend: the colleague's Share / Don't share
