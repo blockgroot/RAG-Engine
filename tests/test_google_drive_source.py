@@ -125,6 +125,31 @@ def test_list_documents_flat_folder_skips_non_docs(monkeypatch):
     assert "shortcut-1" not in queried_parents
 
 
+def test_list_documents_walks_every_picked_folder_once(monkeypatch):
+    """Several picked folders: each is walked, a file in two of them (or a picked
+    folder inside another) is listed once."""
+    shared = _file("doc-shared", "Leave Policy", DOC_MIME)
+    children = {
+        "hr": [shared, _file("doc-hr", "HR Guide", DOC_MIME), _file("ops", "Ops", FOLDER_MIME)],
+        "finance": [shared, _file("doc-fin", "Budget", DOC_MIME)],
+        "ops": [_file("doc-ops", "Runbook", DOC_MIME)],
+    }
+    walked = []
+
+    def fake_get(url, *, params=None, headers=None, timeout=None):
+        parent = params["q"].split("'")[1]
+        walked.append(parent)
+        return FakeResponse({"files": children[parent]})
+
+    monkeypatch.setattr("app.sources.google_drive.httpx.get", fake_get)
+    adapter = GoogleDriveAdapter(token="tok", folder_id=["hr", "finance", "ops", "hr"])
+    refs = adapter.list_documents()
+
+    assert sorted(r.external_id for r in refs) == ["doc-fin", "doc-hr", "doc-ops", "doc-shared"]
+    assert sorted(walked) == ["finance", "hr", "ops"]  # ops picked AND nested: walked once
+    assert adapter.listing_complete is True
+
+
 # --- list_documents: nested subfolder recursion -----------------------------
 
 
@@ -371,6 +396,8 @@ def test_truncation_is_logged_never_silent(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         adapter.list_documents()
     assert any("truncated" in r.getMessage().lower() for r in caplog.records)
+    # A cut walk deletes nothing: a file it did not reach is not gone.
+    assert adapter.listing_complete is False
 
 
 def test_a_normal_folder_is_completely_unaffected_by_the_bounds(monkeypatch):

@@ -96,7 +96,8 @@ def test_disconnect_google_purges_indexed_docs(client, admin_org):
 
 
 @requires_db
-def test_change_folder_purges_old_corpus(client, admin_org, monkeypatch):
+def test_change_folder_leaves_removal_to_the_sync(client, admin_org, monkeypatch):
+    """No purge: the queued sync lists the new folders and removes only what is gone."""
     org_id, admin, cookies = admin_org
     connection_id = _save_google(org_id)
     set_connection_config(org_id, "google", {"folder_id": "folder-old", "folder_name": "Old"})
@@ -127,9 +128,9 @@ def test_change_folder_purges_old_corpus(client, admin_org, monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["folder_changed"] is True
-    assert body["documents_purged"] == 1
+    assert body["documents_purged"] == 0
     assert body["config"]["folder_id"] == "folder-new"
-    assert build_vector_store().list_source_documents(org_id, "google") == []
+    assert len(build_vector_store().list_source_documents(org_id, "google")) == 1
 
 
 @requires_db

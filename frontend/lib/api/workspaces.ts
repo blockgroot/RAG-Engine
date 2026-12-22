@@ -37,10 +37,10 @@ export const workspacesApi = {
     request<{ folders: DriveFolder[] }>(
       `/workspaces/${workspaceId}/connections/${connectionId}/drive-folders?q=${encodeURIComponent(q)}`
     ),
-  setWorkspaceConnectionConfig: (workspaceId: string, connectionId: string, folderUrl: string) =>
+  setWorkspaceConnectionConfig: (workspaceId: string, connectionId: string, folders: string[]) =>
     request<ConnectionConfigResponse>(
       `/workspaces/${workspaceId}/connections/${connectionId}/config`,
-      { method: "PUT", body: JSON.stringify({ folder_url: folderUrl }) }
+      { method: "PUT", body: JSON.stringify({ folder_urls: folders }) }
     ),
   listWorkspaceConnectionSlackChannels: (workspaceId: string, connectionId: string) =>
     request<{ channels: SlackChannel[] }>(

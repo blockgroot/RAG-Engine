@@ -39,10 +39,11 @@ export const adminApi = {
     request<{ folders: DriveFolder[] }>(
       `/admin/connections/${connectionId}/drive-folders?q=${encodeURIComponent(q)}`
     ),
-  setConnectionConfig: (connectionId: string, folderUrl: string) =>
+  /** Drive: the whole list of folders to sync (links or ids); one left out is dropped. */
+  setConnectionConfig: (connectionId: string, folders: string[]) =>
     request<ConnectionConfigResponse>(`/admin/connections/${connectionId}/config`, {
       method: "PUT",
-      body: JSON.stringify({ folder_url: folderUrl }),
+      body: JSON.stringify({ folder_urls: folders }),
     }),
   listConnectionSlackChannels: (connectionId: string) =>
     request<{ channels: SlackChannel[] }>(
