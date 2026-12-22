@@ -141,7 +141,7 @@ def _record(session: SessionClaims, body: dict) -> tuple[dict, object]:
 
 
 def reply_parts(token: str, dm: str, friend_slack: str, after: str,
-                question: str) -> tuple[str, list[dict]]:
+                question: str, *, org_id: str | None = None) -> tuple[str, list[dict]]:
     """The colleague's messages after the note (DM and threads, oldest first) that
     answer ``question``: their text joined, and their files. Read with the ASKER's
     token; stored only as an offer or a suggestion."""
@@ -159,7 +159,7 @@ def reply_parts(token: str, dm: str, friend_slack: str, after: str,
         and float(m.get("ts") or 0) > float(after or 0)
     ]
     messages.sort(key=lambda m: float(m.get("ts") or 0))
-    messages = reply_pick.answering(question, messages[:MAX_REPLY_MESSAGES])
+    messages = reply_pick.answering(question, messages[:MAX_REPLY_MESSAGES], org_id=org_id)
     text = "\n\n".join(t for t in (_readable(str(m.get("text") or "")).strip() for m in messages) if t)
     return text.strip()[:MAX_ANSWER_CHARS], answer_files.refs_from(messages)
 
@@ -194,7 +194,7 @@ def _read_reply(org_id: str, asker_id: str, record: dict, question: str) -> tupl
         return "", []
     try:
         return reply_parts(mine[0], record["dm"], record["to_slack"], str(record.get("after") or 0),
-                           question)
+                           question, org_id=org_id)
     except ProviderError:
         logger.warning("askfriend: could not read the colleague's reply", exc_info=True)
         return "", []
@@ -300,7 +300,7 @@ def offer_from_reply(org_id: str, conversation_id: str, asker_id: str, turn_inde
                                            and record.get("to_user_id")):
             return
         text, files = reply_parts(token, record["dm"], record["to_slack"], str(record.get("after") or 0),
-                                  question)
+                                  question, org_id=org_id)
         if text or files:   # a file alone is an answer too; nothing answering = no offer
             _create(org_id, workspace_id, conversation_id, turn_index, asker_id, record, question, text,
                     from_reply=True, files=files)
@@ -319,7 +319,8 @@ def _refresh(answer: Answer) -> None:
         record = found[2] if found else {}
         if answer.from_reply and mine and record.get("dm") and record.get("to_slack"):
             fresh_text, fresh_files = reply_parts(mine[0], record["dm"], record["to_slack"],
-                                                  str(record.get("after") or 0), answer.question)
+                                                  str(record.get("after") or 0), answer.question,
+                                                  org_id=answer.org_id)
             if fresh_text or fresh_files:
                 text, files = fresh_text, fresh_files
     except Exception:  # noqa: BLE001 - what they were shown still stands

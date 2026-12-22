@@ -101,7 +101,17 @@ def save_connection(
                 workspace_id,
             ),
         ).fetchone()
+    _forget_cached(org_id, provider)
     return str(row[0])
+
+
+def _forget_cached(org_id: str, provider: str) -> None:
+    """The company's own model row is copied to Redis (``llm/org_model.py``):
+    every write to it here drops that copy, so all servers read the new row."""
+    from ..llm.org_model import PROVIDER, forget_org_model
+
+    if provider == PROVIDER:
+        forget_org_model(org_id)
 
 
 def get_connection_token(
@@ -518,6 +528,7 @@ def set_connection_config(
             "RETURNING id",
             (Json(config), org_id, provider, workspace_id),
         ).fetchone()
+    _forget_cached(org_id, provider)
     if not row:
         raise ConfigurationError(
             f"No {provider!r} connection for this organization. Connect it first."
@@ -583,6 +594,7 @@ def delete_connection(
     if not row:
         raise ConfigurationError("No such connection for this organization.")
     provider = row[0]
+    _forget_cached(org_id, provider)
     if provider == "github":
         clear_installation_token_cache(org_id, workspace_id)
     return provider

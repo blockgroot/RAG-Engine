@@ -2,10 +2,10 @@
 
 /**
  * Admin-only: connect the organisation's own key, choose which of its models
- * the chat menu offers, and set the limits on it. Says which calls use the
- * company's key (chat answers) and which still run on ours (indexing, the
- * quality checks): implying full isolation would mislead. Laid out like
- * three plain cards: the key and its models, the limits, and one line on use.
+ * the chat menu offers, and set the limits on it. With a key, every call for
+ * the company uses it (answers, checks, document preparation), so the page
+ * briefs the admin on sizing it. Laid out like three plain cards: the key and
+ * its models, the limits, and one line on use.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -43,6 +43,94 @@ const LIMIT_GROUPS: { title: string; icon: "person" | "building"; rows: { key: k
     ],
   },
 ];
+
+/** Busy-minute questions by company size, at the high end of a question's
+ *  tokens (40,000 in, 2,000 out: the answer cap plus the checks). Estimates
+ *  from the prompt sizes, not measured; replace once usage logs give medians. */
+const SIZING = [
+  { people: "Up to 50", questions: "3", input: "120,000", output: "6,000" },
+  { people: "50–250", questions: "10", input: "400,000", output: "20,000" },
+  { people: "250–1,000", questions: "30", input: "1,200,000", output: "60,000" },
+  { people: "1,000+", questions: "30 per 1,000 people", input: "1,200,000 per 1,000 people", output: "60,000 per 1,000 people" },
+];
+
+/** Handbook has not tested every provider's models, so the choice of model is
+ *  the admin's. Said once here; shown in the briefing and above the chooser. */
+function ModelWarning() {
+  return (
+    <p className="banner banner-warn">
+      <strong>Handbook has not tested every model.</strong> Answers depend on the model you choose. A weaker model can
+      misread your documents (for example, miss an exception), give incomplete answers, or guess instead of saying it
+      doesn&rsquo;t know. Handbook still keeps access rules, sources and approvals in place, but cannot make a weak
+      model read better. Prefer a recent, general-purpose model from a provider you trust with company data.
+    </p>
+  );
+}
+
+/** What the key is used for and how large it should be, so a company's own
+ *  provider limit, not Handbook, is what decides whether answers keep flowing.
+ *  Open before a key is connected, folded away after. */
+function KeyBriefing({ open }: { open: boolean }) {
+  return (
+    <details className="cm-section cm-brief" open={open}>
+      <summary>What your key is used for, and how big it should be</summary>
+      <p className="ms-note">
+        Handbook uses this key for <strong>everything</strong>: answering questions (chat, Slack, charts and Agent mode)
+        and preparing your documents when they sync. Your documents never go through a model of ours.
+      </p>
+      <ModelWarning />
+      <p className="ms-note">
+        <strong>Document syncs use the most.</strong> The first time a document is indexed, the model writes a short note
+        on what each part is about (so search finds it) and reads figures written in sentences (for charts): roughly
+        10,000 to 15,000 tokens per document, about 13 million per 1,000 documents. Later syncs only redo changed
+        documents. Your documents are searchable straight away; this work catches up in the background.
+      </p>
+      <p className="ms-note">
+        <strong>Per-minute limits your provider account should allow</strong>, for questions at busy moments, with room
+        left over for syncs:
+      </p>
+      <table className="cm-brief-table">
+        <thead>
+          <tr>
+            <th scope="col">People using Handbook</th>
+            <th scope="col">Questions in a busy minute</th>
+            <th scope="col">Input tokens / min</th>
+            <th scope="col">Output tokens / min</th>
+          </tr>
+        </thead>
+        <tbody>
+          {SIZING.map((row) => (
+            <tr key={row.people}>
+              <th scope="row">{row.people}</th>
+              <td>{row.questions}</td>
+              <td>{row.input}</td>
+              <td>{row.output}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <ul className="ms-note cm-brief-tips">
+        <li>
+          A new provider account starts on its lowest tier, which is often below these figures. Check your tier&rsquo;s
+          limits in the provider&rsquo;s console before connecting a large folder; tiers rise with spend.
+        </li>
+        <li>
+          Your default model also prepares documents, so its price multiplies sync cost. A fast, low-cost model (a
+          &ldquo;Haiku&rdquo; or &ldquo;mini&rdquo; class) is enough as the default; people can still pick a larger one per
+          question.
+        </li>
+        <li>
+          If the key reaches its provider limit, people see &ldquo;Please wait a moment and try again&rdquo;. Nothing is
+          lost: unfinished sync work is picked up on the next sync.
+        </li>
+        <li>
+          Usage limits below are optional and count answers. If you set one per person, allow at least 40,000 tokens a
+          minute so one question fits.
+        </li>
+      </ul>
+    </details>
+  );
+}
 
 /** Every model on the key, searchable; each one on or off. "Turn on/off" acts on
  *  what the search shows, so "openai" + Turn on is one step. */
@@ -94,6 +182,7 @@ function ModelChooser({
 
   return (
     <div className="ms-chooser">
+      <ModelWarning />
       <div className="ms-chooser-bar">
         <IconInput
           icon="search"
@@ -334,6 +423,8 @@ export default function AdminModelPage() {
             </header>
           )}
 
+          <KeyBriefing open={!saved} />
+
           {(!saved || replacing || typeIds) && (
             <form onSubmit={save} className="ms-form cm-section">
               {saved && <h3 className="cm-sub">Replace the key or refresh its models</h3>}
@@ -422,8 +513,8 @@ export default function AdminModelPage() {
 
         <p className="cm-foot">
           <Icon name="check" size={15} /> Chat answers on the company&rsquo;s models use this key, billed by{" "}
-          {activePreset?.label ?? "your provider"}. Indexing and checks always run on Handbook&rsquo;s model, and members can
-          switch to it if the key stops working.
+          {activePreset?.label ?? "your provider"}. So do the checks around each answer and the preparation of your documents
+          when they sync. Members can switch to Handbook&rsquo;s model if the key stops working.
         </p>
       </main>
     </AppShell>

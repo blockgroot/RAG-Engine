@@ -158,7 +158,8 @@ def _ingest(text: str, guard, llm) -> _Store:
     ingest_source(
         _Adapter(text), "org", provider="notion", embedder=KeywordEmbedder(), store=store,
         llm=llm, guard=guard,
-        contextual=SimpleNamespace(enabled=True, defer=False, max_chunks=50, concurrency=1,
+        contextual=SimpleNamespace(enabled=True, defer=False, max_chunks=50, min_chunks=1,
+                                   concurrency=1, batch_size=16,
                                    hypothetical_questions=False),
         keywords=SimpleNamespace(enabled=False),
     )

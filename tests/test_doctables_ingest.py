@@ -64,7 +64,7 @@ def org(org_cleanup):
 def llm(monkeypatch):
     fake = FakeLLM()
     monkeypatch.delenv("DOCTABLES_TEXT_ENABLED", raising=False)  # on by default
-    monkeypatch.setattr("app.llm.factory.build_aux_llm_provider", lambda *a, **k: fake)
+    monkeypatch.setattr("app.llm.factory.build_background_llm_provider", lambda *a, **k: fake)
     monkeypatch.setattr("app.llm.pacing.wait_for_background_slot", lambda *a, **k: True)
     return fake
 

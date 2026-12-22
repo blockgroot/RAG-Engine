@@ -427,7 +427,6 @@ def chat_edge(monkeypatch):
     monkeypatch.setattr(chat_stream, "_agent_graph", lambda: _Graph())
     monkeypatch.setattr(chat_stream, "viewer_for", lambda s: Viewer(email="a@x.io"))
     monkeypatch.setattr(chat_stream, "record_gap", lambda **k: seen["gaps"].append(k))
-    monkeypatch.setattr(chat_stream, "_stream_word_delay_seconds", lambda: 0)
     monkeypatch.setattr(chat_stream, "choose_agent",
                         lambda *a, **k: routing.RoutingDecision("notion", "best-match"))
     monkeypatch.setattr(chat_stream, "_drop_refusal_turn",

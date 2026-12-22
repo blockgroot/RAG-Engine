@@ -541,7 +541,6 @@ def test_a_live_withheld_refusal_is_not_a_documentation_gap(monkeypatch):
     monkeypatch.setattr(chat_stream, "_start_graph_plan", lambda *a, **k: None)
     monkeypatch.setattr(chat_stream, "viewer_for", lambda s: None)
     monkeypatch.setattr(chat_stream, "record_gap", lambda **k: gaps.append(k))
-    monkeypatch.setattr(chat_stream, "_stream_word_delay_seconds", lambda: 0)
     monkeypatch.setattr(chat_stream, "choose_agent",
                         lambda *a, **k: routing.RoutingDecision("linear", "graph-named"))
     session = SimpleNamespace(user_id="user-1", role="member")

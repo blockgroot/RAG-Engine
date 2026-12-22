@@ -121,6 +121,21 @@ def test_mode_c_refusal_is_never_audited():
     assert llm.audit_calls == 0
 
 
+def test_untagged_answer_is_still_audited():
+    """A model that drops the MODE tag must not skip the audit."""
+    llm = RecordingLLM(
+        answer="Employees get 25 days of paid annual leave.",
+        audit_verdict="VERDICT: UNGROUNDED\nREASON: not stated",
+    )
+    pipe = _pipeline(llm, audit_enabled=True)
+
+    result = pipe.answer("How many leave days do I get?", org_id=ORG)
+
+    assert llm.audit_calls == 1
+    assert result.answered is False
+    assert result.audit_downgraded is True
+
+
 def test_parse_audit_verdict_grounded():
     v = parse_audit_verdict("VERDICT: GROUNDED\nREASON: (none)")
     assert v.grounded is True

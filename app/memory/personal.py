@@ -259,6 +259,17 @@ def worth_reading(question: str) -> bool:
     return bool(_SELF_TALK.search(question or ""))
 
 
+#: What counts as a fact, shared by the extraction prompt and Ask's question
+#: check (``resolve._route_prompt``), so the two can never drift.
+FACT_RULES = (
+    "Write each fact in the third person, under 15 words (e.g. 'Works in the "
+    "Bangalore office'). A question is not a fact: never record what they asked "
+    "about. Skip anything already in KNOWN FACTS, anything about "
+    "other people, anything temporary, and anything sensitive (health, pay, "
+    "family, credentials, beliefs, identity). "
+)
+
+
 def build_extract_prompt(question: str, known: tuple[str, ...]) -> str:
     known_block = "\n".join(f"- {k}" for k in known) or "(none)"
     return (
@@ -269,12 +280,7 @@ def build_extract_prompt(question: str, known: tuple[str, ...]) -> str:
         "the employee STATES about THEMSELVES, one per line, as:\n"
         "preference: <how they like answers>\n"
         "context: <their team, role, office, location, projects>\n"
-        "Write each fact in the third person, under 15 words (e.g. 'Works in the "
-        "Bangalore office'). A question is not a fact: never record what they asked "
-        "about. Skip anything already in KNOWN FACTS, anything about "
-        "other people, anything temporary, and anything sensitive (health, pay, "
-        "family, credentials, beliefs, identity). If there is nothing, reply "
-        "exactly: NONE\n\n"
+        + FACT_RULES + "If there is nothing, reply exactly: NONE\n\n"
         f"KNOWN FACTS:\n{known_block}\n\n"
         f"{UNTRUSTED_POLICY}\n"
         "MESSAGE:\n"
@@ -320,17 +326,36 @@ def remember_from_question(question: str, *, org_id: str, user_id: str,
     if not worth_reading(question) or not conversation_id:
         return []
     try:
-        from ..llm.factory import build_aux_llm_provider
+        from ..llm.factory import build_background_llm_provider
         from ..llm.metering import log_llm_call
         from ..llm.stages import STAGE_MEMORY_EXTRACT
 
-        llm = llm or build_aux_llm_provider()
-        raw = llm.generate(build_extract_prompt(question, known), max_tokens=120)
+        from ..llm import aux_budget
+
+        aux_budget.require(org_id)
+        llm = llm or build_background_llm_provider()
+        from ..llm.background import for_company
+
+        with for_company(org_id):  # the company's own key, when it has one
+            raw = llm.generate(build_extract_prompt(question, known), max_tokens=120)
         log_llm_call(STAGE_MEMORY_EXTRACT, llm, org_id=org_id, conversation_id=conversation_id)
-        facts = parse_facts(raw, known)
-        if not facts:
-            return []
-        return save_facts(org_id, user_id, conversation_id, facts)
+        return remember_checked(raw, org_id=org_id, user_id=user_id,
+                                conversation_id=conversation_id, known=known)
     except Exception:  # noqa: BLE001 - a fact not remembered, never a failed answer
         logger.warning("personal memory extraction failed", exc_info=True)
+        return []
+
+
+def remember_checked(raw: str, *, org_id: str, user_id: str, conversation_id: str | None,
+                     known: tuple[str, ...]) -> list[Fact]:
+    """Save the facts in ``raw`` (one ``kind: text`` per line), through the same
+    checks as an extraction's reply. Ask's question check writes them when it
+    read the question anyway. Never raises."""
+    if not conversation_id:
+        return []
+    try:
+        facts = parse_facts(raw, known)
+        return save_facts(org_id, user_id, conversation_id, facts) if facts else []
+    except Exception:  # noqa: BLE001 - a fact not remembered, never a failed answer
+        logger.warning("personal memory: could not save checked facts", exc_info=True)
         return []

@@ -720,6 +720,83 @@ class PgVectorStore(VectorStore):
             ).fetchone()
         return str(row[0])
 
+    def chunk_contexts(
+        self, org_id: str, *, provider: str, external_id: str, workspace_id: str | None = None
+    ) -> dict[str, str]:
+        with get_connection(self._settings, org_id=org_id) as conn:
+            rows = conn.execute(
+                """
+                SELECT c.chunk_hash, c.prefix
+                FROM chunk_contexts c
+                JOIN documents d ON d.id = c.document_id AND d.org_id = c.org_id
+                WHERE c.org_id = %s::uuid
+                  AND d.source_provider = %s
+                  AND d.workspace_id IS NOT DISTINCT FROM %s::uuid
+                  AND d.source_external_id = %s
+                """,
+                (org_id, provider, workspace_id, external_id),
+            ).fetchall()
+        return {h: p for h, p in rows}
+
+    def stored_injection_scores(
+        self, org_id: str, *, provider: str, external_id: str,
+        workspace_id: str | None = None, model: str,
+    ) -> dict[str, float]:
+        with get_connection(self._settings, org_id=org_id) as conn:
+            rows = conn.execute(
+                """
+                SELECT c.content, c.injection_score
+                FROM chunks c
+                JOIN documents d ON d.id = c.document_id AND d.org_id = c.org_id
+                WHERE c.org_id = %s::uuid
+                  AND d.source_provider = %s
+                  AND d.workspace_id IS NOT DISTINCT FROM %s::uuid
+                  AND d.source_external_id = %s
+                  AND c.injection_model = %s
+                  AND c.injection_score IS NOT NULL
+                """,
+                (org_id, provider, workspace_id, external_id, model),
+            ).fetchall()
+        return {content: float(score) for content, score in rows}
+
+    def save_chunk_contexts(
+        self, org_id: str, document_id: str, prefixes: dict[str, str], *, pending: bool = False
+    ) -> None:
+        with get_connection(self._settings, org_id=org_id) as conn:
+            conn.execute(
+                "UPDATE documents SET context_pending = %s WHERE org_id = %s::uuid AND id = %s",
+                (pending, org_id, document_id),
+            )
+            conn.execute(
+                "DELETE FROM chunk_contexts WHERE org_id = %s::uuid AND document_id = %s",
+                (org_id, document_id),
+            )
+            if prefixes:
+                conn.cursor().executemany(
+                    "INSERT INTO chunk_contexts (org_id, document_id, chunk_hash, prefix) "
+                    "VALUES (%s::uuid, %s, %s, %s) ON CONFLICT DO NOTHING",
+                    [(org_id, document_id, h, p) for h, p in prefixes.items()],
+                )
+
+    def context_pending_ids(
+        self, org_id: str, *, provider: str, workspace_id: str | None = None, limit: int = 100
+    ) -> list[str]:
+        # ponytail: a pending page the source no longer lets us fetch keeps its
+        # slot until sync deletes it; add an attempt count if that ever crowds out the rest.
+        with get_connection(self._settings, org_id=org_id) as conn:
+            rows = conn.execute(
+                """
+                SELECT source_external_id FROM documents
+                WHERE org_id = %s::uuid AND source_provider = %s
+                  AND workspace_id IS NOT DISTINCT FROM %s::uuid
+                  AND context_pending AND source_external_id IS NOT NULL
+                ORDER BY created_at
+                LIMIT %s
+                """,
+                (org_id, provider, workspace_id, limit),
+            ).fetchall()
+        return [r[0] for r in rows]
+
     def replace_source_document_chunks(
         self,
         org_id: str,

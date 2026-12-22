@@ -154,3 +154,12 @@
 }
 .answer-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; font-size: 0.84rem; }
 .answer-files summary { cursor: pointer; }
+
+/* Admin › Model: what the key is used for and how big it should be. */
+.cm-brief { display: grid; gap: 0.6rem; }
+.cm-brief summary { cursor: pointer; font-size: 0.9rem; font-weight: 650; color: var(--ink); }
+.cm-brief .ms-note { max-width: 44rem; }
+.cm-brief-table { border-collapse: collapse; font-size: 0.78rem; max-width: 44rem; }
+.cm-brief-table th, .cm-brief-table td { padding: 0.35rem 0.75rem 0.35rem 0; text-align: left; border-bottom: 1px solid var(--border); color: var(--ink-muted); font-weight: 400; }
+.cm-brief-table thead th, .cm-brief-table tbody th { color: var(--ink); font-weight: 600; }
+.cm-brief-tips { padding-left: 1.1rem; display: grid; gap: 0.3rem; }

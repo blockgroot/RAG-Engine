@@ -184,7 +184,13 @@ GitHub; employees get answers from *their* data.
   holding only what Handbook is and the scope's tool names (never content; links stripped),
   labelled "Handbook", no gap, no Ask a friend. A fact of any kind, or any doubt, keeps the
   refusal. No word list and no canned text.
-- Audit and moderation judge the answer with the markers removed.
+- An answer with no `MODE:` tag is audited like Mode A/B (only C skips). A figure in an
+  answer that no passage or the question holds (`security/numbers.py`, digits only, no
+  model call) is logged (`answer.unbacked_figures`, a count, never the text); with
+  `RAG_AUDIT_CHECK_FIGURES` (off until measured) it is also audited with the audit off.
+- Audit and moderation judge the answer with the markers removed. The audit sees
+  every passage of a cited document and every uncitable block, plus the rest up to
+  `AUDIT_EXTRA_CHARS` (`pipeline.audit_contexts`), never a cut cited passage.
 - A link in an answer survives only if it appeared verbatim in the text the model
   was shown (`security/links.py`).
 
@@ -210,17 +216,21 @@ traffic is not indexed. Query-norm max edit distance is 1, and the normalized
 string is never the web-search query.
 The follow-up rewrite names what a reference points to, never a figure or claim from an
 earlier answer (it may be wrong, and the rewrite is the trusted QUESTION): a figure the asker
-never typed is rewritten from their questions only, else the question is used as typed
-(`pipeline._rewrite_question`), and it adds no detail the asker did not ask about ("in Keka"
+never typed means the question is used as typed, never a second call
+(`pipeline._rewrite_question`; earlier answers are clipped to `REWRITE_ANSWER_CHARS`), and it adds no detail the asker did not ask about ("in Keka"
 narrowed "who approves it?" to the section that does not name the approvers). A question
 naming its own subject is a new topic, unchanged.
 
 **Model.** The grounded prompt's `MODE:` tag must be at the start of the reply or
 the audit never runs. Do not move CONTEXT or QUESTION earlier in that prompt.
-`LLM_AUX_BASE_URL` and `LLM_AUX_API_KEY` are both or neither. Interactive calls
+Background work has no endpoint of its own: the main endpoint and key, with
+`LLM_BACKGROUND_MODEL` (Claude Haiku in production), or the company's own key when it has one. Interactive calls
 are never throttled; background work keeps `LLM_RESERVE_RPM` free. A 429 is the
 quota, not a blip. Do not name the routing wrapper in `build_aux_llm_provider`'s
 docstring; a test reads that source.
+With `LLM_STRUCTURED_REPLIES` (off until measured) the chart spec is asked through one
+forced tool (`llm/structured.generate_json`), so the JSON comes back whole; a model without tools falls back to text once per process,
+and a 429 or timeout is raised, never re-asked as text.
 The SDK's own retries stay off (`max_retries=0`; the embedder keeps one): they waited out
 429s on a shared thread. Every request is paced inside the provider (`_pace`), not by callers.
 Reasoning stays OFF on every call, or the lowest effort a model accepts when it
@@ -393,7 +403,7 @@ visibility predicate, re-checked at run time, and never offered without a viewer
 Document tables are filled by dataset adapters (`doctables/base.py`); each
 adapter replaces only its own `origin`. Every adapter runs INLINE at ingest
 (`ingestion.pipeline._store_tables`); there is no figures queue or tick. The text
-adapter built with no model uses the aux model after `wait_for_background_slot`;
+adapter built with no model uses the background model after `wait_for_background_slot`;
 one built with a model is interactive (Chart mode, uploads). The reader lists FACTS (measure, unit,
 period, items, value, quote) over the WHOLE page, section by section; code builds
 one table per measure, unit, breakdown and period grain (`facts_to_tables`), never
@@ -508,7 +518,14 @@ means it ran and was empty. There is no `space` dimension. A protected metric
 (`min_group_count`, `owners_only`, `series_by`) admits no split/filter/measure.
 
 **Runtime.** Import heavy libraries inside functions. Chunking uses the heuristic
-counter, not the BGE tokenizer. `CHUNK_MAX_CHARS=4000`. The browser calls this
+counter, not the BGE tokenizer. `CHUNK_MAX_CHARS=4000`. Contextualizing sends
+`INGEST_CONTEXTUAL_BATCH_SIZE` chunks per call and reuses a chunk's stored prefix
+(`chunk_contexts`, by `contextualize.chunk_key`); ingest reads them BEFORE the upsert,
+which replaces the document row, and carries the matching ones over. A document of fewer than
+`INGEST_CONTEXTUAL_MIN_CHUNKS` chunks is not contextualized. Deferred enrich is handed only the documents ingest left missing a context
+(`IngestResult.context_external_ids`, plus `context_pending`) and re-embeds only when it gained a
+prefix ingest did not already embed with. A re-synced chunk keeps its injection score when its stored row is exactly what it
+builds and the same guard model scored it (`pipeline._reused_scores`); only changed chunks go to the guard. The browser calls this
 origin at `/api`; Next rewrites to FastAPI. Do not point `NEXT_PUBLIC_API_BASE_URL`
 at Render. Supabase uses the
 session pooler (5432).
@@ -607,7 +624,9 @@ space's topics its OWNER only (a non-member gets 403). Embeddings only pick
 candidate topics (paraphrases and different subjects overlap in cosine); the
 background model names the same one or none, and code keeps only a number it
 offered, else a new topic. Grouping runs in the background when they open the
-bell or the page, never on the answer path. Counts are distinct
+bell or the page, never on the answer path: ONE call per scope for all its new questions, each
+offered only its own close topics and earlier new questions (`topics._group_scope`), counted in
+the company's `AUX_DAILY_CALLS`. Counts are distinct
 people, never names. Chart refusals and figure failures are ours, never shown.
 
 **Durability.** A Slack question is a `pending` receipt (its text kept only until answered)
@@ -625,8 +644,12 @@ MCP host are not limited. Chat answers being written at once are places
 (`take_place`, leased so a dead server's free themselves): a person's own cap is
 refused at once, the shared cap waits. Every refusal is logged with the limit's
 name, never the question or an IP. A limiter fault lets the request through.
-Redis (Valkey, `maxmemory-policy volatile-lru`) holds rate limits only, and every key
-we write has a TTL.
+Redis (Valkey, `maxmemory-policy volatile-lru`) holds rate limits and each company's own
+model row with its key still ENCRYPTED (`llm/org_model._row`, `llmkey:<org>`,
+`ORG_KEY_CACHE_SECONDS`), never a plain key; every key we write has a TTL. The database stays
+the source of truth: every write to that row clears the copy (`credentials._forget_cached`),
+a Redis fault reads the database (and pauses Redis 30 s), and `OrgModel.version` hashes the
+ciphertext, since the upsert keeps `created_at`.
 AI usage is limited in two layers (`security/ai_spend.py`), as Anthropic, LiteLLM and
 Kong do: TOKENS a minute per model (`AI_TOKEN_LIMITS`: input and output apart, person and
 company, each model its own buckets keyed by its listed id) and DOLLARS a day, one wallet
@@ -641,10 +664,21 @@ read only) shows the tightest DAILY budget as a share left, never dollars.
 The picker offers Claude Haiku 5.5 only (`catalog.CLAUDE_MODELS`), shown as the default even
 with nothing else to pick; every model a person can pick must be priced
 (`test_production_offers_claude_haiku_only`).
-Background work runs on the Gemini AUX model, never pickable and never charged.
+Background work runs on the main endpoint with `LLM_BACKGROUND_MODEL` (Claude Haiku), never pickable
+and never charged to the asker (`billing="background"`, `ai_spend.BACKGROUND`). A company with its OWN
+key (Admin > Model) has its background work done on its admin's default model and key
+(`llm/background.py`): the company is named where the work is done (`for_company(org_id)`), never
+guessed, since the provider is shared by every company; still `billing="background"`. On its own
+key Handbook restricts NOTHING: no `AUX_DAILY_CALLS` cap, no wait for our key's minute window and not
+counted in it (`org_model.has_own_model`, `OpenAICompatProvider(paced=False)`); only its admin's
+limits apply. Our cap and pacing protect our key only (the pilot; the release ships no model of ours). A company gets
+`AUX_DAILY_CALLS` (500) background calls a rolling day (`llm/aux_budget.py`, a limiter
+bucket). Past it, ingest leaves the work for a later sync (`documents.context_pending`,
+taken up by the next enrich, `PENDING_PER_SYNC`; figures stay unchecked, a page is read
+whole or not at all) and a question skips its extra steps. The audit is counted, never skipped.
 An answer on the company's OWN key (Admin > Model) is never checked against or charged to our budgets: only the token limits its admin sets (`org_ai_limits`, `ai_spend.admin_buckets`; 0 = none), decided by `ai_spend.billing_of` for the check and the client's `billing` for the charge (the save-time test too). The company's key LISTS every chat model on the key's OWN list (`org_model.list_provider_models`: one request, no tokens, also proves the key; saving again with a blank key refreshes it; a provider with no list gets one short test per typed id), and the admin turns on which are offered (`offered`; `org_model._models_of` is the one filter the menu, `offers()` and routing read, so an off model is usable in no mode). The menu holds at most `org_model.MAX_OFFERED` (20) company models: a save of more is refused and `_models_of` reads no more, so "Turn on all" on a 400-model key never fills the menu. A list of at most `ALL_ON_UP_TO` starts all on, a longer one all off; a refresh on the same provider keeps the choice and a new model starts off. The chat menu is Handbook's section, then Company's, one line per model, searching past 8. No model is test-answered per mode: a 400 naming tools or the model says "pick another model" when it is used.
 
-**Also hold.** The answer prompt sees the last `MEMORY_ANSWER_TURNS` (2) turns, after CONTEXT, fenced, never evidence, old markers removed; an earlier ANSWER is shown only while every document it cited is readable, in scope and unchanged, else the question alone (`pipeline._shown_turns`). Reusing the last turn (its passages, or its answer reshaped for "shorter" / "as a table", `rag/reshape.py`) re-checks first that every source is still the asker's to read, in scope, and not re-synced since; any doubt searches fresh. A reshape adds no fact, link or citation the old answer lacked. GitHub embeds nothing. A live read runs after the gate, at most two
+**Also hold.** The answer prompt sees the last `MEMORY_ANSWER_TURNS` (2) turns, after CONTEXT, fenced, never evidence, old markers removed; an earlier ANSWER is shown only while every document it cited is readable, in scope and unchanged, else the question alone (`pipeline._shown_turns`). The running summary (read only by the follow-up rewrite) folds `memory.base.FOLD_EVERY` (3) turns per background call; turns waiting for it are returned verbatim by `get_context`, never dropped. In a space, Ask's question check also answers "about the whole collection?" (`scope_intent.OVERVIEW_RULE`, only there, so the check is unchanged elsewhere); the pipeline reuses that verdict only for the same text in the same request (`scope_intent_for`, opened by the web chat and Slack), else asks its own check as before. The same check (`rag/check_memo.py`) also writes the follow-up rewrite (web chat, from the conversation the rewrite would read, `prompts.rewrite_rules` word for word, held to the rewrite's bar and figure guard), the split into sub-questions (only a question that looks compound as typed, `decompose.looks_compound`) and the asker's new personal facts (`personal.FACT_RULES`, saved through `parse_facts`), each asked only when that request would use it and reused only for exactly the text it was written for; anything missing or unusable is asked by its own call as before. Reusing the last turn (its passages, or its answer reshaped for "shorter" / "as a table", `rag/reshape.py`) re-checks first that every source is still the asker's to read, in scope, and not re-synced since; any doubt searches fresh. A reshape adds no fact, link or citation the old answer lacked. GitHub embeds nothing. A live read runs after the gate, at most two
 items, and withholds the indexed copy only on not-found or permission. The "live" chip is shown only for a
 live read the answer cites (`api/chat_stream.py::_shown_live`). Personal
 memory is written only from the asker's own question, is never evidence, and is

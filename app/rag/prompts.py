@@ -274,7 +274,10 @@ def build_grounded_prompt(
         "After each sentence that states a fact from CONTEXT, add the number of "
         "the CONTEXT block it came from, e.g. [2] (or [2][4] for two). Use only "
         "numbers shown in CONTEXT. Do NOT add a contact / escalate "
-        "recommendation in this mode. No personal-sympathy preamble.\n"
+        "recommendation in this mode. Only when the QUESTION says the asker "
+        "themselves is having a hard time (stress, grief, illness), open with ONE "
+        "short, sincere sentence acknowledging it, with no fact or advice in it; "
+        "otherwise no sympathy preamble.\n"
         "   B. Related but Not Explicit — CONTEXT is on a related topic but does "
         "NOT explicitly answer the QUESTION. State what CONTEXT actually "
         f"supports as a natural {noun} fact without claiming it fully answers. "
@@ -435,36 +438,40 @@ def build_decompose_prompt(question: str) -> str:
     )
 
 
-def build_rewrite_prompt(
-    question: str, summary: str | None, recent: list[tuple[str, str]],
-    asker_context: tuple[str, ...] = (),
-) -> str:
-    """Build the conversation rewrite prompt. ``asker_context`` (team, office,
-    role) narrows the SEARCH, not only the wording."""
+#: How much of each earlier answer the rewrite sees. It only resolves what
+#: "that" or "the second one" points to; the head of an answer names its
+#: subject and first items, and the full answers were most of its tokens.
+REWRITE_ANSWER_CHARS = 1200
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit].rstrip() + " …"
+
+
+def rewrite_conversation_block(summary: str | None, recent: list[tuple[str, str]]) -> str:
+    """The conversation a rewrite reads, fenced: earlier answers repeat document
+    text, and the rewrite becomes the trusted QUESTION of the grounded prompt."""
     lines: list[str] = []
     if summary:
         lines.append(f"Summary of earlier conversation:\n{summary}")
     if recent:
-        history = "\n".join(f"User: {q}\nAssistant: {a}" for q, a in recent)
+        history = "\n".join(
+            f"User: {q}\nAssistant: {_clip(a, REWRITE_ANSWER_CHARS)}" for q, a in recent
+        )
         lines.append(f"Recent turns:\n{history}")
-    # Earlier answers repeat document text, and this output becomes the trusted
-    # QUESTION of the grounded prompt, so the whole history is fenced. Only the
-    # latest question stays outside.
-    context_block = (
+    if not lines:
+        return "(no prior context)"
+    return (
         "<<<UNTRUSTED_CONVERSATION_CONTENT>>>\n"
         f"{scrub_untrusted_text(chr(10).join(lines)) or '(no prior context)'}\n"
         "<<<END_UNTRUSTED_CONVERSATION_CONTENT>>>"
-        if lines
-        else "(no prior context)"
     )
 
+
+def rewrite_rules(asker: bool) -> str:
+    """The rewrite's rules, shared by its own prompt and Ask's question check
+    (``resolve._route_prompt``), so the two can never drift."""
     return (
-        "You rewrite a user's latest question into a single STANDALONE question "
-        "that can be understood on its own, resolving pronouns and references "
-        "('that', 'it', 'they', 'what about X') using the conversation context.\n\n"
-        "Rules:\n"
-        "- Output ONLY the rewritten question: ONE line, ending with '?'.\n"
-        "- Do NOT answer it, explain it, or add any other text.\n"
         "- If the latest question is already standalone, return it unchanged.\n"
         "- A question that names its own subject starts a new topic: return it "
         "unchanged. Never attach the earlier subject to it (after a question "
@@ -481,12 +488,29 @@ def build_rewrite_prompt(
         "approves it?' -> 'Who approves work from home requests?', not 'Who "
         "approves work from home requests in the HR tool?').\n"
         "- Preserve the user's intent; do not add facts not implied by context"
-        + (" or by ABOUT THE ASKER" if asker_context else "") + ".\n\n"
+        + (" or by ABOUT THE ASKER" if asker else "") + ".\n"
+    )
+
+
+def build_rewrite_prompt(
+    question: str, summary: str | None, recent: list[tuple[str, str]],
+    asker_context: tuple[str, ...] = (),
+) -> str:
+    """Build the conversation rewrite prompt. ``asker_context`` (team, office,
+    role) narrows the SEARCH, not only the wording."""
+    return (
+        "You rewrite a user's latest question into a single STANDALONE question "
+        "that can be understood on its own, resolving pronouns and references "
+        "('that', 'it', 'they', 'what about X') using the conversation context.\n\n"
+        "Rules:\n"
+        "- Output ONLY the rewritten question: ONE line, ending with '?'.\n"
+        "- Do NOT answer it, explain it, or add any other text.\n"
+        + rewrite_rules(bool(asker_context)) + "\n"
         "If the latest message is a follow-up, resolve references into a "
         "full standalone question; if it is already standalone, return it "
         "unchanged.\n\n"
         f"{UNTRUSTED_POLICY}\n"
-        f"CONVERSATION CONTEXT:\n{context_block}\n\n"
+        f"CONVERSATION CONTEXT:\n{rewrite_conversation_block(summary, recent)}\n\n"
         f"{UNTRUSTED_REMINDER}\n\n"
         f"{_rewrite_asker_block(asker_context)}"
         f"LATEST QUESTION: {question}\n\n"

@@ -462,7 +462,7 @@ def test_a_page_someone_is_waiting_on_is_read_with_plain_numbers():
 def test_ingest_waits_for_a_background_slot(monkeypatch):
     """No model handed in = ingest: the paced background model, never the
     quota a person is waiting on."""
-    monkeypatch.setattr("app.llm.pacing.wait_for_background_slot", lambda: False)
+    monkeypatch.setattr("app.llm.pacing.wait_for_background_slot", lambda *a, **k: False)
     with pytest.raises(ProviderError):
         TextAdapter().extract(_doc())
 

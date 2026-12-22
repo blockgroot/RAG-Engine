@@ -17,6 +17,13 @@ class LLMProviderError(ProviderError):
     """Raised when a chat/completion call fails."""
 
 
+class AuxBudgetExhausted(LLMProviderError):
+    """A company's daily background-model calls are spent (``llm.aux_budget``).
+
+    Raised before any request is sent; the work it stops waits for a later sync.
+    """
+
+
 class LLMRateLimitError(LLMProviderError):
     """The LLM endpoint refused for quota (429).
 

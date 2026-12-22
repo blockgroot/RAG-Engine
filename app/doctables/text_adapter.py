@@ -560,21 +560,26 @@ class TextAdapter(DatasetAdapter):
         figures = [v for v, _s, _e in _num_spans(prose) if not _is_year(v)]
         return len(figures) >= (MIN_CHART_NUMBERS if self._interactive else MIN_FIGURES)
 
-    def _model(self):
+    def _model(self, org_id: str | None = None):
         if self._llm is not None:
             return self._llm
-        from ..llm.factory import build_aux_llm_provider
+        from ..llm.factory import build_background_llm_provider
         from ..llm.pacing import wait_for_background_slot
 
-        if not wait_for_background_slot():
+        if not wait_for_background_slot(org_id=org_id):
             raise ProviderError("text adapter: no background model slot came free")
-        return build_aux_llm_provider()
+        return build_background_llm_provider()
 
     def extract(self, doc: DocumentText) -> list[extract.Table]:
         prose = _prose(doc.content)
         sections = _sections(prose, self._max_chars)
         unread = len(sections) - MAX_SECTIONS
-        llm = self._model()
+        if self._llm is None:
+            from ..llm import aux_budget
+
+            # The whole page or none of it: a half-read page would look complete.
+            aux_budget.require(doc.org_id, min(len(sections), MAX_SECTIONS) or 1)
+        llm = self._model(doc.org_id)
         facts: list[dict] = []
         self._partial = False
         for index, section in enumerate(sections[:MAX_SECTIONS]):
@@ -582,7 +587,7 @@ class TextAdapter(DatasetAdapter):
                 from ..llm.pacing import wait_for_background_slot
 
                 # Ingest: every call waits its turn, so chat keeps its reserve.
-                if not wait_for_background_slot():
+                if not wait_for_background_slot(org_id=doc.org_id):
                     raise ProviderError("text adapter: no background model slot came free")
             facts.extend(self._read(llm, doc, section))
         notes = []
@@ -598,7 +603,10 @@ class TextAdapter(DatasetAdapter):
 
     def _read(self, llm, doc: DocumentText, section: str) -> list[dict]:
         try:
-            reply = llm.generate(build_prompt(doc.title, section), max_tokens=MAX_TOKENS)
+            from ..llm.background import for_company
+
+            with for_company(doc.org_id):  # the company's own key, when it has one
+                reply = llm.generate(build_prompt(doc.title, section), max_tokens=MAX_TOKENS)
         except Exception as exc:  # noqa: BLE001 - our type, the caller decides
             raise ProviderError("text adapter: model call failed", cause=exc) from exc
         if getattr(llm, "last_truncated", False):

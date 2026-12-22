@@ -104,7 +104,7 @@ We do not keep copies of your `.env` or your keys. If your security policy says 
 | --- | --- | --- |
 | `AUTH_JWT_SECRET` | Set a new value: `openssl rand -hex 32` | Everyone is signed out and signs in again. Nothing else changes. |
 | Connector app secrets (`SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`, `NOTION_CLIENT_SECRET`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET`) | Regenerate each in the tool's app settings and put the new value in `.env` | Connected tools keep working |
-| `LLM_API_KEY`, `LLM_AUX_API_KEY`, `CLAUDE_API_KEY`, `EMBEDDING_API_KEY`, `EMAIL_SENDGRID_API_KEY`, `EMAIL_RESEND_API_KEY`, `CLOUDINARY_API_SECRET` (those you set) | Create a new key with the provider, put it in `.env`, then delete the old key there | Nothing, once the new key is in place |
+| `LLM_API_KEY`, `CLAUDE_API_KEY`, `EMBEDDING_API_KEY`, `EMAIL_SENDGRID_API_KEY`, `EMAIL_RESEND_API_KEY`, `CLOUDINARY_API_SECRET` (those you set) | Create a new key with the provider, put it in `.env`, then delete the old key there | Nothing, once the new key is in place |
 | `EMAIL_SMTP_PASSWORD` | Change it on your mail server and in `.env` | Nothing |
 | A company model's key (**Model** in the sidebar) | Create a new key with the provider, save it on the **Model** page, then delete the old one there | Nothing |
 | `UPDATER_TOKEN` | Set a new value: `openssl rand -hex 32` | Nothing |

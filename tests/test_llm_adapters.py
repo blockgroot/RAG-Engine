@@ -17,13 +17,13 @@ import pytest
 from app.config.settings import LLMSettings
 from app.core.exceptions import ConfigurationError
 from app.llm import adapters
-from app.llm.factory import aux_endpoint, build_aux_llm_provider, build_llm_provider, main_endpoint
+from app.llm.factory import background_endpoint, build_background_llm_provider, build_llm_provider, main_endpoint
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 
 def _settings(**kw) -> LLMSettings:
-    base = dict(model="m", aux_model=None, api_key="k", base_url=None)
+    base = dict(model="m", api_key="k", base_url=None)
     base.update(kw)
     return LLMSettings(**base)
 
@@ -87,25 +87,18 @@ def test_every_preset_is_an_adapter_with_a_fixed_url():
         assert adapters.get_adapter(preset.id).base_url == preset.base_url
 
 
-# -- aux ----------------------------------------------------------------------------
+# -- background ----------------------------------------------------------------------
 
 
-def test_aux_shares_the_main_adapter_by_default():
-    ep = aux_endpoint(_settings(adapter="groq", aux_model="small"))
+def test_background_is_the_main_endpoint_and_key():
+    ep = background_endpoint(_settings(adapter="groq", background_model="small"))
     assert (ep.base_url, ep.model, ep.api_key) == ("https://api.groq.com/openai/v1", "small", "k")
+    assert background_endpoint(_settings(adapter="groq")).model == "m"
 
 
-def test_aux_adapter_plus_key_is_its_own_endpoint():
-    s = _settings(adapter="google", aux_adapter="groq", aux_api_key="aux-key")
-    assert s.aux_has_own_endpoint
-    llm = build_aux_llm_provider(s)
-    assert (llm.base_url, llm.api_key) == ("https://api.groq.com/openai/v1", "aux-key")
-
-
-def test_aux_adapter_without_its_key_is_not_configured():
-    s = _settings(adapter="google", aux_adapter="groq")
-    assert not s.aux_has_own_endpoint
-    assert aux_endpoint(s).base_url == GEMINI_URL
+def test_background_calls_are_never_charged_to_the_asker():
+    llm = build_background_llm_provider(_settings(adapter="google"))
+    assert llm.billing == "background"
 
 
 # -- settings -----------------------------------------------------------------------
@@ -182,12 +175,12 @@ def test_boot_check_never_blocks_on_an_unreachable_provider(boot):
     assert problems == []
 
 
-def test_boot_check_verifies_a_separate_aux_model(boot):
+def test_boot_check_verifies_a_separate_background_model(boot):
     problems = boot.check(
-        _settings(adapter="google", model="gemini-3.5-flash", aux_model="tiny"),
+        _settings(adapter="google", model="gemini-3.5-flash", background_model="tiny"),
         client_for=lambda ep: _Models(["models/gemini-3.5-flash"]),
     )
-    assert problems == ["LLM_AUX: " + adapters.verify_model(
+    assert problems == ["LLM_BACKGROUND: " + adapters.verify_model(
         adapters.Endpoint("google", GEMINI_URL, "tiny", "k"),
         client=_Models(["models/gemini-3.5-flash"]),
     ).detail]
