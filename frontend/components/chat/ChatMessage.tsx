@@ -99,7 +99,7 @@ export function ChatMessageView({
         <AnswerProgress steps={message.steps} />
       ) : (
         <>
-          <AnswerText text={message.text} cited={message.streaming ? undefined : message.done?.cited ?? message.cited} />
+          <AnswerText text={withoutButtonLines(message.text, onChoose ? message.done?.choices : undefined)} cited={message.streaming ? undefined : message.done?.cited ?? message.cited} />
           {points && points.length > 0 && chart && (
             <div className="chat-chart">
               <Chart
@@ -198,3 +198,12 @@ export function ChatMessageView({
 }
 
 export { DeepIcon } from "../brand/ModeIcons";
+
+/** An ask-back's text lists its options ("- Sick leave") for Slack, a reopened
+ *  chat and the follow-up rewrite; here each is a button, so those exact lines
+ *  are not shown twice. Only a line that IS a button's label is dropped. */
+function withoutButtonLines(text: string, choices?: { label: string }[]): string {
+  if (!choices?.length) return text;
+  const labels = new Set(choices.map((c) => `- ${c.label}`));
+  return text.split("\n").filter((line) => !labels.has(line.trim())).join("\n").trimEnd();
+}
