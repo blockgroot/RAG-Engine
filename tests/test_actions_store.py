@@ -27,9 +27,9 @@ from app.actions.exposure import NARROWER, NONE, PUBLIC, UNKNOWN, WIDER
 from app.auth import create_admin
 from app.auth.user_connections import (
     UserTokens,
-    connected_providers,
     delete_user_connection,
     get_user_token,
+    list_user_connections,
     mark_user_needs_reauth,
     save_user_connection,
 )
@@ -308,12 +308,12 @@ def test_personal_tokens_are_the_owners_alone(people):
     for org, user in ((org_a, admin.id), (org_b, member.id), (org_b, outsider.id)):
         with pytest.raises(ConfigurationError):
             get_user_token(org, user, "linear")
-    assert connected_providers(org_a, member.id) == {"linear"}
+    assert [(c.provider, c.needs_reauth) for c in list_user_connections(org_a, member.id)] == [("linear", False)]
 
     mark_user_needs_reauth(org_a, member.id, "linear")
     with pytest.raises(OAuthReauthRequiredError):
         get_user_token(org_a, member.id, "linear")
-    assert connected_providers(org_a, member.id) == set()
+    assert [(c.provider, c.needs_reauth) for c in list_user_connections(org_a, member.id)] == [("linear", True)]
 
     assert delete_user_connection(org_a, member.id, "linear") is True
     assert delete_user_connection(org_a, member.id, "linear") is False

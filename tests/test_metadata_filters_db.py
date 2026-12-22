@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from app.config.settings import ContextualSettings
 from app.ingestion.pipeline import ingest_source
 from app.vectorstore.base import DateRange
 from .conftest import requires_db
@@ -176,7 +177,7 @@ def test_ingest_source_tags_flow_through_to_the_stored_document(store, embedder,
         provider="notion",
         embedder=embedder,
         store=store,
-        contextual=SimpleNamespace(enabled=False),
+        contextual=ContextualSettings(enabled=False),
         keywords=SimpleNamespace(enabled=False),
         tags=["engineering"],
     )

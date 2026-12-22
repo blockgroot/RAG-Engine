@@ -1170,7 +1170,7 @@ def _run_spec(
         window_start = now - timedelta(days=days)
         since = max(begun, window_start) if begun else None
         points = _fill_gaps(points, period, since, now)
-        asked_period = period
+        asked_period = spec.period  # either loop may have stepped finer
         # Too few periods on the drawn axis to be a trend: step finer and say so.
         # Only with activity: stepping an empty chart shrank its window.
         while (any(p.value for p in points) and len(_buckets(points)) < MIN_TREND_BUCKETS
