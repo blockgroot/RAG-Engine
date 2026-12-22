@@ -101,8 +101,6 @@ class EmailSettings:
     - ``smtp_*``: for ``smtp``; ``smtp_from`` is also the From for Resend/SendGrid.
     - ``resend_api_key``: its sandbox sender reaches only the account's own address.
     - ``sendgrid_api_key``: a verified Single Sender reaches anyone, no domain.
-    - ``gmail_*``: for ``gmail``, an OAuth client and the sending account's
-      ``gmail.send`` refresh token; ``smtp_from`` is that account's address.
     - ``owner_notification_email``: where signup requests go; the only review surface.
     """
 
@@ -114,9 +112,6 @@ class EmailSettings:
     smtp_from: str | None = None
     resend_api_key: str | None = None
     sendgrid_api_key: str | None = None
-    gmail_client_id: str | None = None
-    gmail_client_secret: str | None = None
-    gmail_refresh_token: str | None = None
     owner_notification_email: str | None = None
 
     @classmethod
@@ -131,9 +126,6 @@ class EmailSettings:
             smtp_from=os.getenv("EMAIL_SMTP_FROM"),
             resend_api_key=os.getenv("EMAIL_RESEND_API_KEY"),
             sendgrid_api_key=os.getenv("EMAIL_SENDGRID_API_KEY"),
-            gmail_client_id=os.getenv("EMAIL_GMAIL_CLIENT_ID"),
-            gmail_client_secret=os.getenv("EMAIL_GMAIL_CLIENT_SECRET"),
-            gmail_refresh_token=os.getenv("EMAIL_GMAIL_REFRESH_TOKEN"),
             owner_notification_email=os.getenv("OWNER_NOTIFICATION_EMAIL"),
         )
 
