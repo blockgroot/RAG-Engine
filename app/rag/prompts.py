@@ -219,7 +219,7 @@ _ASK_WHICH_RULE = (
     "asks about (separate leave types, offices, plans), the QUESTION does not say "
     "which one it means, and nothing about the asker settles it. Then begin with "
     "'MODE: Q' on its own line, a blank line, ONE short question asking which one, "
-    "then 2 to 5 lines '- <name> [n]': each name copied word for word from CONTEXT "
+    "then 2 to 8 lines '- <name> [n]': each name copied word for word from CONTEXT "
     "block n (that kind's own name or heading, at most 60 characters). State no "
     "facts. When one short answer can cover every kind, or the QUESTION names one, "
     "answer in mode A instead."

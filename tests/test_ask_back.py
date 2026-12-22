@@ -107,3 +107,16 @@ def test_on_the_ask_back_rule_reaches_the_normal_answer_prompt():
     llm = RecordingLLM(answer=ASK)
     _pipeline(llm, ask_which=True).answer("how many leaves do I get?", org_id=ORG)
     assert any("MODE: Q" in p for p in llm.prompts)
+
+
+def test_a_tag_after_a_short_lead_in_is_an_ask_back():
+    # Haiku on staging: a sentence of narration, then the tag (the lead-in is dropped).
+    raw = "Several leave types differ, so I'll ask.\n\n" + ASK
+    assert clarify.is_tagged(raw)
+    assert clarify.parse(raw, [LEAVE]).question == "Which leave do you mean?"
+
+
+def test_seven_kinds_are_kept_whole():
+    kinds = [f"Kind {c} leave" for c in "ABCDEFG"]
+    raw = "MODE: Q\n\nWhich one?\n" + "\n".join(f"- {k} [1]" for k in kinds)
+    assert clarify.parse(raw, [". ".join(kinds)]).options == tuple(kinds)

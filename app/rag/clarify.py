@@ -16,10 +16,16 @@ from dataclasses import dataclass
 from ..security.untrusted import scrub_untrusted_text
 
 _TAG_RE = re.compile(r"^\s*MODE:\s*Q\s*\n+(.*)", re.IGNORECASE | re.DOTALL)
+#: A tag on its own line after a short lead-in ("Rather than guess, I'll ask."),
+#: as `pipeline._parse_tagged_mode` accepts for A/B/C; the lead-in is dropped.
+_LATE_TAG_RE = re.compile(r"^[ \t]*MODE:[ \t]*Q[ \t]*\n+", re.IGNORECASE | re.MULTILINE)
+_LEAD_IN_CHARS = 400
 _OPTION_RE = re.compile(r"^\s*[-*•]\s*(.+?)\s*\[(\d+)\]\s*$")
 _LINK_RE = re.compile(r"://|www\.|<|>|@|\[|\]")
 
-MIN_OPTIONS, MAX_OPTIONS = 2, 5
+#: Seven leave types is a real policy (Haiku listed 7 on staging): a cut list
+#: would look complete, so the bound is wide and a longer one is refused.
+MIN_OPTIONS, MAX_OPTIONS = 2, 8
 MAX_OPTION_CHARS = 60
 MAX_QUESTION_CHARS = 200
 
@@ -36,8 +42,20 @@ class AskBack:
         return self.question + "\n\n" + "\n".join(f"- {o}" for o in self.options)
 
 
+def _body(raw: str) -> str | None:
+    """What follows the ``MODE: Q`` tag, or None when the reply is not one."""
+    raw = raw or ""
+    match = _TAG_RE.match(raw)
+    if match:
+        return match.group(1)
+    late = _LATE_TAG_RE.search(raw, 0, _LEAD_IN_CHARS + 20)
+    if late and late.start() <= _LEAD_IN_CHARS:
+        return raw[late.end():]
+    return None
+
+
 def is_tagged(raw: str) -> bool:
-    return bool(_TAG_RE.match(raw or ""))
+    return _body(raw) is not None
 
 
 def _squashed(text: str) -> str:
@@ -49,11 +67,11 @@ def parse(raw: str, contexts: list[str]) -> AskBack | None:
 
     The question is the first line; every other non-blank line must be an
     option ``- name [n]`` whose name sits in block ``n`` as written (case and
-    spacing aside). 2 to 5 distinct options, no links or markup."""
-    match = _TAG_RE.match(raw or "")
-    if not match:
+    spacing aside). 2 to 8 distinct options, no links or markup."""
+    body = _body(raw)
+    if body is None:
         return None
-    lines = [line for line in match.group(1).splitlines() if line.strip()]
+    lines = [line for line in body.splitlines() if line.strip()]
     if len(lines) < 1 + MIN_OPTIONS:
         return None
     question = lines[0].strip()
