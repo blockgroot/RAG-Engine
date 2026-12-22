@@ -48,7 +48,7 @@ def check_embeddings() -> bool:
         print(f"  provider : {type(embedder).__name__}")
         print("  (local backend downloads the model on first run)")
         vectors = embedder.embed(["hello world", "second document"])
-        print(f"  inputs   : 2")
+        print("  inputs   : 2")
         print(f"  vectors  : {len(vectors)} returned")
         if vectors:
             print(f"  dim      : {len(vectors[0])}")

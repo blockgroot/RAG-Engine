@@ -33,7 +33,7 @@ Needs a `@syvora.com` Workspace account that can create Cloud projects.
 
 - [ ] Handbook: **Sources → Your company's apps → Google app → Set up**. Keep this page open; it has every value to copy.
 - [ ] `console.cloud.google.com/projectcreate` → project **Handbook**.
-- [ ] Enable **Drive**, **Docs** and **Sheets** APIs (links in Handbook).
+- [ ] Enable **Drive**, **Docs** and **Sheets** APIs, and **Drive MCP**, **Docs MCP** and **Sheets MCP** (six links in Handbook; the MCP ones are for Agent mode).
 - [ ] **Google Auth Platform → Get started**: name **Handbook**, **Audience: Internal**, your email → **Create**.
 - [ ] **Clients → Create client** → **Web application** → add **both** redirect URIs from Handbook → **Create**.
 - [ ] Paste **Client ID** and **Client secret** into Handbook → **Save**. Card shows **Ready**.
@@ -56,6 +56,7 @@ Needs permission to install apps in Syvora's Slack.
 - [ ] Pick Syvora's workspace → **Create**. (Empty box? Use Handbook's template on Slack's **JSON** tab.) If the Request URL fails, continue to **App Settings**.
 - [ ] **Basic Information → App Credentials** → copy **Client ID**, **Client Secret**, **Signing Secret** into Handbook → **Save**. Card shows **Ready**.
 - [ ] Slack **Event Subscriptions → Retry**. It shows **Verified**.
+- [ ] Slack **Agents**: **Slack Model Context Protocol (MCP) Server** is **On** (the template turns it on). Leave **Manage Distribution** off.
 - [ ] Save the three values in the password manager.
 
 | Problem | Fix |
@@ -63,6 +64,7 @@ Needs permission to install apps in Syvora's Slack.
 | Retry fails | Check the Handbook card says **Ready**, retry |
 | Secret exposed | Regenerate in Slack → **Change keys** → **Reconnect** |
 | Ask a friend never sees replies | Add user scopes `im:history`, `files:read` and user event `message.im`; reinstall |
+| Agent mode can't sign in to Slack | Turn **Slack Model Context Protocol (MCP) Server** on under **Agents**; check **Manage Distribution** is off |
 
 ---
 
@@ -74,11 +76,10 @@ Needs permission to install apps in Syvora's Slack.
 | **Confidential** | Draft HR, team plans, finance, leadership notes | Only in a private space, later |
 | **Restricted** | Salaries, HR/medical files, IDs, bank accounts, customer data, passwords, keys | **Never** |
 
-- [ ] Pick the scope: one Drive folder, Slack channels, Notion pages, Linear teams, GitHub repos.
+- [ ] Pick the scope: Drive folders, Slack channels, Notion pages, Linear teams, GitHub repos.
 - [ ] Move anything Confidential or Restricted out of it.
 - [ ] Search it for `password`, `token`, `secret`, `api key`; move them to the password manager and delete them. Handbook doesn't detect these.
-- [ ] Check Drive files shared "anyone at Syvora" — every employee can read those.
-- [ ] Notion has no per-page permissions: every chosen page is readable by everyone.
+- [ ] Drive files shared "anyone at Syvora" and every chosen Notion page are readable by every employee.
 
 Adding content later: classify, clean, Confidential only in a space, then ask one known question to check.
 
@@ -88,15 +89,15 @@ Adding content later: classify, clean, Confidential only in a space, then ask on
 
 From **Sources**, in this order:
 
-- [ ] **Drive**: **Connect** → sign in with an account that can open the folder → pick the folder.
+- [ ] **Drive**: **Connect** → sign in with an account that can open the folders → pick a folder. Add more under **⋯ → Folders**.
 - [ ] **Slack**: **Connect** → approve → `/invite @Handbook` in each private channel → pick channels.
 - [ ] **Notion**: **Connect** → select **only** the chosen pages.
 - [ ] **Linear**: **Connect** → pick teams in Handbook.
 - [ ] **GitHub**: **Connect** → **Only select repositories**. Never "All".
 
-Syncing starts once scope is saved. Changes arrive within seconds to minutes; everything is re-checked hourly. **Disconnect deletes everything read from that tool.**
+Sync starts once scope is saved. **Disconnect deletes everything read from that tool.**
 
-Who sees what: Drive and Slack follow their sharing; Linear follows team membership; private GitHub needs a linked account; Notion is open to everyone where connected.
+Who sees what: Drive and Slack follow their sharing; Linear, team membership; private GitHub, a linked account; Notion, everyone.
 
 ---
 

@@ -1,20 +1,18 @@
 """Keep background LLM work from eating a live question's quota.
 
-When the aux provider shares the main key, background work and questions
-draw on one rate limit, and a 429 on the answer path is a failed answer.
-Only the BACKGROUND lane waits: it refuses the last ``reserve_rpm``
-requests of each minute. Interactive calls only record themselves.
-
-Setting ``LLM_AUX_BASE_URL`` and ``LLM_AUX_API_KEY`` gives background work
-its own endpoint and skips the gate entirely (the structural fix).
+Background work runs on the main endpoint and key (``LLM_BACKGROUND_MODEL``
+only changes the model), so it and questions draw on one rate limit, and a
+429 on the answer path is a failed answer. Only the BACKGROUND lane waits:
+it refuses the last ``reserve_rpm`` requests of each minute. Interactive
+calls only record themselves. Set ``LLM_MAX_RPM`` to the key's real limit.
 
 The window is per process: a separate ``scripts/run_worker.py`` gets its
 own, doubling the background ceiling.
 
 ponytail: in-process window. Do not reach for a Postgres counter — a shared
 count would cost a round trip on the hot path of every LLM call, and the
-cheaper answer to a multi-process worker tripping the quota is the separate
-aux endpoint above.
+cheaper answer to a multi-process worker tripping the quota is a lower
+``LLM_MAX_RPM`` per process.
 """
 
 from __future__ import annotations
@@ -24,7 +22,7 @@ import threading
 import time
 from collections import deque
 
-from ..config.settings import LLMPacingSettings, LLMSettings
+from ..config.settings import LLMPacingSettings
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +61,8 @@ def calls_in_window() -> int:
         return len(_calls)
 
 
-def wait_for_background_slot(settings: LLMPacingSettings | None = None) -> bool:
+def wait_for_background_slot(settings: LLMPacingSettings | None = None, *,
+                             org_id: str | None = None) -> bool:
     """Block until a background LLM call is safe. False if it never became safe.
 
     Safe: the last 60 seconds hold fewer than ``max_rpm - reserve_rpm`` calls.
@@ -73,10 +72,11 @@ def wait_for_background_slot(settings: LLMPacingSettings | None = None) -> bool:
     settings = settings or LLMPacingSettings.from_env()
     if not settings.enabled or settings.max_rpm <= 0:
         return True
+    if org_id:
+        from .org_model import has_own_model
 
-    # Separate endpoints cannot contend: nothing to yield to.
-    if LLMSettings.from_env().aux_has_own_endpoint:
-        return True
+        if has_own_model(org_id):
+            return True  # its own key: its own rate limit, not ours to keep
 
     budget = max(1, settings.max_rpm - settings.reserve_rpm)
     deadline = time.monotonic() + settings.max_wait_seconds

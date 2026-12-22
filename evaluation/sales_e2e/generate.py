@@ -282,7 +282,7 @@ def write_questions(leads: list[dict], targets: list[dict], per: dict) -> None:
     ]:
         add("Chart", q, exp, "Chart mode")
     # --- follow-ups (same chat)
-    add("Ask (follow-up)", "Give me sales data → and only for the South region?", f"South execs: Kavya Nair, Arjun Iyer", "conversation memory rewrite")
+    add("Ask (follow-up)", "Give me sales data → and only for the South region?", "South execs: Kavya Nair, Arjun Iyer", "conversation memory rewrite")
     add("Ask (follow-up)", f"Who closed {biggest['Lead ID']}? → what's their target for October?",
         next(f"{lakh(t['Revenue Target (₹)'])}" for t in targets if t["Employee"] == biggest["Owner"] and t["Month"].startswith("October")),
         "pronoun resolution")

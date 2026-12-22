@@ -9,6 +9,7 @@ different things (annual vs parental leave) tests the model's veto.
 
 from __future__ import annotations
 
+import json
 import uuid
 from types import SimpleNamespace
 
@@ -48,19 +49,31 @@ class FakeModel:
 
     def __init__(self, reply=None):
         self.calls = 0
+        self.prompts = []
         self.reply = reply
 
     def generate(self, prompt, *, max_tokens=None):
         self.calls += 1
+        self.prompts.append(prompt)
         if self.reply is not None:
             return self.reply
-        question = prompt.split("<<<UNTRUSTED_QUESTION>>>\n")[1].split("\n")[0]
-        listed = prompt.split("<<<UNTRUSTED_EARLIER_QUESTIONS>>>\n")[1].split("\n<<<END")[0]
-        for line in listed.splitlines():
-            n, label = line.split(". ", 1)
-            if MEANING[label] == MEANING[question]:
-                return '{"topic": %s}' % n
-        return '{"topic": 0}'
+        def block(name):
+            return prompt.split(f"<<<UNTRUSTED_{name}>>>\n")[1].split("\n<<<END")[0]
+        texts = {}
+        for line in block("EARLIER_QUESTIONS").splitlines():
+            if line != "(none)":
+                name, text = line.split(". ", 1)
+                texts[name] = text
+        picks, current = {}, None
+        for line in block("NEW_QUESTIONS").splitlines():
+            if line.startswith("   options: "):
+                names = line.removeprefix("   options: ").split(", ")
+                same = [n for n in names if MEANING[texts[n]] == MEANING[texts[current]]]
+                picks[current] = same[0] if same else "none"
+            else:
+                current, text = line.split(". ", 1)
+                texts[current] = text
+        return json.dumps(picks)
 
 
 class DownModel:
@@ -221,7 +234,8 @@ def test_no_similar_topic_costs_no_model_call(org):
     assert model.calls == 0 and len(topics.list_topics(org.id, None)) == 2
 
 
-@pytest.mark.parametrize("reply", ["no idea", '{"topic": 7}', '{"topic": true}', '{"topic": "1"}'])
+@pytest.mark.parametrize("reply", ["no idea", '{"Q2": "T7"}', '{"Q2": true}', '{"Q2": 1}',
+                                   '{"Q1": "Q2"}', '{"Q2": "Q2"}', '["Q1"]'])
 def test_a_reply_that_names_no_offered_topic_starts_a_new_one(org, reply):
     a, b, _ = org.people
     _ask(org.id, a, "How do I claim travel expenses?")
@@ -294,3 +308,41 @@ def test_the_bell_tells_the_admin_and_the_space_owner_only_their_own(client, org
     assert client.get(f"/workspaces/{space}/feedback", cookies=_cookies(a)).json()["topics"] == []
     r = client.post(f"/admin/feedback/topics/{topic['id']}/handled", cookies=_cookies(org.admin))
     assert r.status_code == 404                                        # not a company topic
+
+
+def test_a_scopes_new_questions_are_grouped_in_one_call(org):
+    """Up to MAX_PENDING calls one by one became one: each question still offered
+    only its own close topics and the earlier new questions close to it."""
+    a, b, c = org.people
+    _ask(org.id, a, "How do I claim travel expenses?")
+    _group(org.id)                                         # an existing topic
+    _ask(org.id, b, "How many days of annual leave do I get?")
+    _ask(org.id, c, "expense claim form?")                 # the existing topic
+    _ask(org.id, a, "What is the parental leave policy?")  # close to a NEW one, not it
+    _ask(org.id, b, "where is the expense policy")
+    model = FakeModel()
+    _group(org.id, model)
+    assert model.calls == 1
+    [prompt] = model.prompts
+    assert "Q1. How many days of annual leave do I get?\nQ2." in prompt   # no options
+    assert "options: Q1" in prompt and "T2" not in prompt
+    by_label = {t.label: set(t.questions) for t in topics.list_topics(org.id, None)}
+    assert by_label == {
+        "How do I claim travel expenses?": {"How do I claim travel expenses?",
+                                            "expense claim form?", "where is the expense policy"},
+        "How many days of annual leave do I get?": {"How many days of annual leave do I get?"},
+        "What is the parental leave policy?": {"What is the parental leave policy?"},
+    }
+
+
+def test_a_spent_day_leaves_questions_that_need_the_model_waiting(org, monkeypatch):
+    from app.llm import aux_budget, pacing
+
+    a, b, _ = org.people
+    _ask(org.id, a, "How do I claim travel expenses?")
+    _ask(org.id, b, "expense claim form?")
+    monkeypatch.setattr(pacing, "wait_for_background_slot", lambda *a, **k: True)
+    monkeypatch.setattr(aux_budget, "take", lambda org_id, calls=1: False)
+    topics.assign_topics(org.id, embedder=FakeEmbedder())        # the real model path
+    [only] = topics.list_topics(org.id, None)
+    assert only.questions == ["How do I claim travel expenses?"]  # needed no call

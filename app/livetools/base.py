@@ -18,6 +18,9 @@ LINEAR_COMMENTS = 5
 CANDIDATE_DOCUMENTS = 5
 #: A tool synced successfully more recently than this is not read live.
 FRESH_SECONDS = 15 * 60
+#: After a provider says "too many", that connection is not read live for this long:
+#: the stored copy answers, and the sync keeps the budget it shares with live reads.
+RATE_LIMIT_PAUSE_SECONDS = 60
 
 # Audit outcomes. Only NOT_ACCESSIBLE withholds the indexed copy; others fall back to it.
 OK = "ok"

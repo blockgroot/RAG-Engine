@@ -15,7 +15,7 @@ from ..auth.credentials import (
 from ..core.exceptions import ConfigurationError, OAuthReauthRequiredError, SourceError
 from ..db.connection import get_connection
 from ..sources.factory import INDEXED_PROVIDERS
-from ..sources.google_drive_utils import preflight_folder_sharing
+from ..sources.google_drive_utils import MAX_DRIVE_FOLDERS, drive_folder_ids, preflight_folder_sharing
 from ..vectorstore import build_vector_store
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,45 @@ def disconnect_connection(
     return {"provider": provider, "documents_purged": purged}
 
 
-def drive_sharing_report(token: str, folder_id: str) -> dict | None:
+def drive_folder_values(body: dict) -> list[str]:
+    """The picked folders (links or ids): ``folder_urls``, or one ``folder_url``
+    as before. The whole list is saved; a folder left out is dropped."""
+    from .validation import MAX_URL_CHARS, bounded
+
+    raw = body.get("folder_urls")
+    if raw is None:
+        raw = [body.get("folder_url") or ""]
+    if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw) or len(raw) > MAX_DRIVE_FOLDERS:
+        raise HTTPException(status_code=400,
+                            detail=f"folder_urls must be a list of at most {MAX_DRIVE_FOLDERS} folder links or ids")
+    return [bounded(v.strip(), field="folder_urls", limit=MAX_URL_CHARS) for v in raw]
+
+
+def saved_drive_folders(org_id: str, provider: str, *, workspace_id: str | None = None) -> list[str]:
+    return drive_folder_ids(get_connection_config(org_id, provider, workspace_id=workspace_id))
+
+
+def drive_folders_dropped(before: list[str], config: dict) -> bool:
+    """A saved folder is no longer picked (adding one is not a change).
+
+    Nothing is purged: the sync this save queues lists the kept folders and
+    removes only the files no longer listed, so the kept ones are not re-embedded.
+    """
+    return bool(before) and not set(before) <= set(drive_folder_ids(config))
+
+
+def drive_sharing_for(token: str, config: dict, before: list[str]) -> dict | None:
+    """The first sharing warning among the NEWLY picked folders (those were just chosen)."""
+    folders = config.get("folders") or []
+    for f in folders:
+        if f["id"] not in before:
+            report = drive_sharing_report(token, f["id"], name=f["name"] if len(folders) > 1 else None)
+            if report:
+                return report
+    return None
+
+
+def drive_sharing_report(token: str, folder_id: str, name: str | None = None) -> dict | None:
     """A warning if this folder has files whose sharing we cannot read.
 
     Returned by both folder-save routes so whoever picks the folder sees it
@@ -82,7 +120,7 @@ def drive_sharing_report(token: str, folder_id: str) -> dict | None:
         "checked": checked,
         "files": report["files"],
         "truncated": report["truncated"],
-        "title": f"Only you will see {n} {files} in this folder",
+        "title": f"Only you will see {n} {files} in {name or 'this folder'}",
         # Consequence first, no jargon. "Only you": such a file is indexed for the
         # connected account alone (`DocAccess.owner_only`), not left out.
         "detail": (
@@ -100,33 +138,36 @@ def drive_sharing_report(token: str, folder_id: str) -> dict | None:
     }
 
 
-def folder_id_changed(
-    org_id: str,
-    provider: str,
-    new_folder_id: str,
-    *,
-    workspace_id: str | None = None,
-) -> bool:
-    """True when a Drive folder PUT replaces a different previously-saved id."""
-    existing = get_connection_config(org_id, provider, workspace_id=workspace_id) or {}
-    old = existing.get("folder_id")
-    return bool(old) and old != new_folder_id
-
-
-def slack_channels_changed(
+def slack_channels_dropped(
     org_id: str,
     provider: str,
     new_channel_ids: list[str],
     *,
     workspace_id: str | None = None,
-) -> bool:
-    """True when a Slack channel-picker PUT drops a saved channel (its threads are purged).
-
-    Adding a channel is not a change.
-    """
+) -> list[str]:
+    """The saved channels a Slack channel-picker PUT leaves out (adding one is not a change)."""
     existing = get_connection_config(org_id, provider, workspace_id=workspace_id) or {}
-    old_ids = set(existing.get("channel_ids") or [])
-    return bool(old_ids) and not old_ids.issubset(set(new_channel_ids))
+    return sorted(set(existing.get("channel_ids") or []) - set(new_channel_ids))
+
+
+def purge_slack_channels(
+    org_id: str, provider: str, channel_ids: list[str], *, workspace_id: str | None = None
+) -> int:
+    """Delete only the dropped channels' threads, now, so they are never cited again.
+
+    A thread's id is ``<channel>:<ts>``; the kept channels' threads and their
+    embeddings stay as they are.
+    """
+    if not channel_ids or provider not in _INDEXED_PROVIDERS:
+        return 0
+    store = build_vector_store()
+    dropped = set(channel_ids)
+    ids = [
+        d.external_id
+        for d in store.list_source_documents(org_id, provider, workspace_id=workspace_id)
+        if d.external_id.partition(":")[0] in dropped
+    ]
+    return store.delete_source_documents(org_id, provider, ids, workspace_id=workspace_id)
 
 
 def refresh_slack_channel_names(
@@ -227,10 +268,11 @@ def list_linear_teams(org_id: str, *, workspace_id: str | None = None) -> list[d
 def set_linear_teams(
     org_id: str, connection_id: str, team_ids, *, workspace_id: str | None = None,
 ) -> dict:
-    """Save the picked teams and queue the sync; dropped teams' issues are purged first.
+    """Save the picked teams and queue the sync.
 
-    A first pick purges too: older connections indexed every team, and the
-    sync's mass-removal guard would keep them.
+    A dropped team's issues leave in that sync (the listing no longer has them);
+    the kept teams' issues are not re-embedded. A FIRST pick still purges: older
+    connections indexed every team.
     """
     from ..auth.credentials import get_live_connection_token, set_connection_config
     from ..jobs.autosync import sync_now
@@ -244,11 +286,12 @@ def set_linear_teams(
         old = set((get_connection_config(org_id, "linear", workspace_id=workspace_id) or {})
                   .get("team_ids") or [])
         dropped = not old or not old.issubset(config["team_ids"])
+        first_pick = not old
         set_connection_config(org_id, "linear", config, workspace_id=workspace_id)
         note_live_success(org_id, "linear", workspace_id=workspace_id)
     except (ConfigurationError, SourceError, OAuthReauthRequiredError) as exc:
         raise_token_http(exc, org_id=org_id, provider="linear", workspace_id=workspace_id)
-    purged = purge_provider_documents(org_id, "linear", workspace_id=workspace_id) if dropped else 0
+    purged = purge_provider_documents(org_id, "linear", workspace_id=workspace_id) if first_pick else 0
     sync_now(org_id, connection_id, provider="linear", workspace_id=workspace_id)
     return {
         "connection_id": connection_id,

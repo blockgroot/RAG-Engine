@@ -48,9 +48,7 @@ Use the same email as your Slack account, or the Slack bot won't know you.
 
 ## 4. Ask
 
-Ask as you would a colleague. Follow-ups work. Name a tool to search only there ("in Slack, …"). Sources show under the answer; open them when it matters.
-
-Rate answers with thumbs up or down. Unanswered topics reach the admins (without your name).
+Ask as you would a colleague; follow-ups work. Name a tool to search only there ("in Slack, …"). Sources show under the answer. Rate answers with thumbs up or down.
 
 | You see | Do this |
 | --- | --- |
@@ -100,7 +98,7 @@ If a colleague asks you, just reply. You may then **Share** your answer with eve
 
 ## 10. Agent mode
 
-Off until the admin turns it on. It files issues, posts in Slack, writes pages and so on, from your own account. First sign in to each tool under **Account → Agent**. Each action is a card: **Approve**, **Edit**, **Ask for changes** or **Cancel**. Nothing is sent without **Approve**; cards expire after 15 minutes.
+Off until the admin turns it on. It files issues, posts in Slack, writes pages and so on, from your own account. First sign in to each tool under **Account → Agent** (for Google, one sign-in covers Drive, Docs and Sheets). Each action is a card: **Approve**, **Edit**, **Ask for changes** or **Cancel**. Nothing is sent without **Approve**; cards expire after 15 minutes.
 
 ---
 

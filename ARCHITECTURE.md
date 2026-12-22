@@ -45,7 +45,7 @@ A **multi-tenant Retrieval-Augmented Generation (RAG) platform for company Q&A o
 |---|---|---|
 | Language | Python 3.11+ | `from __future__ import annotations`, type hints throughout |
 | LLM | Any **OpenAI-compatible** endpoint via the `openai` client | `LLM_ADAPTER` picks a provider from a fixed list and supplies its base URL; `LLM_MODEL` is only a parameter. `custom` is the one case that reads `LLM_BASE_URL`. Checked at boot. |
-| Model choice | Claude, per request | The picker offers Claude Haiku 5.5 only (`app/llm/catalog.py::CLAUDE_MODELS`, since 19 Nov), on `CLAUDE_API_KEY`, shown as the default. A company can add its own key (Admin › Model; provider presets, fixed hosts): the key's own model list is read (`org_model.list_provider_models`) and the admin turns on which models the menu offers (`org_model.MAX_OFFERED`, 20). Background work (rewrite, running summary, context lines, figures, gap grouping) runs on the aux model (`LLM_AUX_*`, Gemini in production), never pickable and never charged. |
+| Model choice | Claude, per request | The picker offers Claude Haiku 5.5 only (`app/llm/catalog.py::CLAUDE_MODELS`, since 19 Nov), on `CLAUDE_API_KEY`, shown as the default. A company can add its own key (Admin › Model; provider presets, fixed hosts): the key's own model list is read (`org_model.list_provider_models`) and the admin turns on which models the menu offers (`org_model.MAX_OFFERED`, 20). Background work (rewrite when the question check did not write it, running summary, context lines, figures, gap grouping) runs on the main endpoint with `LLM_BACKGROUND_MODEL` (Claude Haiku in production), never pickable and never charged to the asker; a company with its own key has it done on its admin's default model and key (`app/llm/background.py`). |
 | Embeddings | **BGE-M3** (1024-dim) | `local` (sentence-transformers) or `remote` behind the same interface. Deploy images use the remote backend when RAM is tight. |
 | Vector DB | **Postgres + pgvector** (0.8+) | `halfvec(1024)` with an HNSW cosine index; `chunks` partitioned per organization with row-level security; connection pooling. Also holds jobs, graph, facts, memory. |
 | Reranker | **`BAAI/bge-reranker-v2-m3`** | Local cross-encoder, or a remote backend. Default candidate pool is **40**, then `RAG_TOP_K` (5). |
@@ -56,7 +56,7 @@ A **multi-tenant Retrieval-Augmented Generation (RAG) platform for company Q&A o
 | Files | Cloudinary | Chat uploads: original bytes and extracted text as private authenticated assets; with no Cloudinary keys uploads are off |
 | Email | SMTP, Resend or SendGrid | `EMAIL_SENDER=console` prints links locally and is not a production sender |
 | Safety | Prompt policy, scrubber, link provenance, canary, safeguard model, identifier masking | `app/security/`, `app/guard/`, `app/privacy/` |
-| Writes into tools | MCP (Model Context Protocol) | Agent mode only, through servers an admin adds; Slack and Google through Handbook's own MCP servers (`app/mcphost/`) |
+| Writes into tools | MCP (Model Context Protocol) | Agent mode only, through servers an admin adds; every preset is the vendor's own server, Slack and Google signed in through the company's own app |
 | Frontend | Next.js 15, plain CSS | Session only in the httpOnly cookie |
 | Tests/eval | `pytest` + optional **RAGAS** (`[eval]` extra) | |
 
@@ -97,7 +97,7 @@ flowchart TB
 
     subgraph Writes["app/actions — Agent mode"]
         LOOP["tool loop, paused at each write"]
-        MCP["MCP servers (presets, admin-added, app/mcphost)"]
+        MCP["MCP servers (vendor presets, admin-added)"]
     end
 
     subgraph Data["Postgres + pgvector"]
@@ -166,14 +166,14 @@ flowchart TD
 
 ### 6.2 Steps that always hold
 
-1. **Rewrite** only when the chat has history. A first question can also be rewritten from a personal-memory *context* fact (office, team). Preferences never rewrite the search.
+1. **Rewrite** only when the chat has history. A first question can also be rewritten from a personal-memory *context* fact (office, team). Preferences never rewrite the search. In web chat the rewrite, the split of a compound question and new personal facts are written by Ask's question check in the call it already makes (`rag/check_memo.py`); the pipeline's own calls run only when the check did not run or gave nothing usable.
 2. **Reuse** at cosine **0.85** skips retrieval and still passes the gate, only after re-checking that every reused source is still the asker's to read, in scope, and not re-synced since. A follow-up that only changes the form of the last answer ("shorter", "as a table") is rewritten from that answer (`rag/reshape.py`) under the same checks, adding no fact, link or citation.
 3. **Retrieval** is hybrid: vector plus keyword, fused with RRF (k=60), reranked from a pool of **40** (`RETRIEVAL_CANDIDATE_POOL`) down to `RAG_TOP_K` (5). The gate reads the **best cosine**, never an RRF score or a reranker logit. The viewer predicate is in the same `WHERE` as `org_id`, before ranking.
 4. **Gate at 0.35.** Below it, at most one recovery expansion, then one labelled web search for a real external entity, then the fixed refusal. A document the asker cannot see can replace "I don't know" with an access notice that names the connector, never the title.
 5. **Generation** uses three modes only: explicitly supported, related but not explicit, or no supporting evidence. Outside text is fenced. Links in the answer must have appeared in that text. A `[n]` marker is kept only when a retrieved chunk sat at that block; the link is `documents.source_uri` from sync. One cited document is named under the answer; two or more keep a superscript. The citation list is stored on the turn and shown again when that chat is opened.
 6. **Live read**, when enabled, refreshes at most two hits after the gate, for a question the classifier marks as about current state. A deleted or forbidden item is withheld.
 7. **A graph plan** can add a second tool's documents to the same answer. It reuses the walk; it does not start a second agent.
-8. **The conversation is personal** (`conversations.user_id`). Turns, a running summary (aux model) and last-retrieval chunks are stored; the answer sees the last `MEMORY_ANSWER_TURNS` (2) turns, fenced, never evidence, an earlier answer only while its sources are readable and unchanged (`pipeline._shown_turns`). A chat is named by its first question until renamed, and can be pinned. There is no answer cache: every question is answered fresh. An ungrounded answer is logged as a documentation gap, and the web turn is marked so Ask a friend can be offered (§6.6).
+8. **The conversation is personal** (`conversations.user_id`). Turns, a running summary (background model) and last-retrieval chunks are stored; the answer sees the last `MEMORY_ANSWER_TURNS` (2) turns, fenced, never evidence, an earlier answer only while its sources are readable and unchanged (`pipeline._shown_turns`). A chat is named by its first question until renamed, and can be pinned. There is no answer cache: every question is answered fresh. An ungrounded answer is logged as a documentation gap, and the web turn is marked so Ask a friend can be offered (§6.6).
 9. **Sheet rows.** A question that types a cell of a stored table reads that row as a passage (`doctables.store.rows_naming`, through the cell index). With `DOCTABLES_ANSWERS_ENABLED` (off by default) a question the check flags as a figure over a sheet's rows is worked out by `insights/table_answers.py`: the model fills a form, code checks every name and value against the real table, and SQL computes it.
 10. **Deep analysis** (chat `mode: "deep"`) reads the top documents in depth; **Extra effort** (`"deep_extra"`) also reads wide across many documents (`RAG_DEEP_*`).
 
@@ -204,8 +204,8 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 
 `app/actions/` and its own routes; Ask, Chart, sync and the Slack bot import nothing from it.
 
-1. **Off until allowed.** A company admin turns Agent mode on (`policy.act_on`, stored in `action_policies`); every tool starts off and is set to off, read (a lookup while drafting) or write (a card). A space's owner can narrow it for the space.
-2. **MCP only.** Every write goes through an MCP server an admin added. Linear, Notion and GitHub are presets pointing at the vendors' servers; Slack and Google are Handbook's own servers (`app/mcphost/`, `POST /mcp/<name>`) over the vendors' regular APIs, with the person's token forwarded. Each person signs in to each server with their own account (`user_connections`), checked to be the company's.
+1. **Off until allowed.** A company admin turns Agent mode on (`policy.act_on`, stored in `action_policies`); a connector's reads and everyday writes start on when its tools are first listed (`mcp_store.default_modes`, never a destructive one), and the admin sets each to off, read (a lookup while drafting) or write (a card). A space's owner can narrow it for the space.
+2. **MCP only.** Every write goes through an MCP server an admin added. Linear, Notion, GitHub, Slack (`mcp.slack.com`) and Google (its Drive, Docs and Sheets servers, one sign-in) are presets pointing at the vendors' servers; Slack and Google sign in through the company's own app. Each person signs in to each server with their own account (`user_connections`), checked to be the company's.
 3. **One tool loop, paused at each write** (`loop._agent_loop`, `act_runs`). Company content is read only through Ask's own retrieval for words quoted from the request. At most `loop.MAX_ACTIONS` (5) cards per request.
 4. **Approve, then run.** A write runs only from `confirm`, by the person who proposed it, before `expires_at`, with the stored payload (`store.claim`). Private content never goes somewhere public; a wider or unknown audience needs a tick. Every outcome is recorded in `actions`.
 5. **Slack.** `agent …` (or `act …`), or a message a model check reads as asking for an action, in a DM drafts as the person; in a channel it drafts from every tool as the channel's room (only what every member can open), the card is shown only to the asker and approved in the web app.
@@ -231,7 +231,7 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 | Package | Contract (`base.py`) | Concrete impl(s) | Responsibility |
 |---|---|---|---|
 | `config/` | — | `settings.py` (re-exports `models`, `retrieval`, `sources`, `security`, `server`) | Typed frozen dataclasses w/ `from_env()`. **Only** place reading env for config. |
-| `core/` | — | `exceptions.py` | `ProviderError` hierarchy (`LLMProviderError`, `EmbeddingError`, `ConfigurationError`, `SourceError`, `WebSearchError`, `DatabaseError`). |
+| `core/` | — | `exceptions.py` | `ProviderError` hierarchy (`LLMProviderError`, `EmbeddingProviderError`, `ConfigurationError`, `SourceError`, `WebSearchError`, `DatabaseError`). |
 | `llm/` | `LLMProvider` | `OpenAICompatProvider`, `routed.py`, `masking.py` | `generate(prompt)` and optional `generate_with_tools(messages, tools, tool_choice)`. `adapters.py` is the fixed provider list, `catalog.py` the picker, `org_model.py` a company's own model. Both factories return a `MaskingLLMProvider`. |
 | `privacy/` | `base.py` | `patterns.py`, `vault.py` | Aadhaar, Virtual ID, PAN, card, mobile, IFSC and UPI values replaced with placeholders before text leaves, restored in the reply. |
 | `embeddings/` | `EmbeddingProvider` | `local.py` (sentence-transformers), `remote.py` (HTTP) | `embed(list[str]) -> list[list[float]]`. BGE-M3, 1024-dim, L2-normalized. |
@@ -244,7 +244,7 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 | `askfriend/` | — (orchestrator) | `service`, `summary`, `privacy`, `deliver`, `slack_link`, `replies`, `answers`, `answer_files` | Ask a friend (§6.6). |
 | `websearch/` | `WebSearchProvider` | `duckduckgo.py` | `search(query, max_results, timeout) -> list[SearchResult]`. |
 | `agent/` | `Agent` (+ `AgentResponse`, `Citation`) | per-source agents, `github_agent.py`, `insights_agent.py`, `policy_agent.py` (legacy) | One pinned agent per source; `routing.choose_agent` picks one; LangGraph runs it. |
-| `sources/` | `SourceAdapter` | `notion.py`, `google_drive.py`, `slack.py`, `linear.py`; `google_groups.py`, `google_forms.py`, `drive_watch.py` | Indexed adapters capture sharing on the listing. Groups expand on read. Forms are labels only. Drive push channels. |
+| `sources/` | `SourceAdapter` | `notion.py`, `google_drive.py`, `slack.py`, `linear.py`; `google_groups.py`, `drive_watch.py` | Indexed adapters capture sharing on the listing. Groups expand on read. Drive push channels. |
 | `githublive/` | `GitHubReader` | `rest.py`, `access.py` | GitHub read live; `access.restrict` narrows to repos the asker's linked login can open. |
 | `security/` | — | `visibility.py`, `untrusted.py`, `links.py`, `outbound.py`, `agents.md`, `rate_limit.py`, `ai_spend.py` | The one document-access predicate; untrusted-text policy, scrubbing, link provenance; which rate-limit buckets a request takes; AI limits. |
 | `ratelimit/` | `base.py` | `memory.py`, `redis_limiter.py` | Token buckets, in Redis when `REDIS_URL` is set. |
@@ -256,13 +256,12 @@ Two tables can be compared ("target vs achieved", `ChartSpec.versus`), and a wor
 | `chartrender/` | `ChartRenderer` | `matplotlib_renderer.py` | PNG charts for Slack. |
 | `attachments/` | — | `extract`, `limits`, `store`, `blobstore` | Chat uploads; bytes + extracted text in Cloudinary; off without it. |
 | `actions/` | `base.py` | `loop`, `service`, `mcp*`, `policy`, `exposure`, `store` | Agent mode (§6.5). |
-| `mcphost/` | `base.py` | `slack.py`, `google.py` | Handbook's own MCP servers over Slack's and Google's regular APIs. |
 | `feedback/` | — | `store.py`, `topics.py` | Answer ratings and documentation gaps, grouped into topics. |
 | `schedulers/` | — | `store`, `activity`, `runner`, `worker` | Scheduled reports, emailed via `auth/email.py`. |
 | `updates/` | — | `check.py`, `announce.py` | The version running, the release feed, and the release email to self-hosted admins. |
 | `jobs/` | — | `queue`, `worker`, `autosync`, `scheduler_queue`, `retention` | Durable ingestion queue; interval + push-triggered sync; hourly upkeep, including bounded purges of tables that only grow. |
 | `auth/` | `OAuthProvider` | per-connector OAuth, `org_apps`, `magic_link`, `session`, `email`, `email_change`, `users` | Sign-in, connector auth, each company's own Google and Slack app, email delivery, email change, the company email domain. |
-| `api/` | — | FastAPI routers incl. `slack_events.py`, `slack_act.py`, `webhooks.py`, `mcp_host.py`, `notifications.py`, `ask_friend.py`, `updates.py` | The only place `org_id` enters a request (from the session). |
+| `api/` | — | FastAPI routers incl. `slack_events.py`, `slack_act.py`, `webhooks.py`, `notifications.py`, `ask_friend.py`, `updates.py` | The only place `org_id` enters a request (from the session). |
 
 **Other top-level:**
 - `evaluation/` — golden-set eval (deterministic path-firing tier + RAGAS tier). Peer to `scripts/`/`tests/`.
@@ -332,7 +331,7 @@ All read in `app/config/` and imported through `app/config/settings.py`. The ann
 | Group | Vars |
 |---|---|
 | **LLM** | `LLM_ADAPTER`, `LLM_MODEL`, `LLM_API_KEY`. `LLM_BASE_URL` only for `custom`. Boot check: `LLM_CONFIG_CHECK`. |
-| **Model choice** | `CLAUDE_API_KEY` for the picker's Claude model; `LLM_AUX_*` for background work; `LLM_MAX_RPM` (15) paces requests. A company's own key and offered models are stored per org, not in env. |
+| **Model choice** | `CLAUDE_API_KEY` for the picker's Claude model; `LLM_BACKGROUND_MODEL` for background work on the same key; `LLM_MAX_RPM` (15; set to the key's limit) paces it. A company's own key and offered models are stored per org, not in env. |
 | **Embeddings / rerank** | `EMBEDDING_BACKEND` (local), `RERANKER_BACKEND`, `RETRIEVAL_CANDIDATE_POOL` (40), `RETRIEVAL_RRF_K` (60), `RAG_TOP_K` (5) |
 | **Database** | `DATABASE_URL`, `EMBEDDING_DIM` (1024) |
 | **Chunking** | `CHUNK_SIZE` (256), `CHUNK_OVERLAP` (40), `CHUNK_MAX_CHARS` (4000), `CHUNK_TOKEN_BACKEND` (heuristic) |
@@ -341,7 +340,7 @@ All read in `app/config/` and imported through `app/config/settings.py`. The ann
 | **Safety** | `GUARD_MODE` (off), `GUARD_API_KEY` + `GUARD_BASE_URL` (both or neither), `GUARD_SAFEGUARD_MODEL`, `RAG_AUDIT_ENABLED` (false), `MASK_IDENTIFIERS` (true) |
 | **Limits** | `RATE_LIMIT_*` (incl. `RATE_LIMIT_ASK_FRIEND_PER_DAY`, 20), `REQUEST_MAX_MODEL_CALLS` (40), `REDIS_URL`, `CHAT_MAX_CONCURRENT` (20), `CHAT_MAX_CONCURRENT_PER_PERSON` (2), `AI_TOKEN_LIMITS`, `AI_PRICES`, `AI_PERSON_DOLLARS_PER_DAY` (0.50), `AI_COMPANY_DOLLARS_PER_DAY` (3.30); 0 turns a limit off |
 | **Tables** | `DOCTABLES_TEXT_ENABLED` (true), `DOCTABLES_ANSWERS_ENABLED` (false), `DOCTABLES_BACKFILL_BATCH` (20) |
-| **Agent mode** | `ACTION_TTL_SECONDS` (900), `ACTION_RATE_PER_HOUR` (100), `ACTIONS_BLOCK_WIDER` (false), `MCP_*`, `HANDBOOK_MCP_URL` |
+| **Agent mode** | `ACTION_TTL_SECONDS` (900), `ACTION_RATE_PER_HOUR` (100), `ACTIONS_BLOCK_WIDER` (false), `MCP_*` |
 | **Email** | `EMAIL_SENDER` (`console` in code; `smtp`, `resend` or `sendgrid` for real mail) |
 | **Install** | `HANDBOOK_DEPLOYMENT` (`cloud` or `selfhosted`), `HANDBOOK_VERSION`, `UPDATE_CHECK_ENABLED`, `UPDATER_URL` + `UPDATER_TOKEN`, `SIGNUP_ENABLED` (off in the self-hosted compose) |
 | **Freshness** | Webhook secrets for Slack, Linear, Notion; `DRIVE_PUSH_BASE_URL` |

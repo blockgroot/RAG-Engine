@@ -84,7 +84,6 @@ app/
   chartrender/  PNG charts for Slack
   attachments/  chat uploads: extraction, limits, blob store
   actions/      Agent mode: drafting loop, approval cards, MCP client and presets
-  mcphost/      Handbook's own MCP servers for Slack and Google
   feedback/     answer ratings + documentation gaps, grouped into topics
   schedulers/   scheduled reports
   guard/        prompt-injection scoring and answer moderation
@@ -113,8 +112,8 @@ See [CLAUDE.md](CLAUDE.md) for the constraints behind each decision.
 - **Rate limits:** Redis-compatible store (Valkey) when `REDIS_URL` is set, else per process
 - **Embeddings:** BGE-M3 locally, or a remote OpenAI-compatible embedding API
 - **LLM:** any provider on the fixed `LLM_ADAPTER` list (Claude, OpenAI, Gemini, …). The picker
-  offers Claude Haiku 5.5 only (the default); background work runs on a separate aux model
-  (`LLM_AUX_*`, Gemini in production), never pickable or charged. A company can add its own key
+  offers Claude Haiku 5.5 only (the default); background work runs on the main endpoint
+  with `LLM_BACKGROUND_MODEL` (Claude Haiku in production), never pickable or charged to the asker. A company can add its own key
   and choose up to 20 of its models for the menu (Admin › Model).
 - **Storage & email:** Cloudinary for uploads (required for uploads); email through SMTP, Resend or SendGrid
 - **Frontend:** Next.js (App Router), plain CSS
@@ -181,7 +180,7 @@ for the full list with inline documentation. The essentials:
 | Variable            | Purpose                                    |
 | ------------------- | ------------------------------------------- |
 | `LLM_ADAPTER` / `LLM_MODEL` / `LLM_API_KEY` | LLM provider (fixed list, supplies the URL) + model; `LLM_BASE_URL` only for `custom`; checked at boot (`LLM_CONFIG_CHECK`) |
-| `LLM_AUX_ADAPTER` / `LLM_AUX_MODEL` / `LLM_AUX_API_KEY` | Background model (ingest, figures, grouping); key and endpoint both or neither |
+| `LLM_BACKGROUND_MODEL` | Background model (ingest, figures, grouping) on the main endpoint and key; default `LLM_MODEL` |
 | `CLAUDE_API_KEY` | The picker's Claude models (falls back to `LLM_API_KEY` when `LLM_ADAPTER` is Claude) |
 | `EMBEDDING_BACKEND` | `local` (default) or `remote`               |
 | `DATABASE_URL`      | Postgres connection string                  |

@@ -19,8 +19,8 @@ Go to **People → Invite someone** and invite a colleague, then make them an ad
 
 Google Drive and Slack connect through your company's own Google and Slack accounts. Go to **Sources → Your company's apps**.
 
-- **Google:** press **Set up** on the Google card. Handbook shows each step and the values to copy into your Google account. It takes about 10 minutes. When you're done, the card says **Ready**.
-- **Slack:** press **Set up** on the Slack card, then **Create the Slack app**. Slack opens with everything filled in. Choose your workspace, create the app, and copy the three keys Slack shows back into Handbook. It takes about 5 minutes. When you're done, the card says **Ready**.
+- **Google:** press **Set up** on the Google card. Handbook shows each step and the values to copy into your Google account, including six Google services to turn on (three of them let Agent mode work in Drive, Docs and Sheets). It takes about 10 minutes. When you're done, the card says **Ready**.
+- **Slack:** press **Set up** on the Slack card, then **Create the Slack app**. Slack opens with everything filled in. Choose your workspace, create the app, and copy the three keys Slack shows back into Handbook. It takes about 5 minutes. When you're done, the card says **Ready**. Keep the app inside your workspace (don't turn on **Manage Distribution** in Slack): Agent mode needs that.
 
 You'll need a Google Workspace account and permission to add apps to your Slack workspace.
 
@@ -67,8 +67,10 @@ Anyone can create one with **Spaces → New space**. The space's owner invites m
 Agent mode lets people ask Handbook to do things in their tools, such as file an issue or post a message. Nothing is sent until the person approves it. It's off until you turn it on.
 
 1. Go to **Actions** and turn on **Agent mode for your company**.
-2. Add the tools people should use.
-3. Turn on the actions you want for each tool.
+2. Add the tools people should use. **Slack** and **Google Workspace** (Drive, Docs and Sheets, one sign-in) work through the apps you set up in step 3.
+3. Turn on the actions you want for each tool. Also turn on the actions that find things (for Google, **search files**) as read-only, so people can name a file or a channel.
+
+People sign in to each tool with their own account the first time they use it, and everything goes out under that account. Handbook never writes a formula into a Sheet, and shares a Google file only with people in your company.
 
 ## Your AI model
 

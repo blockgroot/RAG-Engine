@@ -91,8 +91,8 @@ def test_followup_is_rewritten_and_retrieves_right_content(rag_convo, store, emb
 def test_incremental_summary_compresses_old_turns_but_early_context_still_resolves(
     store, embedder, memory, org_cleanup
 ):
-    # Phase 8: incremental summarization. Window of 2 verbatim turns; every turn
-    # beyond that is folded into the running summary one at a time. Reuse is off so
+    # Phase 8: incremental summarization. Window of 2 verbatim turns; turns
+    # beyond that are folded into the running summary FOLD_EVERY at a time. Reuse is off so
     # this test isolates the memory/summarization behaviour.
     pipe = RagPipeline(
         llm=build_llm_provider(),
@@ -118,19 +118,24 @@ def test_incremental_summary_compresses_old_turns_but_early_context_still_resolv
     pipe.answer("How many paid sick days do we get?", org_id, conversation_id=cid)
     pipe.answer("Can we work remotely?", org_id, conversation_id=cid)
     pipe.answer("How far in advance must leave be requested?", org_id, conversation_id=cid)
+    # Two turns left the window of 2: fewer than FOLD_EVERY, still read verbatim.
+    wait_for_pending_summary_folds(timeout=60.0)
+    assert memory.get_summary(cid) is None, "a fold waits for FOLD_EVERY turns"
+    assert len(memory.get_context(cid, 2).recent_turns) == 4, "unfolded turns stay verbatim"
+    pipe.answer("Can remote work be done from abroad?", org_id, conversation_id=cid)
 
     # Phase 15: folds are deferred — drain before asserting the summary is set.
     wait_for_pending_summary_folds(timeout=60.0)
 
-    # A running summary was built up continuously, and it reaches past the window:
-    # turns are KEPT as the transcript (a reopened chat shows them all), the summary
-    # marks how far it folded (`folded_through`), and the prompt gets only the last 2.
-    assert memory.get_summary(cid) is not None, "expected a continuously-built running summary"
-    assert len(memory.get_turns(cid)) == 4, "the transcript is kept whole"
-    assert memory.get_folded_through(cid) >= 1, "turns before the window were folded"
+    # Three turns left the window: folded in one call. Turns are KEPT as the
+    # transcript, the summary marks how far it folded (`folded_through`), and the
+    # prompt gets only the last 2.
+    assert memory.get_summary(cid) is not None, "expected a running summary"
+    assert len(memory.get_turns(cid)) == 5, "the transcript is kept whole"
+    assert memory.get_folded_through(cid) == 2, "turns before the window were folded"
     assert len(memory.get_context(cid, 2).recent_turns) == 2, "verbatim context capped at the window"
 
-    # Turn 5 depends on turn 1 (now only in the summary): "those annual leave days".
+    # Turn 6 depends on turn 1 (now only in the summary): "those annual leave days".
     r5 = pipe.answer(
         "And how many of those annual leave days can be carried over to next year?",
         org_id, conversation_id=cid,

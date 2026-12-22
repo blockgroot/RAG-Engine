@@ -17,6 +17,7 @@ from .google_drive_utils import (
     extract_drive_folder_id,
     search_drive_folders,
     validate_drive_folder,
+    validate_drive_folders,
 )
 from .slack_utils import (
     join_public_channels,
@@ -37,6 +38,7 @@ __all__ = [
     "extract_drive_folder_id",
     "search_drive_folders",
     "validate_drive_folder",
+    "validate_drive_folders",
     "list_slack_channels",
     "join_public_channels",
     "list_channel_members",

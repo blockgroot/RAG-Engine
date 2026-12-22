@@ -72,7 +72,17 @@ def test_a_charge_may_overdraw_and_the_check_then_waits_for_the_refill():
 def test_nobody_paying_or_an_unpriced_model_is_never_charged(ids):
     assert charge_call("claude-sonnet-5-5", 100_000, 1_000) == 0.0       # no spender
     charge_to(*ids)
-    assert charge_call("gemini-3.1-flash-lite", 100_000, 1_000) == 0.0   # background model
+    assert charge_call("gemini-3.1-flash-lite", 100_000, 1_000) == 0.0   # unpriced
+
+
+def test_a_background_call_inside_a_question_is_never_charged_to_the_asker(ids):
+    """Rewrite, audit, search-again run on a priced Claude model now, inside the
+    asker's request: the company's daily background count bounds them, not the
+    asker's wallet or token buckets."""
+    user, org = ids
+    charge_to(user, org)
+    assert charge_call("claude-haiku-5-5", 100_000, 1_000, billing=ai_spend.BACKGROUND) == 0.0
+    assert rate_limit.usage(user, org) == rate_limit.usage(str(uuid.uuid4()), str(uuid.uuid4()))
 
 
 def test_a_person_over_their_day_is_refused_with_a_wait_in_minutes_or_hours(ids):

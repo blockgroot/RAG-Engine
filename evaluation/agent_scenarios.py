@@ -337,33 +337,32 @@ def offered_tools():
                    lambda n: not linear.is_read(n), tokens)
     offered += load("GitHub", github.url, BENCH["BENCH_GITHUB_TOKEN"], GITHUB_TOOLS.__contains__,
                     lambda n: not github.is_read(n), tokens)
-    # Slack's server is Handbook's own (``app.mcphost``): its write tools are
-    # offered from their local definitions. Writes never run here, so nothing
-    # is posted and no Slack sign-in is needed.
-    from app.mcphost.slack import TOOLS as SLACK_TOOLS
-
-    slack_tools = [t.listing() for t in SLACK_TOOLS if not t.read_only]
-    slack = mcp_store.McpServer(str(uuid.uuid4()), "org", "Slack", mcp_presets.SLACK.url, "oauth", None,
-                                slack_tools, {t["name"]: {"mode": "write", "hash": mcp_store.tool_hash(t)}
-                                              for t in slack_tools}, True)
-    tokens[slack.id] = "unused"
-    offered += [mcp.McpToolAction(slack, t) for t in slack_tools]
-    from app.mcphost.google import TOOLS as GOOGLE_TOOLS
-
-    google_tools = [t.listing() for t in GOOGLE_TOOLS if not t.read_only]
-    google = mcp_store.McpServer(str(uuid.uuid4()), "org", "Google Workspace", mcp_presets.GOOGLE_WORKSPACE.url,
-                                 "oauth", None, google_tools,
-                                 {t["name"]: {"mode": "write", "hash": mcp_store.tool_hash(t)} for t in google_tools},
-                                 True)
-    tokens[google.id] = "unused"
-    offered += [mcp.McpToolAction(google, t) for t in google_tools]
+    # Slack's server needs a sign-in: offered only with a bench token.
+    slack_token = BENCH.get("BENCH_SLACK_MCP_TOKEN")
+    if slack_token:
+        offered += load("Slack", mcp_presets.SLACK.url, slack_token, lambda n: True,
+                        lambda n: not mcp_presets.SLACK.is_read(n), tokens)
+    else:
+        print("!! Slack: no BENCH_SLACK_MCP_TOKEN; its tools are not offered", flush=True)
+    # Google's servers list their tools without a sign-in. Only the writes are
+    # offered: writes never run here, and a lookup would need a token.
+    for preset in mcp_presets.in_group("google_workspace"):
+        listed = mcp_client.McpSession(preset.url, None, timeout=60)
+        listed.open()
+        writes = [t for t in listed.list_tools()[0] if not mcp_store.read_only(t)]
+        server = mcp_store.McpServer(str(uuid.uuid4()), "org", preset.name, preset.url, "oauth", None, writes,
+                                     {t["name"]: {"mode": "write", "hash": mcp_store.tool_hash(t)} for t in writes},
+                                     True)
+        tokens[server.id] = "unused"
+        offered += [mcp.McpToolAction(server, t) for t in writes]
     for cls in (mcp.McpLookup, mcp.McpToolAction):
         cls.token_for = lambda self, *a, **k: tokens[self.server.id]
     # The real check reads the company's installations from the DB; here the
     # one installation is the bench's, so an owner left out or guessed wrong is
     # set the same way.
-    object.__setattr__(mcp_presets.GOOGLE_WORKSPACE, "target_check", None)   # company members are in the DB
-    object.__setattr__(github, "target_check", lambda _org, args: args.update(owner=REPO.split("/")[0])
+    for preset in mcp_presets.in_group("google_workspace"):              # company members are in the DB
+        object.__setattr__(preset, "target_check", None)
+    object.__setattr__(github, "target_check", lambda _org, _tool, args: args.update(owner=REPO.split("/")[0])
                        if args.get("repo") == REPO.split("/")[1] else None)
     return offered
 
@@ -462,7 +461,8 @@ def main(only: list[str]) -> int:
         print(f"{'PASS' if not wrong else 'FAIL'} {name} ({time.time() - t:.0f}s, {trace.model_calls} model calls)"
               + "".join(f"\n   - {w}" for w in wrong), flush=True)
         for tool, args in trace.cards:
-            print(f"   card: {tool} {re.sub(r'\\s+', ' ', json.dumps(args))[:240]}", flush=True)
+            shown = re.sub(r"\s+", " ", json.dumps(args))[:240]
+            print(f"   card: {tool} {shown}", flush=True)
         if trace.reads:
             print(f"   read: {trace.reads}" + (f" (live: {TRACE_CHANNEL})" if TRACE_CHANNEL else ""), flush=True)
         if trace.gaps:

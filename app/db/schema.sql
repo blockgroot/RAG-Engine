@@ -117,6 +117,11 @@ CREATE INDEX IF NOT EXISTS idx_documents_viewers ON documents USING gin (doc_vie
 CREATE INDEX IF NOT EXISTS idx_documents_workspace ON documents (workspace_id);
 CREATE INDEX IF NOT EXISTS idx_documents_tables_unchecked
     ON documents (org_id, source_provider) WHERE tables_checked_at IS NULL;
+-- Chunks it should have context for have none yet (deferred, the day's
+-- background calls spent, a 429): a later sync's enrich takes it up.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS context_pending BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS idx_documents_context_pending
+    ON documents (org_id, source_provider) WHERE context_pending;
 -- Sync uniqueness includes workspace_id. NULLs are distinct in a plain
 -- UNIQUE, so two partial unique indexes: org-wide and per space.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_org_provider_external_orgwide
@@ -226,6 +231,18 @@ CREATE INDEX IF NOT EXISTS idx_chunks_workspace ON chunks (workspace_id);
 -- org_id filter and row-level policy do.
 CREATE INDEX IF NOT EXISTS idx_chunks_embedding
     ON chunks USING hnsw (embedding halfvec_cosine_ops);
+
+-- Contextual-retrieval prefixes by chunk text hash, so an edited document asks
+-- the model only for its new or changed chunks. Ingest replaces a changed
+-- document's row (a new id), so it reads these first and carries the matching
+-- ones over; the FK drops them with the document, so none outlives its text.
+CREATE TABLE IF NOT EXISTS chunk_contexts (
+    org_id      UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    document_id UUID NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+    chunk_hash  TEXT NOT NULL,
+    prefix      TEXT NOT NULL,
+    PRIMARY KEY (document_id, chunk_hash)
+);
 
 -- Conversations: turns grouped for follow-ups. A conversation is PERSONAL
 -- (`user_id`). `summary` is the running compression of older turns and

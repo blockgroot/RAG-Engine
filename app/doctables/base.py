@@ -28,6 +28,8 @@ class DocumentText:
     content: str
     #: Rows the SOURCE adapter parsed itself (a Sheet or CSV), when it did.
     tables: tuple | None = None
+    #: Whose background-model calls a read at ingest spends (``llm.aux_budget``).
+    org_id: str | None = None
 
 
 class DatasetAdapter(ABC):

@@ -134,7 +134,9 @@ Agent mode does things in your tools for you: file a Linear issue, open a GitHub
 
 ### First time
 
-Go to **Account → Agent → Your sign-ins** and sign in to each tool with your **work** account.
+Go to **Account → Agent → Your sign-ins** and sign in to each tool with your **work** account. For Google, one sign-in covers Drive, Docs and Sheets. A personal Google account or another Slack workspace is refused.
+
+Handbook puts plain values in a Google Sheet, never formulas, and shares a Google file only with people in your company.
 
 ### Using it
 

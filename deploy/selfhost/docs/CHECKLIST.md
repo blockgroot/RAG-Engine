@@ -20,7 +20,8 @@ For each tool your company uses, follow [CONNECTORS.md](CONNECTORS.md), then con
 - [ ] **Notion:** choose the pages to share with Handbook when Notion asks. Pages you do not share are not read.
 - [ ] **Linear:** pick the teams Handbook reads.
 - [ ] **GitHub:** install the app on the repositories Handbook may read.
-- [ ] **Slack app:** Event Subscriptions shows **Verified**, and the app has the user scopes `im:history` and `files:read` and the user event `message.im` (Ask a friend). The template in `apps/` has them.
+- [ ] **Slack app:** Event Subscriptions shows **Verified**, and the app has the user scopes `im:history` and `files:read` and the user event `message.im` (Ask a friend). For Agent mode, **Agents → Slack Model Context Protocol (MCP) Server** is **On** and **Manage Distribution** is off. The template in `apps/` sets all of this.
+- [ ] **Google Cloud project:** besides the Drive, Docs and Sheets APIs, the **Drive MCP**, **Docs MCP** and **Sheets MCP** APIs are enabled, if you will use Agent mode with Google ([CONNECTORS.md](CONNECTORS.md), Google Drive, step 2).
 - [ ] **Notion live updates (optional):** the webhook subscription is verified ([CONNECTORS.md](CONNECTORS.md), Notion).
 - [ ] Each tool's first sync has finished. The bell at the top shows any tool that failed or still needs setting up.
 
@@ -45,7 +46,7 @@ Only connect what people should be able to ask about. Handbook follows each tool
 - [ ] **AI model:** Handbook answers with the model and key set in `.env` (`LLM_API_KEY`, and `LLM_ADAPTER`/`LLM_MODEL` for a provider other than Claude). With a Claude key and no `LLM_MODEL`, that is Claude Haiku 5.5. **Model** in the sidebar lets you add a model on the company's own key for your team's chat answers, with its own limits; this is optional.
 - [ ] **Background AI work:** if your AI plan allows more than 15 requests a minute, set `LLM_MAX_RPM` in `.env`, or the first sync of a large tool is slow ([.env.example](../.env.example), "Optional").
 - [ ] **Limits on AI use:** check the daily dollar and per-minute token limits fit your plan with your AI provider ([INSTALL.md](INSTALL.md), "Limits on AI use"). They are on by default.
-- [ ] **Agent mode** (Handbook carrying out actions in your tools, such as posting a Slack message or creating an issue): off until you turn it on. Every tool action starts off, and each one you turn on is either read-only or needs the person to approve a card before it runs (**Actions** in the sidebar). In Slack, `agent …` works once it is on; plain-word requests in DMs and channels have their own switches there. Space owners can switch tools off for their space. Leave it off if you are not ready for it.
+- [ ] **Agent mode** (Handbook carrying out actions in your tools, such as posting a Slack message or creating an issue): off until you turn it on. When you add a tool, its search and read actions and its everyday writes (send a message, create or update a doc, sheet, page or issue) start on; delete-type actions start off. Each write needs the person to approve a card before it runs, and you change any of it under **Actions** in the sidebar. In Slack, `agent …` works once it is on; plain-word requests in DMs and channels have their own switches there. Space owners can switch tools off for their space. Slack and Google tools are Slack's and Google's own MCP servers; their search tools start on as **Read** so people can name a channel or a file. Leave it off if you are not ready for it.
 - [ ] **Colleague answers:** decide who reviews answers shared through Ask a friend. Company-wide ones wait for an admin on **Colleague answers** (sidebar); a space's wait for its owner on the space's page. Nothing is used in answers until approved.
 
 ## 6. Invite your colleagues
@@ -103,7 +104,7 @@ We do not keep copies of your `.env` or your keys. If your security policy says 
 | --- | --- | --- |
 | `AUTH_JWT_SECRET` | Set a new value: `openssl rand -hex 32` | Everyone is signed out and signs in again. Nothing else changes. |
 | Connector app secrets (`SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`, `NOTION_CLIENT_SECRET`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET`) | Regenerate each in the tool's app settings and put the new value in `.env` | Connected tools keep working |
-| `LLM_API_KEY`, `LLM_AUX_API_KEY`, `CLAUDE_API_KEY`, `EMBEDDING_API_KEY`, `EMAIL_SENDGRID_API_KEY`, `EMAIL_RESEND_API_KEY`, `CLOUDINARY_API_SECRET` (those you set) | Create a new key with the provider, put it in `.env`, then delete the old key there | Nothing, once the new key is in place |
+| `LLM_API_KEY`, `CLAUDE_API_KEY`, `EMBEDDING_API_KEY`, `EMAIL_SENDGRID_API_KEY`, `EMAIL_RESEND_API_KEY`, `CLOUDINARY_API_SECRET` (those you set) | Create a new key with the provider, put it in `.env`, then delete the old key there | Nothing, once the new key is in place |
 | `EMAIL_SMTP_PASSWORD` | Change it on your mail server and in `.env` | Nothing |
 | A company model's key (**Model** in the sidebar) | Create a new key with the provider, save it on the **Model** page, then delete the old one there | Nothing |
 | `UPDATER_TOKEN` | Set a new value: `openssl rand -hex 32` | Nothing |

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -37,6 +38,29 @@ READERS: dict[str, Callable[[str, str], ProviderRead]] = {
 _LABELS = {"linear": "Linear", "google": "Google Drive", "notion": "Notion", "slack": "Slack"}
 
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="livetools")
+
+#: (org, space, provider) -> monotonic time until which that connection is not read live.
+# ponytail: per process, and one API process runs today. If the API scales out, keep
+# this in Redis (app/ratelimit) so every instance pauses together.
+_PAUSED: dict[tuple, float] = {}
+_PAUSED_LOCK = threading.Lock()
+
+
+def _pause_key(request: LiveRequest, provider: str) -> tuple:
+    return (request.org_id, request.workspace_id, provider)
+
+
+def _is_paused(request: LiveRequest, provider: str) -> bool:
+    with _PAUSED_LOCK:
+        return _PAUSED.get(_pause_key(request, provider), 0.0) > time.monotonic()
+
+
+def _pause(request: LiveRequest, provider: str) -> None:
+    now = time.monotonic()
+    with _PAUSED_LOCK:
+        for key in [k for k, until in _PAUSED.items() if until <= now]:
+            del _PAUSED[key]
+        _PAUSED[_pause_key(request, provider)] = now + base.RATE_LIMIT_PAUSE_SECONDS
 
 
 def refresh(
@@ -169,6 +193,11 @@ def _read_all(targets, request: LiveRequest, guard_settings: GuardSettings | Non
         if token is None:
             futures.append((doc, provider, external_id, title, source_uri, None, failure))
             continue
+        if _is_paused(request, provider):
+            # It said "too many" moments ago: asking again only spends the same budget.
+            logger.info("livetools.skip reason=rate_limit_pause provider=%s", provider)
+            futures.append((doc, provider, external_id, title, source_uri, None, base.RATE_LIMITED))
+            continue
         future = _POOL.submit(
             contextvars.copy_context().run, READERS[provider], token, external_id
         )
@@ -188,6 +217,8 @@ def _read_all(targets, request: LiveRequest, guard_settings: GuardSettings | Non
                 result = ProviderRead(base.ERROR, reason=type(exc).__name__)
         if result.outcome == base.REAUTH:
             _mark_reauth(request, provider)
+        if result.outcome == base.RATE_LIMITED and future is not None:
+            _pause(request, provider)
         if result.reason and result.outcome != base.OK:
             logger.info("livetools.reason provider=%s outcome=%s reason=%s",
                         provider, result.outcome, result.reason)

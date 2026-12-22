@@ -44,11 +44,14 @@ Slack calls Handbook at its public address for events and buttons, so the bot wo
 2. **Event Subscriptions → Subscribe to events on behalf of users**: add `message.im` → **Save Changes**.
 3. If Slack shows a banner asking to reinstall the app, press it. Nobody reconnects Slack in Handbook; people sign in for Ask a friend the first time they send by Slack.
 
+**Slack app created from an install package of version 0.4.1 or earlier?** Agent mode now posts through Slack's own MCP server. In Slack's app settings, open **Agents** and turn **Slack Model Context Protocol (MCP) Server** on (leave **Agent experience** off). Agent mode also asks for every user scope Slack's MCP server supports (search, canvases, reactions and more), so all of Slack's tools are listed: open **App Manifest**, paste the template from the new package, save and reinstall the app. Then, in Handbook, remove Slack under **Actions** and add it again; each person signs in to it once more under **Account → Agent**.
+
 **What the template sets**
 - Two sign-in addresses: connecting Slack (also each person's **Connect Slack** for Ask a friend), and Agent mode.
 - The events address. Questions come in as @mentions and DMs; channel changes keep synced channels fresh.
 - Ask a friend: the user scopes `im:history` and `files:read` and the user event `message.im`, so Handbook notices when a colleague replies to a person's note (in the DM or in a thread under it) and can offer them to share it. Every other DM is dropped on arrival. A file in the reply is downloaded only after the colleague presses Share.
 - The interactivity address, for Agent mode's approval buttons and Ask a friend's **Share** / **Don't share**.
+- **MCP turned on** (`is_mcp_enabled`), so Agent mode can post through Slack's own MCP server (`mcp.slack.com`). Slack allows this only for an app kept inside your workspace: leave **Manage Distribution** off.
 - DMs to the bot turned on.
 - **Token rotation off.** Leave it off: Handbook keeps the bot's token, which does not expire.
 
@@ -107,7 +110,7 @@ Google has no app template, so this one is set up by hand in [Google Cloud Conso
 1. **Project.** Create a project (or pick one) in your company's Google organization.
 2. **APIs.** Under **APIs & Services → Library**, search for each of these and press **Enable**. Google refuses any call to an API that is not enabled (*"… API has not been used in project … or it is disabled"*), so enable them now, even if you turn on Agent mode later:
    - **Google Drive API** (always);
-   - **Google Docs API** and **Google Sheets API** (Agent mode: creating Docs and Sheets);
+   - **Google Docs API** and **Google Sheets API**, and the **Drive MCP API**, **Docs MCP API** and **Sheets MCP API** (Agent mode: Handbook works in Drive, Docs and Sheets through Google's own MCP servers; search the Library for `MCP`);
    - **Admin SDK API** (only with `GOOGLE_GROUPS_ENABLED=true`).
 3. **Consent screen.** Under **OAuth consent screen**, choose **Internal**.
    - Internal means only your company's accounts can sign in, and it skips Google's app review. Drive read access is a "restricted" scope, and External apps need a lengthy review to use it.
@@ -134,7 +137,7 @@ Google has no app template, so this one is set up by hand in [Google Cloud Conso
 | **Access blocked: … has not completed the Google verification process** | The app is External and in Testing, and this account is not a test user. Add it under **Audience → Test users** (OAuth consent screen → Test users on older consoles), then connect again. |
 | **Access blocked: … can only be used within its organization** | The app is Internal, and this account is outside your Google Workspace. Sign in with a company account. |
 | **Error 400: redirect_uri_mismatch** | The redirect URI in the client differs from the one Handbook sent. Connecting Drive uses `https://<domain>/api/auth/google/callback`; connecting Google in **Agent mode** uses `https://<domain>/api/act/mcp/callback`. Both must be listed, exactly: `https`, your domain, no trailing `/`. Google can take a few minutes to apply a change. |
-| **Agent mode: "Google Docs API (or Sheets API) has not been used in project … or it is disabled"** | Enable that API (step 2), wait a few minutes, and try again. |
+| **Agent mode: "… API has not been used in project … or it is disabled"** (Docs, Sheets, or a Drive/Docs/Sheets **MCP** API) | Enable that API (step 2), wait a few minutes, and try again. |
 | **"Google hasn't verified this app"** | Expected for a Testing app. Click **Continue** (under **Advanced** if shown). |
 
 **Optional, off by default**
@@ -146,8 +149,10 @@ After turning it on, connect Google again once so it can ask for the extra permi
 
 **Scopes Handbook asks for:**
 - **Connecting Drive:** `drive.readonly`, `documents.readonly`.
-- **Agent mode:** `openid`, `email`, `drive.file` (only files Handbook creates or is given), `documents`, `spreadsheets`.
+- **Agent mode:** `openid`, `email`, `drive.file` (only files Handbook creates or is given), `documents`, `spreadsheets`. One sign-in covers Google's Drive, Docs and Sheets MCP servers.
 - **Cleanup, Move to Trash:** `drive`, asked from each reviewer with their own account the first time they move a file. Drive still decides what they may move. It uses the same redirect URI as connecting Drive. `drive` is a restricted scope: an **Internal** app needs no review; an External app in Testing works only for its test users.
+
+**Google's MCP servers count against your Cloud project.** Google starts billing heavy use of Drive and its MCP servers by tier from 1 April 2027; see your project's **Quotas** page.
 
 ---
 
@@ -215,28 +220,22 @@ Linear has no app template.
 
 Agent mode lets people ask Handbook to do things in a tool, such as post a Slack message or create a GitHub issue. Each action is shown on a card and runs only when they approve it.
 
-- **Slack, Google and GitHub:** Agent mode uses the apps above, through the second address you added to each. Nothing more to set up.
-- **Notion and Linear:** Agent mode signs people in through Notion's and Linear's own hosted servers. No extra app is needed.
+Every tool in Agent mode is that vendor's own MCP server. Handbook runs none of its own. Only these five can be added: there is no option to add another MCP server by its address.
 
-Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first, then tool by tool. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. In Slack, `agent …` works once the company switch is on; asking in plain words needs the **DMs** or **channels** switch on the same page.
+- **Slack:** Slack's server (`mcp.slack.com`), signed in through your Slack app (MCP on, see above), with each person's own Slack account. A post always goes out as that person, never the bot.
+- **Google:** Google's Drive, Docs and Sheets servers, shown as one **Google Workspace** tile with one sign-in, through your Google client (the three MCP APIs enabled, see above). Handbook writes cells as plain values: a formula is refused. It shares a file only with someone in your company, never by public link or to a Chat space.
+- **GitHub:** GitHub's server, through the GitHub App above (second callback address).
+- **Notion and Linear:** their own hosted servers. No extra app is needed.
 
-### Add another MCP server
+These tools take ids, not names, so the tools that find things (for Google, **search_files**; for Slack, its search and list tools) start on as **Read**: people can say "the Sheet *Q4 plan*" or "#general".
 
-Any tool with a remote MCP server can be added. It must:
-- be at a public `https://` address (Streamable HTTP);
-- either need no sign-in, or support MCP's standard sign-in: dynamic client registration and PKCE. Otherwise Handbook says *"The server doesn't let apps register themselves"*.
-
-Steps:
-1. **Actions → + Custom server**: a **Name** (for example `Asana`) and the **MCP server address** → **Add**.
-2. If the server needs sign-in, its tools are listed once you sign in yourself: **Account → Agent → Your sign-ins → Sign in**, then **Refresh tools** on **Actions**.
-3. Turn on each tool. All start off. A tool can run as **Read** (no card) only if the server marks it read-only; otherwise it is a **Write** with a card.
-4. Each person signs in with their **own** account under **Account → Agent** the first time. Handbook registers itself with the server, so you create no app and enter no key; sign-ins return to `https://<domain>/api/act/mcp/callback`.
+Agent mode is off until an admin turns it on under **Actions** (sidebar): the company switch first. When a tool is added, its reads and everyday writes (send a message, create or update a doc, sheet, page or issue) start on and delete-type actions start off; change any of them there. Each tool is off, read (used while drafting) or write (a card the person approves). Each person signs in to each tool with their own account the first time they use it, and every write goes out under that account. In Slack, `agent …` works once the company switch is on; asking in plain words needs the **DMs** or **channels** switch on the same page.
 
 A tool whose definition changes is turned off until you turn it on again. **Remove** forgets everyone's sign-in to it.
 
 ## Your company's own Google and Slack app (optional)
 
-**Sources** also lets an admin enter a Google or Slack app there instead of in `.env`. A self-hosted install does not need this: the apps in `.env` are enough. If you do enter one, it replaces the `.env` app for your company, and every connection to that tool must be connected again (a sign-in belongs to the app that issued it). A Slack app entered there uses its own events and interactivity addresses, which **Sources** shows.
+**Sources** also lets an admin enter a Google or Slack app there instead of in `.env`. A self-hosted install does not need this: the apps in `.env` are your company's own apps and are enough (keep the Slack app's **Manage Distribution** off, or Slack's MCP server refuses it). If you do enter one, it replaces the `.env` app for your company, and every connection to that tool must be connected again (a sign-in belongs to the app that issued it). A Slack app entered there uses its own events and interactivity addresses, which **Sources** shows.
 
 ## If something does not connect
 

@@ -31,7 +31,7 @@ from dotenv import load_dotenv
 from app.config.settings import LLMSettings
 from app.core.exceptions import ConfigurationError
 from app.llm import adapters
-from app.llm.factory import aux_endpoint, main_endpoint
+from app.llm.factory import background_endpoint, main_endpoint
 
 
 def check(settings: LLMSettings, *, client_for=None) -> list[str]:
@@ -42,8 +42,8 @@ def check(settings: LLMSettings, *, client_for=None) -> list[str]:
             "LLM check: WARNING LLM_ADAPTER is not set; using LLM_BASE_URL as-is. "
             f"Set it to one of: {', '.join(sorted(adapters.ADAPTERS))}"
         )
-    for label, resolve in (("LLM", main_endpoint), ("LLM_AUX", aux_endpoint)):
-        if label == "LLM_AUX" and not (settings.aux_model or settings.aux_has_own_endpoint):
+    for label, resolve in (("LLM", main_endpoint), ("LLM_BACKGROUND", background_endpoint)):
+        if label == "LLM_BACKGROUND" and not settings.background_model:
             continue  # identical to the main model, already checked
         try:
             endpoint = resolve(settings)

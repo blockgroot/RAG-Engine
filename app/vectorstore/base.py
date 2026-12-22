@@ -416,6 +416,35 @@ class VectorStore(ABC):
             "this vector store does not support replacing source document chunks"
         )
 
+    def chunk_contexts(
+        self, org_id: str, *, provider: str, external_id: str, workspace_id: str | None = None
+    ) -> dict[str, str]:
+        """Stored contextual prefixes of one document, by chunk hash. Optional:
+        a store without them makes every chunk a model call, as before."""
+        return {}
+
+    def stored_injection_scores(
+        self, org_id: str, *, provider: str, external_id: str,
+        workspace_id: str | None = None, model: str,
+    ) -> dict[str, float]:
+        """This document's stored chunks scored by ``model``, by exact content, so
+        a re-sync scores only chunks whose text changed. Optional: a store without
+        them scores every chunk, as before."""
+        return {}
+
+    def save_chunk_contexts(
+        self, org_id: str, document_id: str, prefixes: dict[str, str], *, pending: bool = False
+    ) -> None:
+        """Make ``prefixes`` the document's whole set (stale hashes go), and mark
+        whether chunks it should have context for still have none. Optional."""
+
+    def context_pending_ids(
+        self, org_id: str, *, provider: str, workspace_id: str | None = None, limit: int = 100
+    ) -> list[str]:
+        """External ids of this connection's documents still waiting for
+        context, at most ``limit``. Optional."""
+        return []
+
     def set_source_document_access(
         self,
         org_id: str,

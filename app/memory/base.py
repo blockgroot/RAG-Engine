@@ -12,6 +12,11 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 
+#: Turns folded into the summary per background call. Until that many have left
+#: the verbatim window they stay verbatim (``get_context``), so the rewrite sees
+#: them either way and the fold costs a third of the calls.
+FOLD_EVERY = 3
+
 
 @dataclass(frozen=True)
 class Turn:
@@ -98,7 +103,9 @@ class ConversationStore(ABC):
 
     @abstractmethod
     def get_context(self, conversation_id: str, recent_turns: int) -> ConversationContext:
-        """Return the summary plus the most recent ``recent_turns`` turns."""
+        """Return the summary, the most recent ``recent_turns`` turns, and before
+        them any turn not yet folded into the summary (at most ``FOLD_EVERY - 1``).
+        """
         raise NotImplementedError
 
     @abstractmethod

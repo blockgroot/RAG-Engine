@@ -288,6 +288,46 @@ def test_rate_limited_request_is_retried_then_succeeds(monkeypatch):
     assert len(calls) == 2
 
 
+def test_secondary_rate_limit_403_is_retried_not_called_forbidden(monkeypatch):
+    """GitHub's secondary limit is a 403: it was read as "forbidden" and never retried."""
+    reader, calls = _reader(
+        monkeypatch,
+        [
+            {"status": 403, "headers": {"Retry-After": "2"},
+             "text": "You have exceeded a secondary rate limit."},
+            {"status": 200, "text": "# Handbook"},
+        ],
+    )
+
+    assert "Handbook" in reader.get_readme("handbook").content
+    assert len(calls) == 2
+
+
+def test_spent_hourly_budget_is_not_waited_out(monkeypatch):
+    """Remaining 0 with the reset far off: fail now, never spend more of that budget."""
+    import time as _time
+
+    reader, calls = _reader(
+        monkeypatch,
+        [{"status": 403, "headers": {"X-RateLimit-Remaining": "0",
+                                     "X-RateLimit-Reset": str(int(_time.time()) + 2400)}}] * 3,
+    )
+
+    with pytest.raises(SourceError, match="rate limited"):
+        reader.get_readme("handbook")
+    assert len(calls) == 1
+
+
+def test_a_plain_403_is_still_a_refusal(monkeypatch):
+    reader, calls = _reader(
+        monkeypatch, [{"status": 403, "json": {"message": "Resource not accessible"}}] * 3
+    )
+
+    with pytest.raises(SourceError, match="forbidden"):
+        reader.get_readme("handbook")
+    assert len(calls) == 1
+
+
 def test_server_error_is_retried(monkeypatch):
     reader, calls = _reader(
         monkeypatch,

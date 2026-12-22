@@ -56,16 +56,20 @@ function googleSteps(app: ConnectorApp): Step[] {
       links: [{ href: "https://console.cloud.google.com/projectcreate", label: "Open Google Cloud" }],
     },
     {
-      title: "Turn on three Google services",
+      title: "Turn on six Google services",
       body: (
         <p>
-          Open each one, check the project at the top says <b>Handbook</b>, and press <b>Enable</b>.
+          Open each one, check the project at the top says <b>Handbook</b>, and press <b>Enable</b>. The
+          three MCP services let Agent mode work in Drive, Docs and Sheets.
         </p>
       ),
       links: [
         { href: "https://console.cloud.google.com/apis/library/drive.googleapis.com", label: "Drive" },
         { href: "https://console.cloud.google.com/apis/library/docs.googleapis.com", label: "Docs" },
         { href: "https://console.cloud.google.com/apis/library/sheets.googleapis.com", label: "Sheets" },
+        { href: "https://console.cloud.google.com/apis/library/drivemcp.googleapis.com", label: "Drive MCP" },
+        { href: "https://console.cloud.google.com/apis/library/docsmcp.googleapis.com", label: "Docs MCP" },
+        { href: "https://console.cloud.google.com/apis/library/sheetsmcp.googleapis.com", label: "Sheets MCP" },
       ],
     },
     {
@@ -132,6 +136,16 @@ function slackSteps(app: ConnectorApp, fallback: ReactNode): Step[] {
         <p>
           In Slack, open <b>Event Subscriptions</b> and press <b>Retry</b> next to the Request URL. It
           should say <b>Verified</b>.
+        </p>
+      ),
+    },
+    {
+      title: "Check Agent mode can use Slack",
+      body: (
+        <p>
+          In Slack, open <b>Agents</b> and check <b>Slack Model Context Protocol (MCP) Server</b> is <b>On</b>{" "}
+          (the app was created with it on). Leave <b>Manage Distribution</b> off: Slack lets only an app
+          kept inside your workspace use it.
         </p>
       ),
     },

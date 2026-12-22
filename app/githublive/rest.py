@@ -12,6 +12,8 @@ see), never "deleted", and is never retried.
 
 from __future__ import annotations
 
+import logging
+import random
 import time
 from datetime import datetime
 
@@ -38,6 +40,32 @@ _JSON_ACCEPT = "application/vnd.github+json"
 _TRUNCATION_MARKER = "\n\n[... truncated: content was too long to include in full ...]"
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 _MAX_BACKOFF_SECONDS = 8.0
+#: GitHub's advice when a secondary limit names no wait: at least a minute.
+_SECONDARY_DEFAULT_SECONDS = 60.0
+
+logger = logging.getLogger(__name__)
+
+
+def _rate_limit_wait(response: httpx.Response) -> float | None:
+    """Seconds GitHub asks us to wait, or None when this is not a rate limit.
+
+    GitHub says "rate limit" with a 403 as well as a 429: ``Retry-After`` (secondary
+    limit), ``X-RateLimit-Remaining: 0`` (the hourly budget, until ``X-RateLimit-Reset``),
+    or only the body ("secondary rate limit"). A 403 without these is a real refusal.
+    """
+    if response.status_code not in (403, 429):
+        return None
+    headers = response.headers
+    try:
+        if headers.get("Retry-After"):
+            return max(float(headers["Retry-After"]), 0.0)
+        if headers.get("X-RateLimit-Remaining") == "0":
+            return max(float(headers.get("X-RateLimit-Reset") or 0) - time.time(), 0.0)
+    except ValueError:
+        pass
+    if "secondary rate limit" in response.text.lower():
+        return _SECONDARY_DEFAULT_SECONDS
+    return None  # a bare 429 backs off below; a bare 403 is a real refusal
 
 
 class EmptyRepositoryError(SourceError):
@@ -431,6 +459,22 @@ class RestGitHubReader(GitHubReader):
             if status < 400:
                 return response
 
+            wait = _rate_limit_wait(response)
+            if wait is not None:
+                logger.warning(
+                    "github rate limited: status=%s attempt=%s wait=%.0fs", status, attempt, wait
+                )
+                # A wait past our cap (the hourly budget resetting in 40 min) is not
+                # waited out: retrying sooner only spends more of the same budget.
+                if wait > _MAX_BACKOFF_SECONDS or attempt >= attempts:
+                    raise SourceError(
+                        f"GitHub request for {what} was rate limited; "
+                        f"GitHub asks to wait {wait:.0f}s."
+                    )
+                self._sleep_for(attempt, str(wait))
+                last_detail = f"HTTP {status} (rate limited)"
+                continue
+
             if status in _RETRYABLE_STATUS and attempt < attempts:
                 self._sleep_for(attempt, response.headers.get("Retry-After"))
                 last_detail = f"HTTP {status}"
@@ -477,4 +521,5 @@ class RestGitHubReader(GitHubReader):
                 delay = min(max(float(retry_after), 0.0), _MAX_BACKOFF_SECONDS)
             except ValueError:
                 pass
-        time.sleep(delay)
+        # Jitter: readers refused together (chart refresh threads) do not retry together.
+        time.sleep(delay + random.uniform(0, 0.5))

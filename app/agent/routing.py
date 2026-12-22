@@ -23,7 +23,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
-from ..config.settings import EmbeddingSettings, RagSettings
+from ..config.settings import DecomposeSettings, EmbeddingSettings, RagSettings
 from .orchestration import DIRECT_AGENT_KEYS, INSIGHTS_KEY, POLICY_KEY, WORKSPACE_KEY
 
 _ROUTING_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="routing-probe")
@@ -607,6 +607,19 @@ def _table_answers_on() -> bool:
         return False
 
 
+def _note_pipeline_answers(question: str, intent, rewritten: bool) -> None:
+    """Keep what the check answered for the pipeline, keyed by the text each is for:
+    the rewrite by the question as typed, the split by the question it splits."""
+    from ..rag import check_memo
+
+    standalone = getattr(intent, "standalone", None)
+    check_memo.note(check_memo.STANDALONE, question, standalone)
+    parts = getattr(intent, "parts", None)
+    if parts is not None and (standalone or not rewritten):
+        check_memo.note(check_memo.PARTS, standalone or question, parts)
+    check_memo.note(check_memo.FACTS, question, getattr(intent, "facts", None))
+
+
 def _try_question_route(
     question: str,
     connected: set[str],
@@ -625,19 +638,39 @@ def _try_question_route(
     so the cosine router runs. Never raises. ``live_out`` gets ``needs_live``.
     """
     from ..insights.resolve import CHART_MODE_HINT, classify_route, with_earlier
+    from ..rag import check_memo
+    from ..rag.decompose import looks_compound
+    from ..rag.scope_intent import note_scope_verdict, wants_scope_verdict
 
     tables_on = viewer is not None and _table_answers_on()
+    # In a space the pipeline asks "about the whole collection?"; asked here
+    # instead, in the call that already runs, saves that call.
+    overview = (workspace_id is not None and wants_scope_verdict()
+                and RagSettings.from_env().scope_whole_max_chunks > 0)
     # A follow-up is read with the question it continues (table check only).
     checked = with_earlier(question, context) if tables_on else question
     # Beside the check, not after it: SQL only, so it adds no wait.
     names_sheet = (_ROUTING_POOL.submit(_names_a_sheet, checked, org_id, workspace_id, viewer)
                    if tables_on else None)
+    # The pipeline's own small calls, answered here when the edge left what they
+    # read: the follow-up rewrite, the split into sub-questions, personal facts.
+    follow_up = check_memo.recall(check_memo.CONVERSATION, question)
+    # The split only where the pipeline would split: a question that looks
+    # compound as typed (a follow-up that only becomes compound when rewritten
+    # is split by the pipeline's own call, as before).
+    parts = (check_memo.memo_open() and DecomposeSettings.from_env().enabled
+             and looks_compound(question))
+    facts_known = check_memo.recall(check_memo.FACTS_WANTED, question)
     try:
         intent = classify_route(checked, github="github" in connected, table=tables_on,
-                                reshape=reshape)
+                                reshape=reshape, overview=overview, follow_up=follow_up,
+                                parts=parts, facts_known=facts_known)
     except Exception:  # noqa: BLE001
         logger.warning("Agent routing: question check failed", exc_info=True)
         return None
+    if overview and checked == question:
+        note_scope_verdict(question, getattr(intent, "overview", None))
+    _note_pipeline_answers(question, intent, follow_up is not None)
     if live_out is not None:
         live_out.append(getattr(intent, "needs_live", None))
     if chart_out is not None:
