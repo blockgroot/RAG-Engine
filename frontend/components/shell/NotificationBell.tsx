@@ -120,22 +120,30 @@ export function NotificationBell() {
     };
   }, [open, place]);
 
-  useEffect(() => {
-    let live = true;
+  // Everything, on load, on opening the bell and on coming back to the tab: a
+  // sign-in found expired while a page was open (Agent mode's Linear) never
+  // reached a bell loaded once. Not on a timer: it also starts gap grouping.
+  const load = useCallback(() => {
     api
       .notifications()
       .then((r) => {
-        if (!live) return;
         setDismissed(readDismissed());
-        // Ask a friend's lines are refreshed by the poll below; the rest only here.
         setRest(r.items.filter((n) => !ASK_FRIEND_KINDS.has(n.kind)));
         setReplies(r.items.filter((n) => ASK_FRIEND_KINDS.has(n.kind)));
       })
       .catch(() => {});
-    return () => {
-      live = false;
-    };
   }, []);
+
+  useEffect(() => {
+    load();
+    const back = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [load]);
+
+  useEffect(() => {
+    if (open) load();
+  }, [open, load]);
 
   // Ask a friend lines show up within a minute while the tab is open, and at
   // once on coming back to it. Paused while hidden.
@@ -184,7 +192,7 @@ export function NotificationBell() {
         className="bell-btn"
         aria-expanded={open}
         aria-label={
-          items.length ? `${items.length} things need attention` : "Nothing needs attention"
+          items.length === 1 ? "1 thing needs attention" : items.length ? `${items.length} things need attention` : "Nothing needs attention"
         }
         onClick={() => setOpen((o) => !o)}
       >

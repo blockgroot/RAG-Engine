@@ -55,72 +55,32 @@ const SIZING = [
 ];
 
 /** Handbook has not tested every provider's models, so the choice of model is
- *  the admin's. Said once here; shown in the briefing and above the chooser. */
+ *  the admin's. Shown above the model chooser. */
 function ModelWarning() {
   return (
     <p className="banner banner-warn">
-      <strong>Handbook has not tested every model.</strong> Answers depend on the model you choose. A weaker model can
-      misread your documents (for example, miss an exception), give incomplete answers, or guess instead of saying it
-      doesn&rsquo;t know. Handbook still keeps access rules, sources and approvals in place, but cannot make a weak
-      model read better. Prefer a recent, general-purpose model from a provider you trust with company data.
+      <strong>Handbook hasn&rsquo;t tested every model.</strong> A weaker one can misread documents or guess. Prefer a
+      recent, general-purpose model.
     </p>
   );
 }
 
 /** What the key is used for and how large it should be, so a company's own
  *  provider limit, not Handbook, is what decides whether answers keep flowing.
- *  Opens by itself only until the admin first closes it (remembered in this
- *  browser), and never once a key is connected: shown on every visit it nagged. */
-const BRIEFING_CLOSED = "hb.keyBriefing.closed";
-
-function KeyBriefing({ hasKey }: { hasKey: boolean }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    let closedBefore = false;
-    try {
-      closedBefore = localStorage.getItem(BRIEFING_CLOSED) === "1";
-    } catch {
-      /* storage blocked: just start closed below if a key exists */
-    }
-    setOpen(!hasKey && !closedBefore);
-  }, [hasKey]);
+ *  Shown only once the admin picks a provider: on every page load it nagged. */
+function KeyBriefing() {
   return (
-    <details
-      className="cm-section cm-brief"
-      open={open}
-      onToggle={(e) => {
-        const now = e.currentTarget.open;
-        setOpen(now);
-        if (!now && !hasKey) {
-          try {
-            localStorage.setItem(BRIEFING_CLOSED, "1");
-          } catch {
-            /* not remembered; it opens again next visit */
-          }
-        }
-      }}
-    >
-      <summary>What your key is used for, and how big it should be</summary>
-      <p className="ms-note">
-        Handbook uses this key for <strong>everything</strong>: answering questions (chat, Slack, charts and Agent mode)
-        and preparing your documents when they sync. Your documents never go through a model of ours.
-      </p>
-      <ModelWarning />
-      <p className="ms-note">
-        <strong>Document syncs use the most.</strong> The first time a document is indexed, the model writes a short note
-        on what each part is about (so search finds it) and reads figures written in sentences (for charts): roughly
-        10,000 to 15,000 tokens per document, about 13 million per 1,000 documents. Later syncs only redo changed
-        documents. Your documents are searchable straight away; this work catches up in the background.
-      </p>
-      <p className="ms-note">
-        <strong>Per-minute limits your provider account should allow</strong>, for questions at busy moments, with room
-        left over for syncs:
-      </p>
+    <details className="cm-section cm-brief" open>
+      <summary>Before you connect</summary>
+      <ul className="ms-note cm-brief-tips">
+        <li>The key runs everything: answers and document syncs. Make the default a fast, low-cost chat model.</li>
+        <li>Syncs cost most: about 10,000&ndash;15,000 tokens per new document.</li>
+        <li>If the provider&rsquo;s limit is hit, people are asked to wait; syncs catch up later.</li>
+      </ul>
       <table className="cm-brief-table">
         <thead>
           <tr>
-            <th scope="col">People using Handbook</th>
-            <th scope="col">Questions in a busy minute</th>
+            <th scope="col">People</th>
             <th scope="col">Input tokens / min</th>
             <th scope="col">Output tokens / min</th>
           </tr>
@@ -129,32 +89,12 @@ function KeyBriefing({ hasKey }: { hasKey: boolean }) {
           {SIZING.map((row) => (
             <tr key={row.people}>
               <th scope="row">{row.people}</th>
-              <td>{row.questions}</td>
               <td>{row.input}</td>
               <td>{row.output}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <ul className="ms-note cm-brief-tips">
-        <li>
-          A new provider account starts on its lowest tier, which is often below these figures. Check your tier&rsquo;s
-          limits in the provider&rsquo;s console before connecting a large folder; tiers rise with spend.
-        </li>
-        <li>
-          Your default model also prepares documents, so its price multiplies sync cost. A fast, low-cost model (a
-          &ldquo;Haiku&rdquo; or &ldquo;mini&rdquo; class) is enough as the default; people can still pick a larger one per
-          question.
-        </li>
-        <li>
-          If the key reaches its provider limit, people see &ldquo;Please wait a moment and try again&rdquo;. Nothing is
-          lost: unfinished sync work is picked up on the next sync.
-        </li>
-        <li>
-          Usage limits below are optional and count answers. If you set one per person, allow at least 40,000 tokens a
-          minute so one question fits.
-        </li>
-      </ul>
     </details>
   );
 }
@@ -270,6 +210,7 @@ export default function AdminModelPage() {
   const [saved, setSaved] = useState<OrgModel | null>(null);
 
   const [preset, setPreset] = useState("openai");
+  const [picked, setPicked] = useState(false);
   const [apiKey, setApiKey] = useState("");
   // Set only when the provider publishes no model list: then the admin types IDs.
   const [typeIds, setTypeIds] = useState(false);
@@ -373,6 +314,7 @@ export default function AdminModelPage() {
       await api.deleteOrgModel();
       setSaved(null);
       setReplacing(false);
+      setPicked(false);
       return "Removed. Everyone is back to the built-in models.";
     });
 
@@ -450,13 +392,12 @@ export default function AdminModelPage() {
             </header>
           )}
 
-          <KeyBriefing hasKey={!!saved} />
-
           {(!saved || replacing || typeIds) && (
             <form onSubmit={save} className="ms-form cm-section">
               {saved && <h3 className="cm-sub">Replace the key or refresh its models</h3>}
               <label className="ms-field-label">Provider</label>
-              <ProviderGrid presets={presets} value={preset} onChange={(p) => { setPreset(p); setTypeIds(false); }} disabled={busy} />
+              <ProviderGrid presets={presets} value={preset} onChange={(p) => { setPreset(p); setTypeIds(false); setPicked(true); }} disabled={busy} />
+              {picked && <KeyBriefing />}
               <label className="ms-field-label" htmlFor="apiKey">API key</label>
               <IconInput
                 icon="lock"
@@ -477,7 +418,7 @@ export default function AdminModelPage() {
               )}
               <div className="ms-actions">
                 {saved && (
-                  <button className="button button-secondary button-sm" type="button" onClick={() => { setReplacing(false); setTypeIds(false); }} disabled={busy}>
+                  <button className="button button-secondary button-sm" type="button" onClick={() => { setReplacing(false); setTypeIds(false); setPicked(false); }} disabled={busy}>
                     Cancel
                   </button>
                 )}
