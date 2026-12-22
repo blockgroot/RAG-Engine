@@ -396,6 +396,12 @@ class SlackAdapter(SourceAdapter):
                 cursor = (data.get("response_metadata") or {}).get("next_cursor")
                 if not cursor:
                     break
+            if seen == 0 and not failed:
+                # Slack said "ok" with NO message at all for a selected channel (a
+                # reinstalled app's bot outside it reads this way): no proof that
+                # anything was deleted. Production's #hb-testing index was wiped so.
+                # ponytail: blocks every deletion this sync, per channel if it matters.
+                self.listing_complete = False
             if len(refs) == listed_before and not failed:
                 logger.warning(
                     "slack: %s listed no threads: Slack returned %d messages in the last "

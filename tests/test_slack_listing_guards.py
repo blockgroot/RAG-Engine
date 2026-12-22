@@ -116,3 +116,18 @@ def test_a_channel_that_lists_nothing_says_why(monkeypatch, caplog):
         assert SlackAdapter(token="xoxb", channel_ids=["C1"]).list_documents() == []
     assert "C1 listed no threads: Slack returned 3 messages" in caplog.text
     assert "(1 system, 1 from or to the bot, 1 too short)" in caplog.text
+
+
+def test_a_channel_slack_returns_empty_deletes_nothing(monkeypatch):
+    """Production, 22 Dec: a reinstalled app read #hb-testing as empty ("ok", no
+    messages) and the sync deleted every indexed thread of it."""
+    def fake_get(url, *, params=None, headers=None, timeout=None):
+        if url.endswith("conversations.list"):
+            return FakeResponse({"ok": True, "channels": [{"id": "C1", "name": "a", "is_private": False}]})
+        return FakeResponse({"ok": True, "messages": []})
+
+    monkeypatch.setattr("app.sources.slack.httpx.get", fake_get)
+    adapter = SlackAdapter(token="xoxb", channel_ids=["C1"])
+    assert adapter.list_documents() == []
+    assert adapter.listing_complete is False
+    assert _removable(adapter, [f"C1:{_now_ts(2)}"], provider="slack") == []

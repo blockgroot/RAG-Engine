@@ -209,6 +209,9 @@ class AskIntent:
     #: A page, file or sheet the question named, copied from the question.
     #: Set only when those words are really in the question.
     named_document: str | None = None
+    #: The model said the table it picked holds another figure (deals for
+    #: revenue): the refusal stands; no fallback draws that page's table.
+    stand_in: bool = False
     #: The connector the question names, kept only when its quoted words are in
     #: the question and it is in scope. Then no other connector's rows are drawn.
     source: str | None = None
@@ -293,6 +296,8 @@ def _catalogue(metrics: list[registry.Metric], fields: dict | None = None,
             if known.get(d):
                 line += (f". {query.dim_label(metric, d)} names: "
                          + ", ".join(f'"{n}"' for n in known[d]))
+        if "state" in metric.dims and known.get("state"):
+            line += ". state names: " + ", ".join(f'"{n}"' for n in known["state"])
         lines.append(line)
     # Named once, so "label" in three metrics' option lists is not a mystery
     # and the model learns a tag breakdown counts an item under each tag.
@@ -743,7 +748,10 @@ def _prompt(
             "the column naming those people or items in its own table. "
             "Prefer a table when they ask about figures IN a document (sales, "
             "budget, revenue, headcount); prefer a metric for activity in the "
-            "apps (edits, pull requests, tasks).\n\n"
+            "apps (edits, pull requests, tasks). Never chart another figure as "
+            "a stand-in (deals for revenue, months for regions): when the table "
+            "you pick holds no column for the figure or the breakdown they asked "
+            "about, set is_the_figure_asked to false.\n\n"
             if tables else ""
         ) +
         f"Periods: {', '.join(registry.PERIODS)}\n"
@@ -766,6 +774,7 @@ def _prompt(
         + ('"table": "<T handle or null>", "value": "<number column or null>", '
            '"versus": {"table": "<T handle>", "value": "<number column>", '
            '"measure": "sum|count|average", "group_by": "<column>", "filters": {}} or null, '
+           '"is_the_figure_asked": true|false, '
            if tables else "") +
         '"period": "<period>", '
         '"period_words": "<their exact words asking for that period, or null>", '
@@ -921,13 +930,41 @@ def _label_evidence(question: str) -> tuple[set[str], set[str]]:
     return providers, words
 
 
+def _typed_state(intent: AskIntent, question: str, names: dict | None) -> AskIntent:
+    """A state the asker TYPED ("in Backlog") is that state: an exact state wins
+    over the "open"/"closed" group, and is never a team. Only when the question
+    holds exactly one real state of the metric (``store.scope_names``) and the
+    chart is not already broken down by state."""
+    spec = intent.spec
+    if intent.kind != "chart" or spec is None or spec.table_id:
+        return intent
+    try:
+        metric = registry.get(spec.metric)
+    except KeyError:
+        return intent
+    if "state" not in metric.dims or {spec.group_by, spec.split_by} & {"state", "progress"}:
+        return intent
+    states = ((names or {}).get((metric.provider, metric.kind)) or {}).get("state") or []
+    asked = f" {_squashed(question)} "
+    typed = [s for s in states
+             if len(_squashed(s).replace(" ", "")) >= 3 and f" {_squashed(s)} " in asked]
+    if len(typed) != 1:
+        return intent
+    state = typed[0]
+    filters = tuple(sorted([*((d, v) for d, v in spec.filters if d != "state"), ("state", state)]))
+    focus = None if spec.focus and _squashed(spec.focus) == _squashed(state) else spec.focus
+    return replace(intent, spec=replace(spec, filters=filters, focus=focus))
+
+
 def _name_evidence(question: str, names: dict | None) -> set[str]:
     """Connectors holding a real subject or person the question names
     (``store.scope_names``). A name on two connectors decides nothing."""
     asked = f" {_squashed(question)} "
     owners: dict[str, set[str]] = {}
     for (provider, _kind), dims in (names or {}).items():
-        for values in dims.values():
+        for dim, values in dims.items():
+            if dim not in ("subject", "actor"):
+                continue
             for value in values:
                 phrase = _squashed(str(value))
                 if len(phrase.replace(" ", "")) < 3 or f" {phrase} " not in asked:
@@ -1219,7 +1256,9 @@ def classify_question(
     source = _quoted_source(
         question, reply, set(providers) | {t.provider for t in offered if t.provider},
     )
-    if not fail_open and not (intent.kind == "chart" and intent.spec is not None):
+    stand_in = intent.kind == "refuse" and \
+        (_json_object(reply) or {}).get("is_the_figure_asked") is False
+    if not stand_in and not fail_open and not (intent.kind == "chart" and intent.spec is not None):
         # Chart mode, and the model said "written answer" or named no metric.
         # A page in the question that we already offered is still a chart.
         rescued = _chart_the_named_table(question, reply, handles)
@@ -1231,6 +1270,7 @@ def classify_question(
     intent = _align_connector(replace(intent, source=source), question, metrics,
                               handles, fields, names)
     intent = _typed_values(intent, question, handles)
+    intent = _typed_state(intent, question, names)
     intent = _table_period_axis(intent, question, reply, handles)
     intent = _table_range(intent, question, reply, handles)
     return replace(
@@ -1239,6 +1279,7 @@ def classify_question(
         needs_live=parse_live(reply),
         named_document=_quoted_document(question, reply),
         source=source,
+        stand_in=stand_in,
     )
 
 

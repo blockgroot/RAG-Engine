@@ -478,9 +478,10 @@ def scope_names(
     *, org_id: str, workspace_id: str | None, days: int, viewer: "Viewer | None" = None,
     limit: int = MAX_NAMES_SHOWN,
 ) -> dict[tuple[str, str], dict[str, list[str]]]:
-    """The real ``subject`` and ``actor`` values per (provider, kind), most
-    active first: what the classifier may pick a focus or person from ("our
-    team" names nothing). Viewer-filtered: they reach a prompt and a refusal.
+    """The real ``subject``, ``actor`` and ``state`` values per (provider,
+    kind), most active first: what the classifier may pick a focus, person or
+    state from ("our team" names nothing; "Backlog" is a state, not a team).
+    Viewer-filtered: they reach a prompt and a refusal.
     """
     access, access_params = _viewer_filter(viewer, org_id, workspace_id)
     where = _scoped(
@@ -499,6 +500,10 @@ def scope_names(
             SELECT provider, kind, 'actor', actor, count(*)
               FROM activity_facts {where} AND actor IS NOT NULL
              GROUP BY provider, kind, actor
+            UNION ALL
+            SELECT provider, kind, 'state', state, count(*)
+              FROM activity_facts {where} AND state IS NOT NULL
+             GROUP BY provider, kind, state
         )
         SELECT provider, kind, dim, name FROM (
             SELECT v.*, row_number() OVER (PARTITION BY provider, kind, dim

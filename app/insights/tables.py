@@ -437,6 +437,11 @@ def parse_pick(data: dict, handles: dict[str, TableRef]) -> TablePick | None:
     if not isinstance(handle, str) or handle.strip().upper() not in handles:
         return None
     table = handles[handle.strip().upper()]
+    if data.get("is_the_figure_asked") is False:
+        # The model's own word that this table is a stand-in (deals for revenue):
+        # refused naming what it holds, never drawn as the figure asked.
+        raise TableRefusal(f"\"{table.name}\" doesn't hold what you asked for. "
+                           f"Its columns: {', '.join(c['name'] for c in table.columns)}.")
 
     group_by = _find(table, data.get("group_by"), types=("category", "date"),
                      role="breakdown")

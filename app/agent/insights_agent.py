@@ -1222,6 +1222,9 @@ def _run_spec(
         "split_by": split_by,
         "filters": [list(f) for f in filters],
         "unit": chosen.unit,
+        # "count" lets a counted Ask answer state its total (`_counted_answer`);
+        # a median or a distinct count is never added across periods.
+        "measure": chosen.name,
         "explain": describe.activity_explain(
             metric, chosen,
             group=_dim_label(metric, group_by, attrs) if group_by else None,

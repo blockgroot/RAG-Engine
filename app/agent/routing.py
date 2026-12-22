@@ -714,7 +714,7 @@ def _try_question_route(
         counted = _chart_mode_route(question, connected, org_id, workspace_id, viewer)
         spec = getattr(counted, "chart_spec", None)
         if spec is not None and (getattr(spec, "filters", None) or getattr(spec, "focus", None)):
-            return replace(counted, reason="count-chart")
+            return replace(counted, reason="count-chart", chart_spec=_count_window(spec))
     if intent.kind != "github_live":
         return None
     # GitHub can never win the probe and no regex separates "auth code" from
@@ -888,6 +888,18 @@ def _chart_from_prose(question, intent, org_id, workspace_id, viewer, providers,
     return None
 
 
+def _count_window(spec):
+    """A count with no range named reads at least the default window: "how many
+    issues are in Backlog?" drawn per DAY read 45 days and came back empty."""
+    from ..insights import scopes
+    from ..insights.resolve import DEFAULT_PERIOD
+
+    if spec.table_id or spec.days or scopes.WINDOW_DAYS.get(spec.period, 0) \
+            >= scopes.WINDOW_DAYS[DEFAULT_PERIOD]:
+        return spec
+    return replace(spec, period=DEFAULT_PERIOD)
+
+
 def _classify_tables(question, providers, tables, org_id, workspace_id, viewer):
     """A chart spec on one of ``tables`` (and only those), or None. Never raises."""
     from ..insights.resolve import classify_question
@@ -1017,6 +1029,9 @@ def _chart_mode_route(
             INSIGHTS_KEY, "chart-refuse",
             chart_refusal="**Couldn't build this chart just now**\nTry again in a moment.",
         )
+    if getattr(intent, "stand_in", False):
+        # The named page holds another figure: refused, never its table drawn instead.
+        return RoutingDecision(INSIGHTS_KEY, "chart-refuse", chart_refusal=intent.message)
     named = getattr(intent, "named_document", None)
     if intent.kind == "chart" and intent.spec is not None:
         # A page they NAMED with figures beats an activity metric.

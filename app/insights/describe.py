@@ -85,7 +85,9 @@ def table_title(measure: str, value_col: dict | None, group: str | None,
         title = "Number of rows"
     else:
         name, _ = split_header(value_col.get("name", ""))
-        title = f"{_TABLE_TITLE.get(measure, measure.title())} {name}"
+        word = _TABLE_TITLE.get(measure, measure.title())
+        # "Average first-response time" already says it: never "Average Average".
+        title = name if name.lower().startswith(word.lower() + " ") else f"{word} {name}"
     if group:
         title += f" by {split_header(group)[0]}"
         if split:
