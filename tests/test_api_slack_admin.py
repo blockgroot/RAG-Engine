@@ -172,8 +172,8 @@ def test_put_slack_config_rejects_unknown_channel(client, admin_org, monkeypatch
 
 @requires_db
 def test_put_slack_config_purges_only_on_dropped_channel(client, admin_org, monkeypatch):
-    """Adding a channel to an existing selection is not a purge-worthy change;
-    dropping one is (decision: mirrors the Drive folder-swap purge)."""
+    """Adding a channel is not a change; dropping one deletes ONLY its threads,
+    and the kept channel's threads (and embeddings) stay."""
     org_id, cookies = admin_org
     connection_id = _save_slack(org_id)
 
@@ -208,10 +208,24 @@ def test_put_slack_config_purges_only_on_dropped_channel(client, admin_org, monk
     )
     assert second.json()["channels_changed"] is False
 
-    # Drop C2 -> a real change, purge fires.
+    from app.db import get_connection
+    from app.vectorstore import build_vector_store
+
+    with get_connection() as conn:
+        for eid in ("C1:100.1", "C2:200.1", "C2:300.1"):
+            conn.execute(
+                "INSERT INTO documents (org_id, title, source_provider, source_external_id) "
+                "VALUES (%s::uuid, 'thread', 'slack', %s)",
+                (org_id, eid),
+            )
+
+    # Drop C2 -> a real change: only C2's threads go.
     third = client.put(
         f"/admin/connections/{connection_id}/config",
         json={"channel_ids": ["C1"]},
         cookies=cookies,
     )
     assert third.json()["channels_changed"] is True
+    assert third.json()["documents_purged"] == 2
+    left = build_vector_store().list_source_documents(org_id, "slack")
+    assert [d.external_id for d in left] == ["C1:100.1"]

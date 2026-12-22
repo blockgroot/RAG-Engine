@@ -101,7 +101,7 @@ class RagSettings:
         "I don't have information on that in the available policy documents."
     )
     max_context_chars: int = 6000
-    max_answer_tokens: int | None = 700
+    max_answer_tokens: int | None = 2000
     # A question pinned to a TAG (one Slack channel) is read whole when both
     # bounds hold, else ranked retrieval runs, so the read is never silently
     # partial. 25 threads were ~38 chunks / ~27k chars: ~2x headroom.

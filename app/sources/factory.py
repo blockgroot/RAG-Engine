@@ -36,7 +36,7 @@ def build_source_adapter(
     another org's). Neither: the default ``NOTION_TOKEN``.
 
     ``config`` is the connection's ``source_config`` scope; Notion ignores it,
-    Google requires ``config["folder_id"]`` and an OAuth ``token``.
+    Google requires a folder (``folders`` or ``folder_id``) and an OAuth ``token``.
     """
     source_type = (source_type or DEFAULT_SOURCE_TYPE).lower()
 
@@ -51,13 +51,15 @@ def build_source_adapter(
                 "build_source_adapter('google', ...) requires an OAuth access "
                 "token (pass token= from get_live_connection_token)."
             )
-        folder_id = (config or {}).get("folder_id")
-        if not folder_id:
+        from .google_drive_utils import drive_folder_ids
+
+        folder_ids = drive_folder_ids(config)
+        if not folder_ids:
             raise ConfigurationError(
                 "Google Drive connection has no folder configured. Paste a "
                 "Drive folder URL on the Sources page before syncing."
             )
-        return GoogleDriveAdapter(token=token, folder_id=folder_id)
+        return GoogleDriveAdapter(token=token, folder_id=folder_ids)
 
     if source_type == "slack":
         if not token:
