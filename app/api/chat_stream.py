@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import dataclasses
+import functools
 import json
 import logging
 import queue
@@ -315,6 +316,24 @@ KEEPALIVE_SECONDS = 15
 _KEEPALIVE = ": keepalive\n\n"
 
 
+_ANSWER_POOL: ThreadPoolExecutor | None = None
+
+
+def _answer_pool() -> ThreadPoolExecutor:
+    """The threads answer steps run on, never asyncio's default pool.
+
+    A step holds its thread for the whole model call. The default pool is small
+    (CPUs + 4) and also runs ``take_place``, so answers waiting on the model could
+    hold every thread and a new question could not even take its place. Sized to
+    the shared cap: no more answers than that run in one process.
+    """
+    global _ANSWER_POOL
+    if _ANSWER_POOL is None:
+        size = max(1, RateLimitSettings.from_env().chat_max_concurrent)
+        _ANSWER_POOL = ThreadPoolExecutor(max_workers=size, thread_name_prefix="answer-step")
+    return _ANSWER_POOL
+
+
 async def _in_a_slot(
     stream: Iterator[str], settings: RateLimitSettings, user_id: str
 ) -> AsyncIterator[str]:
@@ -362,8 +381,11 @@ async def _in_a_slot(
             # cancelled but the thread is not: that step's work goes on. So the
             # budget is emptied (optional stages skip) and the places are held
             # until the step really ends, or the cap undercounted live work.
-            in_flight = asyncio.ensure_future(
-                asyncio.to_thread(next, stream, _STREAM_END))
+            # In a copy of this context, as asyncio.to_thread does.
+            in_flight = asyncio.get_running_loop().run_in_executor(
+                _answer_pool(),
+                functools.partial(contextvars.copy_context().run, next, stream, _STREAM_END),
+            )
             try:
                 while True:
                     try:
