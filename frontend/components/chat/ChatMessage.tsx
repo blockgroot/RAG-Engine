@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ActCard, TurnMeta } from "@/lib/api/index";
 import { ChatDonePayload } from "@/lib/sse";
@@ -74,6 +74,7 @@ export function ChatMessageView({
   const thinking = Boolean(message.streaming && !message.text.trim());
   const chart = message.done?.chart ?? message.chart;
   const points = chart?.points;
+  const choices = message.done?.choices ?? message.meta?.choices;
 
   return (
     <div className="chat-bubble chat-bubble-assistant" data-thinking={thinking || undefined}>
@@ -101,7 +102,7 @@ export function ChatMessageView({
         <AnswerProgress steps={message.steps} />
       ) : (
         <>
-          <AnswerText text={withoutButtonLines(message.text, onChoose ? message.done?.choices : undefined)} cited={message.streaming ? undefined : message.done?.cited ?? message.cited} />
+          <AnswerText text={withoutButtonLines(message.text, onChoose ? choices : undefined)} cited={message.streaming ? undefined : message.done?.cited ?? message.cited} />
           {points && points.length > 0 && chart && (
             <div className="chat-chart">
               <Chart
@@ -156,8 +157,8 @@ export function ChatMessageView({
               Turn off Chart
             </button>
           )}
-          {onChoose && !!message.done?.choices?.length && (
-            <ChoicePicker choices={message.done.choices} onChoose={onChoose} />
+          {onChoose && !!choices?.length && (
+            <ChoicePicker choices={choices} onChoose={onChoose} />
           )}
           {message.done?.deep_hint && onAskDeep && (
             <button type="button" className="chat-chart-hint" onClick={onAskDeep}>
@@ -207,6 +208,7 @@ function ChoicePicker({ choices, onChoose }: {
   onChoose: (question: string) => void;
 }) {
   const [picked, setPicked] = useState<number | null>(null);
+  const box = useRef<HTMLDivElement>(null);
   const pick = (i: number) => {
     if (picked !== null) return;
     setPicked(i);
@@ -217,6 +219,9 @@ function ChoicePicker({ choices, onChoose }: {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (e.metaKey || e.ctrlKey || e.altKey || t?.closest("input, textarea, select, [contenteditable]")) return;
+      // A reopened chat may hold several pickers: the keys belong to the newest.
+      const all = document.querySelectorAll(".chat-choices");
+      if (all[all.length - 1] !== box.current) return;
       const n = Number(e.key);
       if (n >= 1 && n <= choices.length) { e.preventDefault(); pick(n - 1); }
     };
@@ -224,7 +229,7 @@ function ChoicePicker({ choices, onChoose }: {
     return () => window.removeEventListener("keydown", onKey);
   });
   return (
-    <div className="chat-choices" role="group" aria-label="Pick one">
+    <div ref={box} className="chat-choices" role="group" aria-label="Pick one">
       {choices.map((c, i) => (
         <button key={c.label} type="button" className="chat-choice"
           data-picked={picked === i || undefined} disabled={picked !== null}

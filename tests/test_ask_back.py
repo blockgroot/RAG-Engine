@@ -120,3 +120,13 @@ def test_seven_kinds_are_kept_whole():
     kinds = [f"Kind {c} leave" for c in "ABCDEFG"]
     raw = "MODE: Q\n\nWhich one?\n" + "\n".join(f"- {k} [1]" for k in kinds)
     assert clarify.parse(raw, [". ".join(kinds)]).options == tuple(kinds)
+
+
+def test_a_reopened_chat_keeps_its_options():
+    """The options are saved on the turn, so a reopened chat shows the picker again."""
+    from app.memory import conversations as store
+    choices = [{"label": "Sick leave", "ask": "how many leaves: Sick leave"},
+               {"label": "Casual leave", "ask": "how many leaves: Casual leave"}]
+    meta = store.meta_for_storage({"source": "notion", "choices": choices, "citations": []})
+    assert store.meta_for_history(meta)["choices"] == choices
+    assert "choices" not in store.meta_for_storage({"source": "notion", "choices": [], "citations": []})

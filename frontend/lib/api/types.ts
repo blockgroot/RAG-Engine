@@ -69,6 +69,8 @@ export interface TurnMeta {
   ask_friend?: boolean;
   /** The one colleague this turn was sent to. */
   ask_friend_sent?: AskFriendSent;
+  /** A "Which one?" reply's options, kept so a reopened chat shows the picker. */
+  choices?: { label: string; ask: string }[];
 }
 
 export interface AskFriendPerson {

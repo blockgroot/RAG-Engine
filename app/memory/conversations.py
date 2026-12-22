@@ -55,6 +55,8 @@ _META_KEYS = (
     "source", "agent", "connected_providers", "attachments", "live_sources", "model",
     # Ask a friend: offered on this refused turn, and to whom it went (one person).
     "ask_friend", "ask_friend_sent",
+    # A "Which one?" reply's options ({label, ask}), so a reopened chat keeps its picker.
+    "choices",
 )
 
 
