@@ -271,7 +271,7 @@ def test_end_to_end_produces_a_real_report_with_the_configured_llm(
     )
     monkeypatch.setattr(
         "app.schedulers.runner.fetch_activity",
-        lambda provider, org, since, workspace_id=None: ActivityDigest(
+        lambda provider, org, since, workspace_id=None, viewer=None: ActivityDigest(
             items=items,
             notes=("Channels checked: #eng.",),
             text="\n".join(i.summary for i in items),

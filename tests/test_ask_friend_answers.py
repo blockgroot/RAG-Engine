@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import math
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -64,7 +65,7 @@ def _sent_turn(org, asker, friend, question=QUESTION, workspace_id=None, **recor
     add_turn(cid, org, question, "I couldn't find that.", meta={"source": "x", "ask_friend": True})
     assert claim_ask_friend(conversation_id=cid, org_id=org, user_id=asker, turn_index=0,
                             entry={"to_name": "Priya", "to_user_id": friend, "via": "slack",
-                                   "status": "sending", "at": "2026-12-01T10:00:00+00:00"})
+                                   "status": "sending", "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     set_ask_friend_status(conversation_id=cid, org_id=org, user_id=asker, turn_index=0, status="sent",
                           **{"dm": "T1:D9", "to_slack": "U_PRIYA", "after": "100.0", **record})
     return cid
@@ -603,8 +604,6 @@ def test_an_answer_from_saved_answers_only_credits_them():
 def _email_turn(org, asker, friend, workspace_id=None):
     cid = make_conversation(org, asker, workspace_id)
     add_turn(cid, org, QUESTION, "I couldn't find that.", meta={"source": "x", "ask_friend": True})
-    from datetime import datetime, timezone
-
     assert claim_ask_friend(conversation_id=cid, org_id=org, user_id=asker, turn_index=0,
                             entry={"to_name": "Priya", "to_user_id": friend, "via": "email", "status": "sending",
                                    "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
