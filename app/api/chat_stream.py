@@ -666,7 +666,7 @@ def _stream_reshape(question, last, rewritten, org_id, conversation_id, decision
     })
 
 
-def _start_graph_plan(org_id, workspace_id, question, session):
+def _start_graph_plan(org_id, workspace_id, question, session, viewer=None):
     """Start this question's graph walk on the routing pool, or return None.
 
     Needs a real viewer: no session, no graph.
@@ -677,7 +677,7 @@ def _start_graph_plan(org_id, workspace_id, question, session):
         settings = GraphSettings.from_env()
         if not settings.retrieval_enabled:
             return None
-        viewer = viewer_for(session)
+        viewer = viewer if viewer is not None else viewer_for(session)
         return _ROUTING_POOL.submit(
             contextvars.copy_context().run,
             graph_plan.build_plan,
@@ -1010,12 +1010,14 @@ def _stream_answer_body(
     # routing (app/graph/plan.py); None when GRAPH_RETRIEVAL_ENABLED is off.
     progress.report("Choosing where to look")
     started = time.perf_counter()
-    plan_future = _start_graph_plan(org_id, workspace_id, question, session)
+    # Once per question: each build reads the user, their aliases and Google groups.
+    viewer = viewer_for(session)
+    plan_future = _start_graph_plan(org_id, workspace_id, question, session, viewer)
     last = _last_turn(org_id, conversation_id, workspace_id, session)
     # "Shorter", "as a table": offered only while the last answer's sources are
     # still this asker's to read, unchanged (`rag/reshape.py`).
     can_reshape = (not attached and not chart_mode and reshape_answers.reshapeable(
-        last, org_id=org_id, workspace_id=workspace_id, viewer=viewer_for(session)))
+        last, org_id=org_id, workspace_id=workspace_id, viewer=viewer))
 
     def route(allow_reshape: bool):
         return choose_agent(
@@ -1025,7 +1027,7 @@ def _stream_answer_body(
             requested_agent=requested_agent,
             context=last.question if last else None,
             graph_plan=plan_future,
-            viewer=viewer_for(session),
+            viewer=viewer,
             chart_mode=chart_mode,
             uploads=_upload_scope(conversation_id, session),
             user_id=session.user_id if session is not None else None,
@@ -1085,7 +1087,7 @@ def _stream_answer_body(
         "chart_refusal": getattr(decision, "chart_refusal", None),
         "user_id": session.user_id if session else None,
         "role": session.role if session else None,
-        "viewer": viewer_for(session),
+        "viewer": viewer,
     }
     try:
         result = _invoke_with_plan(graph_input, plan, decision.table_answers)

@@ -820,3 +820,17 @@ def test_chart_starters_show_three_when_a_scope_has_two_things():
     got = chart_starters([registry.get("drive_docs_changed")], None, [hiring], None)
     assert len(got) == 3 and len(set(got)) == 3
     assert len({q.split(" of ")[0] for q in got}) == 3
+
+
+@requires_db
+def test_a_question_builds_its_viewer_once(client_and_session, monkeypatch):
+    """Each build reads the user, their aliases and their Google groups."""
+    from app.api import chat_stream
+
+    client, cookies, _, _ = client_and_session
+    built = []
+    real = chat_stream.viewer_for
+    monkeypatch.setattr(chat_stream, "viewer_for", lambda s: built.append(1) or real(s))
+    client.post("/chat/stream", json={"question": "How many annual leave days do I get?"},
+                cookies=cookies)
+    assert len(built) == 1
