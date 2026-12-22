@@ -69,10 +69,37 @@ function ModelWarning() {
 
 /** What the key is used for and how large it should be, so a company's own
  *  provider limit, not Handbook, is what decides whether answers keep flowing.
- *  Open before a key is connected, folded away after. */
-function KeyBriefing({ open }: { open: boolean }) {
+ *  Opens by itself only until the admin first closes it (remembered in this
+ *  browser), and never once a key is connected: shown on every visit it nagged. */
+const BRIEFING_CLOSED = "hb.keyBriefing.closed";
+
+function KeyBriefing({ hasKey }: { hasKey: boolean }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let closedBefore = false;
+    try {
+      closedBefore = localStorage.getItem(BRIEFING_CLOSED) === "1";
+    } catch {
+      /* storage blocked: just start closed below if a key exists */
+    }
+    setOpen(!hasKey && !closedBefore);
+  }, [hasKey]);
   return (
-    <details className="cm-section cm-brief" open={open}>
+    <details
+      className="cm-section cm-brief"
+      open={open}
+      onToggle={(e) => {
+        const now = e.currentTarget.open;
+        setOpen(now);
+        if (!now && !hasKey) {
+          try {
+            localStorage.setItem(BRIEFING_CLOSED, "1");
+          } catch {
+            /* not remembered; it opens again next visit */
+          }
+        }
+      }}
+    >
       <summary>What your key is used for, and how big it should be</summary>
       <p className="ms-note">
         Handbook uses this key for <strong>everything</strong>: answering questions (chat, Slack, charts and Agent mode)
@@ -423,7 +450,7 @@ export default function AdminModelPage() {
             </header>
           )}
 
-          <KeyBriefing open={!saved} />
+          <KeyBriefing hasKey={!!saved} />
 
           {(!saved || replacing || typeIds) && (
             <form onSubmit={save} className="ms-form cm-section">
