@@ -160,6 +160,6 @@ def test_background_provider_uses_the_main_endpoint_and_key(monkeypatch):
 
     from app.llm.factory import build_background_llm_provider
 
-    provider = build_background_llm_provider()
+    provider = build_background_llm_provider().active()  # ours, outside any company
     assert (provider.base_url, provider.api_key, provider.model) == (
         "https://main.example.com/v1", "main-key", "small-model")
