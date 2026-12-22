@@ -606,6 +606,8 @@ _EMAIL_WORKERS = 8
 #: user id -> (when, email, or "" for a bot/deleted user). An unreadable user is
 #: never remembered.
 _emails: dict[str, tuple[float, str]] = {}
+#: Expired emails are only skipped on read: past this many, start over (a re-read).
+_EMAILS_MAX = 8192
 
 
 def _member_email(token: str, user_id: str) -> str | None:
@@ -626,6 +628,8 @@ def _member_email(token: str, user_id: str) -> str | None:
         email = ((user.get("profile") or {}).get("email") or "").strip().lower()
         if not email:
             return None
+    if len(_emails) >= _EMAILS_MAX:
+        _emails.clear()
     _emails[user_id] = (time.monotonic(), email)
     return email
 
