@@ -92,3 +92,18 @@ def test_choice_reasks_the_question_with_the_option():
     result = AgentResponse(answer="x", grounded=True, choices=("Sick leave",))
     assert _choices("how many leaves do I get?", result) == [
         {"label": "Sick leave", "ask": "how many leaves do I get: Sick leave"}]
+
+
+def test_slack_thread_reply_never_asks_back_even_when_on():
+    llm = RecordingLLM(answer=ASK)
+    result = _pipeline(llm, ask_which=True).answer_from_conversation(
+        "how many leaves do I get?", "#general", LEAVE, org_id=ORG)
+    assert all("MODE: Q" not in p for p in llm.prompts)   # the prompt as before
+    assert result.choices == ()
+    assert result.response_mode is None
+
+
+def test_on_the_ask_back_rule_reaches_the_normal_answer_prompt():
+    llm = RecordingLLM(answer=ASK)
+    _pipeline(llm, ask_which=True).answer("how many leaves do I get?", org_id=ORG)
+    assert any("MODE: Q" in p for p in llm.prompts)

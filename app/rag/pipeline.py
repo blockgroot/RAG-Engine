@@ -1499,6 +1499,9 @@ class RagPipeline:
             question, [], None, retrieval_reused=False, org_id=org_id,
             contexts=[f"Slack conversation: {title}\n\n{text}"],
             profile=CONVERSATION_PROMPT_PROFILE,
+            # Never asks back: this reply is followed by a tool's refusal, and its
+            # options would be people's chat lines (`slack_events._thread_and_the_rest`).
+            ask_back=False,
         )
         return replace(result, source=SOURCE_ATTACHMENT if result.answered else SOURCE_NONE)
 
@@ -1592,7 +1595,10 @@ class RagPipeline:
         extra_blocks: list | None = None,
         profile: PromptProfile | None = None,
         superseded: frozenset[str] = frozenset(),
+        ask_back: bool = True,
     ) -> RagResult:
+        # `ask_back=False` keeps a path's prompt as before even with RAG_ASK_WHICH on.
+        ask_back = ask_back and self._settings.ask_which
         # `contexts` comes only from `answer_from_attachments`. Everything below
         # (prompt, MODE tag, refusal, tone retry, audit) is reused: no weaker path.
         if contexts is None:
@@ -1662,7 +1668,7 @@ class RagPipeline:
             assemble_rule=self._settings.assemble_rule and extra_effort_on(),
             # A worked figure and the part of it the question may have meant.
             readings_rule=any(NARROWER in a.text for a in current_answers()),
-            ask_which_rule=self._settings.ask_which,
+            ask_which_rule=ask_back,
             earlier_turns=_EARLIER_TURNS.get(),
         )
         answer_cap = self._read_settings().max_answer_tokens  # extra effort may answer longer
@@ -1676,7 +1682,7 @@ class RagPipeline:
         truncated = _LAST_TRUNCATED.get()
         mode, text = _parse_tagged_mode(raw)
         asked = None
-        if self._settings.ask_which and clarify.is_tagged(raw):
+        if ask_back and clarify.is_tagged(raw):
             # Kept only when every option is quoted from its block; else a refusal.
             asked = clarify.parse(raw, contexts)
             mode = "Q"

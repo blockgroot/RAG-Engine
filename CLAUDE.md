@@ -183,7 +183,8 @@ GitHub; employees get answers from *their* data.
   unchanged): the answer may ask back (`MODE: Q`) instead of mixing several kinds, in the
   same call. Kept only when every option is copied from the block it names (2 to 5, no
   links); anything else is the refusal. A kept one states no fact, so it skips the audit,
-  cites nothing and records no gap. A chart's "matches more than one" refusal offers its
+  cites nothing and records no gap. A Slack thread's own answer never asks back (`ask_back=False`:
+  a tool's refusal follows it). A chart's "matches more than one" refusal offers its
   real values the same way (`CannotChart.choices`). A click is the question re-asked with
   that value, run fresh (`chat_stream._choices`); never a value the asker cannot read.
 - A REFUSED message (at the gate or by the prompt) is checked ONCE by the model for
