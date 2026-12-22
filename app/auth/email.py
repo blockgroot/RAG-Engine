@@ -2,12 +2,15 @@
 
 Backends: ``console`` (default; prints), ``smtp`` (STARTTLS; Render's free
 tier blocks its ports), ``resend`` (HTTPS; its sandbox sender reaches only
-the account's own address) and ``sendgrid`` (HTTPS; a verified Single Sender
-reaches anyone with no domain). Callers send from ``BackgroundTasks``.
+the account's own address), ``sendgrid`` (HTTPS; a verified Single Sender
+reaches anyone with no domain) and ``gmail`` (the Gmail API over HTTPS, as the
+account that granted ``gmail.send``: Gmail without the SMTP ports). Callers
+send from ``BackgroundTasks``.
 """
 
 from __future__ import annotations
 
+import base64
 import html
 import logging
 import smtplib
@@ -28,6 +31,9 @@ _RESEND_URL = "https://api.resend.com/emails"
 _RESEND_TIMEOUT_SECONDS = 20
 _SENDGRID_URL = "https://api.sendgrid.com/v3/mail/send"
 _SENDGRID_TIMEOUT_SECONDS = 20
+_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+_GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+_GMAIL_TIMEOUT_SECONDS = 20
 
 
 class EmailOutcomeUnknown(ProviderError):
@@ -76,10 +82,29 @@ def _dispatch(
         _send_sendgrid(to, subject, body, settings, html_body=html_body, reply_to=reply_to)
         return
 
+    if settings.sender == "gmail":
+        _send_gmail(to, subject, body, settings, html_body=html_body, reply_to=reply_to)
+        return
+
     raise ConfigurationError(
         f"Unknown EMAIL_SENDER: {settings.sender!r} "
-        "(expected 'console', 'smtp', 'resend', or 'sendgrid')"
+        "(expected 'console', 'smtp', 'resend', 'sendgrid' or 'gmail')"
     )
+
+
+def _mime(
+    to: str, subject: str, body: str, sender: str, *, html_body: str | None, reply_to: str | None
+) -> EmailMessage:
+    message = EmailMessage()
+    message["From"] = sender
+    message["To"] = to
+    message["Subject"] = subject
+    if reply_to:
+        message["Reply-To"] = reply_to
+    message.set_content(body)
+    if html_body is not None:
+        message.add_alternative(html_body, subtype="html")
+    return message
 
 
 def _send_smtp(
@@ -95,15 +120,7 @@ def _send_smtp(
         raise ConfigurationError(
             "EMAIL_SENDER=smtp requires EMAIL_SMTP_HOST and EMAIL_SMTP_FROM"
         )
-    message = EmailMessage()
-    message["From"] = settings.smtp_from
-    message["To"] = to
-    message["Subject"] = subject
-    if reply_to:
-        message["Reply-To"] = reply_to
-    message.set_content(body)
-    if html_body is not None:
-        message.add_alternative(html_body, subtype="html")
+    message = _mime(to, subject, body, settings.smtp_from, html_body=html_body, reply_to=reply_to)
     try:
         with smtplib.SMTP(
             settings.smtp_host,
@@ -234,6 +251,61 @@ def _send_sendgrid(
             f"SendGrid rejected the send ({response.status_code}) "
             f"from={settings.smtp_from!r}: {response.text}"
         )
+
+
+def _send_gmail(
+    to: str,
+    subject: str,
+    body: str,
+    settings: EmailSettings,
+    *,
+    html_body: str | None,
+    reply_to: str | None = None,
+) -> None:
+    """Gmail API over HTTPS: Gmail where SMTP ports are blocked (Render's free
+    tier). The refresh token is the sending account's ``gmail.send`` grant
+    (``scripts/gmail_token.py``); a fresh access token is asked per send."""
+    if not (settings.gmail_client_id and settings.gmail_client_secret and settings.gmail_refresh_token):
+        raise ConfigurationError(
+            "EMAIL_SENDER=gmail requires EMAIL_GMAIL_CLIENT_ID, "
+            "EMAIL_GMAIL_CLIENT_SECRET and EMAIL_GMAIL_REFRESH_TOKEN"
+        )
+    if not settings.smtp_from:
+        raise ConfigurationError(
+            "EMAIL_SENDER=gmail requires EMAIL_SMTP_FROM (the Gmail address that granted access)"
+        )
+    message = _mime(to, subject, body, settings.smtp_from, html_body=html_body, reply_to=reply_to)
+    raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
+    try:
+        with httpx.Client(timeout=_GMAIL_TIMEOUT_SECONDS) as client:
+            try:
+                token = client.post(
+                    _GOOGLE_TOKEN_URL,
+                    data={
+                        "grant_type": "refresh_token",
+                        "client_id": settings.gmail_client_id,
+                        "client_secret": settings.gmail_client_secret,
+                        "refresh_token": settings.gmail_refresh_token,
+                    },
+                )
+            except httpx.HTTPError as exc:
+                # Nothing was sent yet.
+                raise ProviderError(f"Failed to send email via Gmail: {exc}", cause=exc) from exc
+            if token.status_code >= 400:
+                # invalid_grant: the grant was revoked, the password changed, or the
+                # OAuth app is still in Testing (7-day tokens). Re-run the token script.
+                raise ProviderError(
+                    f"Gmail refused the refresh token ({token.status_code}): {token.text}"
+                )
+            response = client.post(
+                _GMAIL_SEND_URL,
+                headers={"Authorization": f"Bearer {token.json()['access_token']}"},
+                json={"raw": raw},
+            )
+    except httpx.HTTPError as exc:
+        raise _http_failure("Gmail", exc) from exc
+    if response.status_code >= 400:
+        raise ProviderError(f"Gmail rejected the send ({response.status_code}): {response.text}")
 
 
 def _link_email(*, title: str, lead: str, button: str, link: str, note: str) -> str:
