@@ -40,7 +40,6 @@ class CompanyKeyFirst(LLMProvider):
         self._ours = ours
         self._timeout = timeout
         #: By (org, model, key version): a rotated key never uses an old client.
-        # ponytail: never pruned; one entry per company key version.
         self._clients: dict[tuple[str, str, str], LLMProvider] = {}
 
     def __getattr__(self, name: str):
@@ -71,6 +70,9 @@ class CompanyKeyFirst(LLMProvider):
                 timeout=self._timeout, extra_body=extra_body,
                 extra_body_optional=optional, billing="background", paced=False,
             )
+            # A rotated key retires the old client (dropped; collected when unused).
+            for old in [k for k in list(self._clients) if k[0] == org_id and k != key]:
+                self._clients.pop(old, None)
             self._clients[key] = client
         return client
 
