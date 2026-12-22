@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from app.config.settings import ContextualSettings
 from app.ingestion.pipeline import ChangeReport, _plan_refs, detect_source_changes, ingest_source
 from app.sources.base import DocAccess, SourceDocument, SourceRef
 from app.vectorstore.base import StoredSourceDocument
@@ -187,7 +188,7 @@ def test_google_sync_never_deletes_notion_documents(store, embedder, org_cleanup
         provider="notion",
         embedder=embedder,
         store=store,
-        contextual=SimpleNamespace(enabled=False),
+        contextual=ContextualSettings(enabled=False),
     )
     ingest_source(
         google_adapter,
@@ -195,7 +196,7 @@ def test_google_sync_never_deletes_notion_documents(store, embedder, org_cleanup
         provider="google",
         embedder=embedder,
         store=store,
-        contextual=SimpleNamespace(enabled=False),
+        contextual=ContextualSettings(enabled=False),
     )
 
     notion_docs_before = store.list_source_documents(org_id, "notion")
@@ -208,7 +209,7 @@ def test_google_sync_never_deletes_notion_documents(store, embedder, org_cleanup
         provider="google",
         embedder=embedder,
         store=store,
-        contextual=SimpleNamespace(enabled=False),
+        contextual=ContextualSettings(enabled=False),
     )
     assert result.documents_removed == 1
 
@@ -252,7 +253,7 @@ def test_workspace_scoped_sync_never_touches_org_wide_documents(store, embedder,
         provider="notion",
         embedder=embedder,
         store=store,
-        contextual=SimpleNamespace(enabled=False),
+        contextual=ContextualSettings(enabled=False),
     )
     ingest_source(
         workspace_adapter,
@@ -260,7 +261,7 @@ def test_workspace_scoped_sync_never_touches_org_wide_documents(store, embedder,
         provider="notion",
         embedder=embedder,
         store=store,
-        contextual=SimpleNamespace(enabled=False),
+        contextual=ContextualSettings(enabled=False),
         workspace_id=workspace_id,
     )
 
@@ -276,7 +277,7 @@ def test_workspace_scoped_sync_never_touches_org_wide_documents(store, embedder,
         provider="notion",
         embedder=embedder,
         store=store,
-        contextual=SimpleNamespace(enabled=False),
+        contextual=ContextualSettings(enabled=False),
         workspace_id=workspace_id,
     )
     assert result.documents_removed == 1
