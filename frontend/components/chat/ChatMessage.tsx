@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+
 import type { ActCard, TurnMeta } from "@/lib/api/index";
 import { ChatDonePayload } from "@/lib/sse";
 import { AnswerFeedback } from "./AnswerFeedback";
@@ -154,12 +156,9 @@ export function ChatMessageView({
               Turn off Chart
             </button>
           )}
-          {onChoose && message.done?.choices?.map((c) => (
-            <button key={c.label} type="button" className="chat-chart-hint"
-              onClick={() => onChoose(c.ask)}>
-              {c.label}
-            </button>
-          ))}
+          {onChoose && !!message.done?.choices?.length && (
+            <ChoicePicker choices={message.done.choices} onChoose={onChoose} />
+          )}
           {message.done?.deep_hint && onAskDeep && (
             <button type="button" className="chat-chart-hint" onClick={onAskDeep}>
               <DeepIcon /> Try Deep analysis
@@ -198,6 +197,47 @@ export function ChatMessageView({
 }
 
 export { DeepIcon } from "../brand/ModeIcons";
+
+/** A "Which one?" reply's options as one numbered list, like an assistant's
+ *  own option picker: a click (or its number key) re-asks with that option,
+ *  once; the picked row stays marked. Typing anything else in the box below
+ *  is the "something else" answer, so there is no extra row for it. */
+function ChoicePicker({ choices, onChoose }: {
+  choices: { label: string; ask: string }[];
+  onChoose: (question: string) => void;
+}) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const pick = (i: number) => {
+    if (picked !== null) return;
+    setPicked(i);
+    onChoose(choices[i].ask);
+  };
+  useEffect(() => {
+    if (picked !== null) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || t?.closest("input, textarea, select, [contenteditable]")) return;
+      const n = Number(e.key);
+      if (n >= 1 && n <= choices.length) { e.preventDefault(); pick(n - 1); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  return (
+    <div className="chat-choices" role="group" aria-label="Pick one">
+      {choices.map((c, i) => (
+        <button key={c.label} type="button" className="chat-choice"
+          data-picked={picked === i || undefined} disabled={picked !== null}
+          onClick={() => pick(i)}>
+          <span className="chat-choice-num" aria-hidden>{i + 1}</span>
+          <span className="chat-choice-label">{c.label}</span>
+          <span className="chat-choice-go" aria-hidden>{picked === i ? "✓" : "→"}</span>
+        </button>
+      ))}
+      <p className="chat-choices-foot">Or type your own answer below</p>
+    </div>
+  );
+}
 
 /** An ask-back's text lists its options ("- Sick leave") for Slack, a reopened
  *  chat and the follow-up rewrite; here each is a button, so those exact lines
