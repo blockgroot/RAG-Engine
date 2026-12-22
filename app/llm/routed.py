@@ -386,6 +386,10 @@ class RoutedLLMProvider(LLMProvider):
             billing=self._key_billing or "company",  # their key: only their admin's limits
             paced=False,  # nor our key's minute window
         )
+        # A new key version retires the old one's client: dropped, never closed
+        # (a call may still be using it; the SDK closes it when it is collected).
+        for old in [k for k in list(self._clients) if k[:2] == cache_key[:2] and k != cache_key]:
+            self._clients.pop(old, None)
         self._clients[cache_key] = client
         return client
 
@@ -407,6 +411,9 @@ class RoutedLLMProvider(LLMProvider):
             timeout=self._custom_timeout, extra_body=extra_body,
             extra_body_optional=extra_optional, billing=self._key_billing or "own",
         )
+        # A new key version retires the old one's client (dropped, never closed).
+        for old in [k for k in list(self._clients) if k[:2] == cache_key[:2] and k != cache_key]:
+            self._clients.pop(old, None)
         self._clients[cache_key] = client
         return client
 

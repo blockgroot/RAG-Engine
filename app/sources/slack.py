@@ -29,6 +29,9 @@ _MAX_RETRY_AFTER_SECONDS = 60
 # Upgrade: persist refs on the ingestion job row.
 _LISTING_CACHE_TTL_SECONDS = 180
 _LISTING_CACHE: dict[tuple, tuple[float, list[SourceRef]]] = {}
+#: Pages of one thread's replies read at most (200 each): a cursor that never
+#: ends must not loop forever.
+_MAX_THREAD_PAGES = 500
 _UNRESOLVED = object()
 
 
@@ -402,24 +405,41 @@ class SlackAdapter(SourceAdapter):
         return refs
 
     def _fetch_thread_messages(self, channel_id: str, thread_ts: str) -> tuple[list[dict], bool]:
-        """Return (messages, truncated) for one thread, newest-kept if oversized."""
-        messages: list[dict] = []
+        """Return (messages, truncated) for one thread, newest-kept if oversized.
+
+        Only the root and the newest ``max_thread_messages - 1`` replies are held
+        while reading (a huge thread is not kept whole), and at most
+        ``_MAX_THREAD_PAGES`` pages are read: past that it is marked truncated.
+        """
+        from collections import deque
+
+        keep = self._settings.max_thread_messages
+        root: dict | None = None
+        # Below 2 the old slice kept every reply; kept the same.
+        tail: deque[dict] | list[dict] = deque(maxlen=keep - 1) if keep >= 2 else []
+        total = 0
         cursor = None
-        while True:
+        for _ in range(_MAX_THREAD_PAGES):
             params = {"channel": channel_id, "ts": thread_ts, "limit": 200}
             if cursor:
                 params["cursor"] = cursor
             data = self._get("conversations.replies", params)
-            messages.extend(data.get("messages", []))
+            for message in data.get("messages", []):
+                total += 1
+                if root is None:
+                    root = message
+                else:
+                    tail.append(message)
             cursor = (data.get("response_metadata") or {}).get("next_cursor")
             if not cursor:
                 break
-        truncated = len(messages) > self._settings.max_thread_messages
-        if truncated:
-            root = messages[0]
-            tail = messages[1:][-(self._settings.max_thread_messages - 1):]
-            messages = [root, *tail]
-        return messages, truncated
+        else:
+            logger.warning("slack: thread %s:%s stopped after %s pages",
+                           channel_id, thread_ts, _MAX_THREAD_PAGES)
+        if root is None:
+            return [], False
+        truncated = total > keep or bool(cursor)
+        return [root, *tail], truncated
 
     def fetch_document(self, external_id: str) -> SourceDocument:
         channel_id, _, thread_ts = external_id.partition(":")
