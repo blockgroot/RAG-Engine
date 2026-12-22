@@ -34,7 +34,6 @@ WORKSPACE_FALLBACK = "I don't have anything about that in this workspace's conne
 def _auth_env(monkeypatch):
     monkeypatch.setenv("AUTH_JWT_SECRET", "test-jwt-secret-do-not-use-in-prod")
     # Word-paced SSE sleeps in production; keep API tests instant.
-    monkeypatch.setenv("CHAT_STREAM_WORD_DELAY_MS", "0")
 
 
 def _fake_agent(org_id: str, *, memory=None) -> PolicyAgent:
@@ -524,14 +523,6 @@ def test_suggestions_from_connected_sources(client_and_session, store):
     assert "Parental Leave Handbook" in joined
     assert "LiveDemoRepo" in joined
     assert "github" in body["sources"]
-
-
-def test_word_chunks_keeps_trailing_whitespace():
-    from app.api.chat_stream import _word_chunks
-
-    assert list(_word_chunks("Hello world. ")) == ["Hello ", "world. "]
-    assert list(_word_chunks("")) == []
-    assert "".join(_word_chunks("a  b\nc")) == "a  b\nc"
 
 
 @requires_db

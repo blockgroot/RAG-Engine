@@ -152,7 +152,7 @@ def test_aux_provider_is_not_routable():
     import app.llm.factory as factory_module
     from app.llm.routed import PayerKeyProvider
 
-    source = __import__("inspect").getsource(factory_module.build_aux_llm_provider)
+    source = __import__("inspect").getsource(factory_module.build_background_llm_provider)
     assert "RoutedLLMProvider" not in source and "PayerKeyProvider" in source
     use_model(catalog.CLAUDE_MODELS[0].id, org_id="o")                 # a pick
     aux = PayerKeyProvider(default=_Recording("aux"))
@@ -388,10 +388,10 @@ def test_ingestion_uses_the_unrouted_aux_provider():
     import app.llm.factory as factory
 
     assert "RoutedLLMProvider" not in inspect.getsource(
-        factory.build_aux_llm_provider
-    ), "the aux provider must never be wrapped"
+        factory.build_background_llm_provider
+    ), "the background provider must never be wrapped"
     assert "build_llm_provider" not in inspect.getsource(ingest), (
-        "ingestion must use the aux (unrouted) provider only"
+        "ingestion must use the background (unrouted) provider only"
     )
 
 

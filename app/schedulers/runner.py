@@ -16,7 +16,7 @@ from ..auth.email import send_scheduler_report_email_safe
 from ..auth.users import get_user
 from ..config.settings import ApiSettings
 from ..core.exceptions import AuthError, ConfigurationError, ProviderError
-from ..llm import build_aux_llm_provider
+from ..llm import build_background_llm_provider
 from ..llm.routed import default_model_only, payer_keys
 from ..llm.base import LLMProvider
 from ..sources.google_groups import viewer_for_person
@@ -147,7 +147,7 @@ def run_scheduler_once(
     else:
         # Background work runs on the aux model. Keep it a full model: a lite
         # one wrote one-line summaries of substantial content.
-        llm = llm or build_aux_llm_provider()
+        llm = llm or build_background_llm_provider()
         prompt = build_scheduler_report_prompt(
             scheduler.prompt, digest, scheduler.provider
         )

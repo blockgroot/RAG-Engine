@@ -392,8 +392,12 @@ export interface GitHubRepoRef {
 }
 
 export interface ConnectionSourceConfig {
+  /** Drive: the first picked folder (older connections have only this). */
   folder_id?: string;
+  /** Drive: every picked folder's name, joined. */
   folder_name?: string;
+  /** Drive: every picked folder. */
+  folders?: { id: string; name: string }[];
   installation_id?: string;
   /** GitHub: the installation's own settings page (organization or personal). */
   manage_url?: string;

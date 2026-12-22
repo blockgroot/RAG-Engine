@@ -20,21 +20,17 @@ class LLMSettings:
     """LLM provider configuration."""
 
     model: str | None
-    aux_model: str | None
     api_key: str | None
     base_url: str | None
     timeout: float = DEFAULT_TIMEOUT
-    #: Separate endpoint for the AUX (background) model. ``None`` shares the main
-    #: key and base_url; setting both puts background work on its own quota.
-    aux_base_url: str | None = None
-    aux_api_key: str | None = None
+    #: The model background work (contextualizing, rewrite, audit, figure reading,
+    #: topic grouping) uses, on the MAIN endpoint and key; ``None`` = ``model``.
+    #: There is no second endpoint: one key, one rate limit, paced (``pacing.py``).
+    background_model: str | None = None
     #: The provider serving the model, from a fixed list (``app/llm/adapters.py``),
     #: which owns the base URL. ``None`` = legacy: ``LLM_BASE_URL`` as-is, with a
     #: startup warning.
     adapter: str | None = None
-    #: The same for background work; with ``LLM_AUX_API_KEY`` it replaces
-    #: ``LLM_AUX_BASE_URL``.
-    aux_adapter: str | None = None
     #: Boot-time config check (``scripts/check_llm_config.py``): ``strict`` refuses
     #: a provably wrong config, ``warn`` logs, ``off`` skips. An unreachable model
     #: list never fails.
@@ -49,33 +45,26 @@ class LLMSettings:
     #: Whether a person may add their OWN key (Account › Your own model). Off by
     #: default: a saved key is then unused and its routes answer 404.
     own_keys: bool = False
-
-    @property
-    def aux_has_own_endpoint(self) -> bool:
-        """True when background work draws from a different rate limit.
-
-        Needs BOTH an endpoint (base_url or adapter) and a key: half-configured
-        would send a credential to the wrong host, so it means "not configured".
-        """
-        return bool((self.aux_base_url or self.aux_adapter) and self.aux_api_key)
+    #: JSON replies (the chart spec) asked through one forced tool call
+    #: (``llm/structured.py``). Off by default: turn on when chart replies are
+    #: seen failing to parse, or for a weaker model on a company's own key.
+    structured_replies: bool = False
 
     @classmethod
     def from_env(cls) -> "LLMSettings":
         check = (os.getenv("LLM_CONFIG_CHECK") or "strict").strip().lower()
         return cls(
             model=os.getenv("LLM_MODEL"),
-            aux_model=os.getenv("LLM_AUX_MODEL") or None,
             api_key=os.getenv("LLM_API_KEY"),
             base_url=os.getenv("LLM_BASE_URL"),
             timeout=float(os.getenv("LLM_TIMEOUT") or cls.timeout),
-            aux_base_url=os.getenv("LLM_AUX_BASE_URL") or None,
-            aux_api_key=os.getenv("LLM_AUX_API_KEY") or None,
+            background_model=os.getenv("LLM_BACKGROUND_MODEL") or None,
             adapter=(os.getenv("LLM_ADAPTER") or "").strip().lower() or None,
-            aux_adapter=(os.getenv("LLM_AUX_ADAPTER") or "").strip().lower() or None,
             config_check=check if check in ("strict", "warn", "off") else "strict",
             reasoning_effort=(os.getenv("LLM_REASONING_EFFORT") or "").strip().lower() or None,
             handbook_model=env_bool("HANDBOOK_MODEL_ENABLED", cls.handbook_model),
             own_keys=env_bool("OWN_KEYS_ENABLED", cls.own_keys),
+            structured_replies=env_bool("LLM_STRUCTURED_REPLIES", cls.structured_replies),
         )
 
 
@@ -189,7 +178,7 @@ class OllamaSettings:
 @dataclass(frozen=True)
 class GeminiSettings:
     """Credentials for a selectable Gemini model (``catalog.GEMINI_MODELS``,
-    none offered now; background work uses ``LLM_AUX_*``, not this)."""
+    none offered now; background work uses the main endpoint, not this)."""
 
     api_key: str | None
     base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -269,6 +258,11 @@ class ContextualSettings:
     concurrency: int = 2
     max_chunks: int = 200
     hypothetical_questions: bool = True
+    #: Chunks per model call: the document goes once per batch, not per chunk.
+    batch_size: int = 16
+    #: A document of fewer chunks is not contextualized: each chunk is most of the
+    #: document already, so the call adds little (most Slack threads, Linear issues).
+    min_chunks: int = 3
 
     @classmethod
     def from_env(cls) -> "ContextualSettings":
@@ -285,6 +279,8 @@ class ContextualSettings:
                 "INGEST_HYPOTHETICAL_QUESTIONS_ENABLED",
                 cls.hypothetical_questions,
             ),
+            batch_size=_env_positive_int("INGEST_CONTEXTUAL_BATCH_SIZE", cls.batch_size),
+            min_chunks=_env_positive_int("INGEST_CONTEXTUAL_MIN_CHUNKS", cls.min_chunks),
         )
 
 
@@ -357,6 +353,9 @@ class LLMPacingSettings:
     #: How long a background call waits for a slot before degrading (a wedged
     #: ingest is worse than a chunk without its context prefix).
     max_wait_seconds: float = 45.0
+    #: Background-model calls a company may make in a rolling day (we pay for
+    #: them); past it the work waits for a later sync. 0 = no cap.
+    aux_daily_calls: int = 500
 
     @classmethod
     def from_env(cls) -> "LLMPacingSettings":
@@ -369,6 +368,7 @@ class LLMPacingSettings:
             enabled=env_bool("LLM_PACING_ENABLED", True),
             max_rpm=max_rpm,
             reserve_rpm=reserve,
+            aux_daily_calls=max(0, int(os.getenv("AUX_DAILY_CALLS") or cls.aux_daily_calls)),
             max_wait_seconds=float(
                 os.getenv("LLM_PACING_MAX_WAIT_SECONDS")
                 or cls.max_wait_seconds

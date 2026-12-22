@@ -6,7 +6,7 @@ import type { ModelPreset } from "@/lib/api/index";
 
 /** Provider logos (public/providers, from the MIT-licensed lobehub icon set).
  *  An id without a file falls back to its first letter. */
-const LOGOS = new Set(["openai", "anthropic", "openrouter", "nvidia", "google", "mistral", "deepseek", "xai", "together", "fireworks", "cerebras", "perplexity", "cohere", "groq"]);
+const LOGOS = new Set(["openai", "anthropic", "openrouter", "nvidia", "google", "mistral", "deepseek", "xai", "together", "fireworks", "cerebras", "cohere", "groq"]);
 
 export function ProviderLogo({ id, label }: { id?: string; label?: string }) {
   return (

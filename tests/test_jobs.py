@@ -322,6 +322,7 @@ def test_worker_run_once_marks_job_succeeded(_connected_org, monkeypatch):
         # contract it stands in for.
         documents_removed = 0
         ingested_external_ids: list[str] = []
+        context_external_ids: list[str] = []
         documents_permission_unreadable = 0
 
     monkeypatch.setattr(worker, "get_live_connection_token", lambda org, provider, **kw: "ntn_fake")
@@ -397,6 +398,7 @@ def test_worker_google_job_passes_folder_config(store, org_cleanup, monkeypatch)
         documents_ingested = 2
         documents_removed = 0
         ingested_external_ids: list[str] = []
+        context_external_ids: list[str] = []
         documents_permission_unreadable = 0
 
     monkeypatch.setattr(worker, "get_live_connection_token", lambda org, provider, **kw: "goog_live")
@@ -527,6 +529,7 @@ def test_worker_run_once_scopes_ingestion_to_job_workspace(store, org_cleanup, m
         documents_ingested = 1
         documents_removed = 0
         ingested_external_ids: list[str] = []
+        context_external_ids: list[str] = []
         documents_permission_unreadable = 0
 
     monkeypatch.setattr(

@@ -7,7 +7,7 @@ CLIENTS (the default endpoint vs a selected backend), and satisfies
 ``LLMProvider`` so nothing downstream knows selection exists.
 
 ``# ponytail: request-scoped ContextVar. If two DIFFERENT models are ever
-needed within one request beyond the existing main/aux split, thread it
+needed within one request beyond the existing main/background split, thread it
 explicitly instead of widening this.``
 
 Machinery (rewrite, audit, web decision, ...) and company work (indexing,
@@ -247,6 +247,9 @@ class RoutedLLMProvider(LLMProvider):
     """Dispatches each call to the default provider or a selected model,
     caching one cheap ``OpenAICompatProvider`` per selected model."""
 
+    #: Overrides how a company's or person's key is billed (``PayerKeyProvider``).
+    _key_billing: str | None = None
+
     def __init__(
         self,
         default: LLMProvider,
@@ -380,7 +383,8 @@ class RoutedLLMProvider(LLMProvider):
             timeout=self._custom_timeout,
             extra_body=extra_body,
             extra_body_optional=extra_optional,
-            billing="company",  # their key: only their admin's limits
+            billing=self._key_billing or "company",  # their key: only their admin's limits
+            paced=False,  # nor our key's minute window
         )
         self._clients[cache_key] = client
         return client
@@ -401,7 +405,7 @@ class RoutedLLMProvider(LLMProvider):
         client = OpenAICompatProvider(
             model=model, api_key=own.api_key, base_url=own.base_url,
             timeout=self._custom_timeout, extra_body=extra_body,
-            extra_body_optional=extra_optional, billing="own",
+            extra_body_optional=extra_optional, billing=self._key_billing or "own",
         )
         self._clients[cache_key] = client
         return client
@@ -508,7 +512,10 @@ class PayerKeyProvider(RoutedLLMProvider):
     """The background model, on whoever's key pays (``payer_keys``): the
     company's for company work, the person's or company's for a question's
     machinery. Never the picker: one company's corpus is written by one model,
-    its own or ours."""
+    its own or ours. Background work is never charged to anyone, on any key
+    (``ai_spend.BACKGROUND``)."""
+
+    _key_billing = "background"
 
     def active(self) -> LLMProvider:
         return self._payer_client()

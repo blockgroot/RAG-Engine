@@ -335,7 +335,7 @@ def test_company_work_runs_on_the_company_key_and_is_restored(keys):
     assert isinstance(aux.active(), _Default)                          # outside any company: ours
     with routed.payer_keys("o"):
         client = aux.active()
-        assert (client.api_key, client.billing) == ("sk-o", COMPANY)
+        assert (client.api_key, client.billing) == ("sk-o", "background")  # nobody charged
     assert isinstance(aux.active(), _Default)                          # the next job starts clean
 
     @routed.on_company_key

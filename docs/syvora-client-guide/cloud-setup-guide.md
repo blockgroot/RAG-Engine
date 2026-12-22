@@ -81,7 +81,7 @@ Set them up in this order: each step gives an address the next one needs.
 If a value is wrong, **Logs** names it. Fix it and Render redeploys.
 
 **Optional, later:** `REDIS_URL` (a Render **Key Value** instance's internal URL), and
-`LLM_AUX_ADAPTER` / `LLM_AUX_MODEL` / `LLM_AUX_API_KEY` for a cheaper background model.
+`LLM_BACKGROUND_MODEL` for a cheaper background model on the same key.
 Everything else is in `.env.example`.
 
 ---

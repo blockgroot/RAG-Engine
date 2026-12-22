@@ -32,6 +32,13 @@ from app.sources.base import SourceDocument, SourceRef
 
 from .conftest import requires_db
 
+
+@pytest.fixture(autouse=True)
+def _no_first_sync_wait(monkeypatch):
+    """The fake store is always empty, so every ingest is a "first sync" of one
+    page and would wait 5+15+30 s for the source's index to catch up."""
+    monkeypatch.setattr("app.ingestion.pipeline._FIRST_SYNC_INGEST_RETRY_DELAYS", ())
+
 # These drive the whole shared queue: never on a database with other work.
 pytestmark = pytest.mark.usefixtures("quiet_shared_queues")
 
@@ -417,7 +424,7 @@ def test_enrich_source_contextual_rewrites_chunks_with_llm_prefix():
         embedder=_FakeEmbedder(),
         store=store,
         llm=_PrefixLLM(),
-        contextual=ContextualSettings(enabled=True, defer=True, concurrency=1),
+        contextual=ContextualSettings(enabled=True, defer=True, concurrency=1, min_chunks=1),
     )
     assert n == 1
     # FakeStore keeps last upserted chunks on .last_chunks
@@ -480,3 +487,166 @@ def test_enrich_source_contextual_skips_a_document_over_max_chunks():
 
     assert n == 0
     assert store.last_chunks == raw_chunks
+
+
+def test_a_short_document_is_not_contextualized_inline_or_by_enrich():
+    """Fewer than ``min_chunks`` chunks: each is most of the document, so no call."""
+    from app.ingestion.pipeline import enrich_source_contextual
+
+    store = _FakeStore()
+    result = ingest_source(
+        _FakeAdapter(pages=1), "org-1", provider="notion",
+        embedder=_FakeEmbedder(), store=store, llm=_BoomLLM(),
+        contextual=ContextualSettings(enabled=True, defer=False, concurrency=1),
+    )
+    assert result.documents_added == 1
+    n = enrich_source_contextual(
+        _FakeAdapter(pages=1), "org-1", provider="notion", external_ids=["p0"],
+        embedder=_FakeEmbedder(), store=store, llm=_BoomLLM(),
+        contextual=ContextualSettings(enabled=True, defer=True, concurrency=1),
+    )
+    assert n == 0
+
+
+class _ContextStore(_FakeStore):
+    """Remembers one document's prefixes, as `chunk_contexts` does."""
+
+    def __init__(self):
+        super().__init__()
+        self.contexts: dict[str, str] = {}
+        self.replaced = 0
+
+    def chunk_contexts(self, org_id, **kwargs):
+        return dict(self.contexts)
+
+    def save_chunk_contexts(self, org_id, document_id, prefixes, *, pending=False):
+        self.contexts = dict(prefixes)
+
+    def context_pending_ids(self, org_id, **kwargs):
+        return []
+
+    def replace_source_document_chunks(self, org_id, **kwargs):
+        self.replaced += 1
+        return super().replace_source_document_chunks(org_id, **kwargs)
+
+
+class _CountingEmbedder(_FakeEmbedder):
+    def __init__(self):
+        self.texts = 0
+
+    def embed(self, texts):
+        self.texts += len(texts)
+        return super().embed(texts)
+
+
+def test_deferred_enrich_is_handed_only_documents_still_missing_context():
+    """A re-synced page whose every context was reused was embedded WITH them at
+    ingest: enrich would only fetch, guard and embed it again for nothing."""
+    from app.ingestion.pipeline import enrich_source_contextual
+
+    class _PrefixLLM:
+        def generate(self, prompt: str, **_kw) -> str:
+            return "Section: leave policy."
+
+    settings = ContextualSettings(enabled=True, defer=True, concurrency=1, min_chunks=1)
+    store = _ContextStore()
+    first = ingest_source(_FakeAdapter(pages=1), "org-1", provider="notion",
+                          embedder=_FakeEmbedder(), store=store, contextual=settings)
+    assert first.context_external_ids == ["p0"]
+    assert enrich_source_contextual(
+        _FakeAdapter(pages=1), "org-1", provider="notion", external_ids=first.context_external_ids,
+        embedder=_FakeEmbedder(), store=store, llm=_PrefixLLM(), contextual=settings) == 1
+
+    again = ingest_source(_FakeAdapter(pages=1), "org-1", provider="notion",
+                          embedder=_FakeEmbedder(), store=store, contextual=settings)
+    assert again.ingested_external_ids == ["p0"]
+    assert again.context_external_ids == []           # nothing left for enrich
+    assert store.last_chunks[0].startswith("Section: leave policy.")
+
+
+def test_enrich_that_gains_no_new_context_does_not_re_embed():
+    """Every prefix it has is one ingest already embedded with: no re-embedding."""
+    from app.ingestion.pipeline import enrich_source_contextual
+
+    settings = ContextualSettings(enabled=True, defer=True, concurrency=1, min_chunks=1)
+    store = _ContextStore()
+
+    class _PrefixLLM:
+        def generate(self, prompt: str, **_kw) -> str:
+            return "Section: leave policy."
+
+    ingest_source(_FakeAdapter(pages=1), "org-1", provider="notion",
+                  embedder=_FakeEmbedder(), store=store, contextual=settings)
+    enrich_source_contextual(_FakeAdapter(pages=1), "org-1", provider="notion",
+                             external_ids=["p0"], embedder=_FakeEmbedder(), store=store,
+                             llm=_PrefixLLM(), contextual=settings)
+    replaced = store.replaced
+    embedder = _CountingEmbedder()
+    n = enrich_source_contextual(_FakeAdapter(pages=1), "org-1", provider="notion",
+                                 external_ids=["p0"], embedder=embedder, store=store,
+                                 llm=_BoomLLM(), contextual=settings)
+    assert n == 0 and embedder.texts == 0 and store.replaced == replaced
+
+
+class _ScoreStore(_ContextStore):
+    """Keeps each stored chunk's injection score, as the chunks table does."""
+
+    def __init__(self):
+        super().__init__()
+        self.scores: dict[str, float] = {}
+        self.model = None
+
+    def set_injection_scores(self, document_id, scores, model):
+        self.model = model
+        self.scores = {self.last_chunks[i]: s for i, s in scores.items() if s is not None}
+
+    def stored_injection_scores(self, org_id, *, model, **kwargs):
+        return dict(self.scores) if model == self.model else {}
+
+
+class _CountingGuard:
+    model = "guard-v1"
+
+    def __init__(self):
+        self.sent: list[str] = []
+
+    def score(self, texts):
+        self.sent.extend(texts)
+        return [0.01 for _ in texts]
+
+
+def _long_adapter(body: str):
+    """One page of several chunks; ``body`` changes one of them."""
+    from dataclasses import replace
+
+    class _Adapter(_FakeAdapter):
+        def fetch_document(self, external_id):
+            doc = super().fetch_document(external_id)
+            paragraphs = [f"Paragraph {n}: " + ("leave rules apply. " * 120) for n in range(3)]
+            return replace(doc, content="\n\n".join([*paragraphs, body]))
+
+    return _Adapter(pages=1)
+
+
+def test_a_re_sync_scores_only_the_chunks_whose_text_changed():
+    """The guard sent every chunk of an edited page again; an unchanged chunk
+    keeps the score the same model gave it."""
+    store = _ScoreStore()
+    guard = _CountingGuard()
+    settings = ContextualSettings(enabled=False)
+    ingest_source(_long_adapter("Old closing paragraph."), "org-1", provider="notion",
+                  embedder=_FakeEmbedder(), store=store, contextual=settings, guard=guard)
+    first = len(guard.sent)
+    assert first >= 2
+
+    guard.sent.clear()
+    ingest_source(_long_adapter("A NEW closing paragraph."), "org-1", provider="notion",
+                  embedder=_FakeEmbedder(), store=store, contextual=settings, guard=guard)
+    assert len(guard.sent) == 1 and "A NEW closing paragraph." in guard.sent[0]
+
+    # Another guard model is never trusted with these scores.
+    other = _CountingGuard()
+    other.model = "guard-v2"
+    ingest_source(_long_adapter("A NEW closing paragraph."), "org-1", provider="notion",
+                  embedder=_FakeEmbedder(), store=store, contextual=settings, guard=other)
+    assert len(other.sent) == first

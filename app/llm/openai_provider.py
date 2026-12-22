@@ -182,6 +182,7 @@ class OpenAICompatProvider(LLMProvider):
         max_retries: int = 0,
         default_headers: dict | None = None,
         billing: str = "ours",
+        paced: bool = True,
     ) -> None:
         if not model:
             raise ConfigurationError("Missing required LLM configuration: LLM_MODEL")
@@ -192,6 +193,8 @@ class OpenAICompatProvider(LLMProvider):
         self.model = model
         #: Whose key this is: "ours", "company" or "own" (``security/ai_spend.py``).
         self.billing = billing
+        #: Counted in our key's minute window (``pacing.py``)? Not a company's key.
+        self._paced = paced
         self.api_key = api_key
         self.base_url = base_url
         self.timeout = timeout
@@ -249,7 +252,8 @@ class OpenAICompatProvider(LLMProvider):
 
         _check_size(kwargs.get("messages") or [])
         _count_call()
-        _pace()
+        if self._paced:
+            _pace()
         try:
             return self._client.chat.completions.create(**self._with_extras(kwargs))
         except BadRequestError as exc:
@@ -258,7 +262,8 @@ class OpenAICompatProvider(LLMProvider):
                 raise
             # Kept only if the retry works: a 400 about something else (prompt too
             # long) must not cost our fields for good.
-            _pace()
+            if self._paced:
+                _pace()
             response = self._client.chat.completions.create(
                 **({**kwargs, "extra_body": {**fixed, **kwargs.get("extra_body", {})}} if fixed else kwargs))
             logger.warning("%s / %s: our request fields %s did not work; using %s from now on.",

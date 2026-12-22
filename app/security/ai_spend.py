@@ -40,6 +40,10 @@ _SPENDER: ContextVar[tuple[str | None, str | None]] = ContextVar(
     "ai_spender", default=(None, None)
 )
 
+#: Background work (rewrite, audit, contextualizing...): never charged to the
+#: person whose question it serves; bounded by the company's daily call count.
+BACKGROUND = "background"
+
 
 def charge_to(user_id: str | None, org_id: str | None) -> None:
     """Model calls from here on in this request are paid by this person and company."""
@@ -197,7 +201,7 @@ def charge_call(
     Returns dollars charged to our credit. A store fault is logged and the
     call stands."""
     user_id, org_id = _SPENDER.get()
-    if not (user_id or org_id):
+    if billing == BACKGROUND or not (user_id or org_id):
         return 0.0
     settings = settings or RateLimitSettings.from_env()
     if not settings.enabled:

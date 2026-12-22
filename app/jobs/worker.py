@@ -196,17 +196,15 @@ def _run_job(job: queue.IngestionJob) -> None:
         _record_insight_facts(job.org_id, provider, job.workspace_id, adapter)
         _build_graph(job.org_id, provider, job.workspace_id, result)
 
-        if (
-            contextual.enabled
-            and contextual.defer
-            and result.ingested_external_ids
-        ):
+        if contextual.enabled:
+            # Also on a sync with nothing new: it takes up the documents an
+            # earlier sync left without context (the day's calls were spent).
             try:
                 enrich_source_contextual(
                     adapter,
                     job.org_id,
                     provider=provider,
-                    external_ids=result.ingested_external_ids,
+                    external_ids=result.context_external_ids if contextual.defer else [],
                     workspace_id=job.workspace_id,
                     contextual=contextual,
                     on_progress=report,

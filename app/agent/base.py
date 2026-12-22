@@ -57,7 +57,6 @@ class AgentResponse:
     latency_ms: float | None = None
     response_mode: str | None = None
     tone_retry_used: bool = False
-    question_tone: str | None = None
     #: "Matched but not shared with you", carried so `/chat` never logs a
     #: withheld document as a documentation gap (without matching text).
     access_restricted: bool = False

@@ -110,3 +110,26 @@ def test_leaving_mid_answer_gives_both_places_back():
         return await _collect(_slot(settings, "u1"))
 
     assert asyncio.run(scenario()) == [TOKEN]
+
+
+def test_answer_steps_run_off_the_default_pool_with_the_request_context():
+    """``take_place`` runs on asyncio's default pool, so answers waiting on the model
+    must not hold it; a step still sees the request's context (abandon, call cap)."""
+    import contextvars
+    import threading
+
+    marker = contextvars.ContextVar("marker", default=None)
+    seen = []
+
+    def answer():
+        seen.append((threading.current_thread().name, marker.get()))
+        yield TOKEN
+
+    async def scenario():
+        marker.set("this request")
+        return await _collect(chat_stream._in_a_slot(answer(), _settings(1), "u1"))
+
+    assert asyncio.run(scenario()) == [TOKEN]
+    name, value = seen[0]
+    assert name.startswith("answer-step")
+    assert value == "this request"

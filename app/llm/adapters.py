@@ -93,7 +93,8 @@ def resolve(
     return Endpoint(adapter=spec.id, base_url=url, model=model, api_key=api_key, kind=spec.kind)
 
 
-def build_provider(endpoint: Endpoint, *, timeout: float, reasoning_effort: str | None = None):
+def build_provider(endpoint: Endpoint, *, timeout: float, reasoning_effort: str | None = None,
+                   billing: str = "ours"):
     """The ``LLMProvider`` for an endpoint. One branch per ``kind``.
 
     ``reasoning_effort`` (``LLM_REASONING_EFFORT``) is added to the vendor's
@@ -116,6 +117,7 @@ def build_provider(endpoint: Endpoint, *, timeout: float, reasoning_effort: str 
             timeout=timeout,
             extra_body=extra_body,
             extra_body_optional=optional,
+            billing=billing,
         )
     raise ConfigurationError(f"No provider implemented for adapter kind {endpoint.kind!r}")
 

@@ -1,20 +1,13 @@
-"""Tone: MODE meta-language guard + semantic classify + composed empathy.
+"""Tone: the MODE meta-language guard and its one retry.
 
-Deterministic fakes — no DB / real LLM. Empathy is composed in code after
-grounding when the aux classifier returns SUPPORTIVE — not via keyword lists
-or a bloated grounded prompt.
+Deterministic fakes — no DB / real LLM.
 """
 
 from __future__ import annotations
 
-from app.config.settings import RagSettings, RecoverySettings, ReuseSettings, ToneSettings
+from app.config.settings import RagSettings, RecoverySettings, ReuseSettings
 from app.rag.pipeline import RagPipeline, _parse_tagged_mode, _violates_mode_b_tone
 from app.rag.prompts import build_grounded_prompt
-from app.rag.question_tone import (
-    compose_supportive_answer,
-    normalize_opener,
-    parse_question_tone,
-)
 
 from .fakes import KeywordEmbedder, RecordingLLM, TopicAwareVectorStore
 
@@ -25,8 +18,6 @@ FALLBACK = "I don't have information on that in the available policy documents."
 def _pipeline(
     llm: RecordingLLM,
     store: TopicAwareVectorStore,
-    *,
-    tone_enabled: bool = True,
 ) -> RagPipeline:
     return RagPipeline(
         llm=llm,
@@ -38,7 +29,6 @@ def _pipeline(
         retriever=None,
         reuse_settings=ReuseSettings(enabled=False),
         recovery_settings=RecoverySettings(enabled=False),
-        tone_settings=ToneSettings(enabled=tone_enabled),
     )
 
 
@@ -103,15 +93,6 @@ def test_violates_mode_b_tone_false_for_natural_language():
     )
 
 
-def test_parse_question_tone_and_compose_helpers():
-    assert parse_question_tone("SUPPORTIVE") == "supportive"
-    assert parse_question_tone("LABEL: FACTUAL") == "factual"
-    assert normalize_opener("OPENER: That sounds really hard.\n") == "That sounds really hard."
-    assert compose_supportive_answer("Warm line.", "Policy facts.") == (
-        "Warm line.\n\nPolicy facts."
-    )
-
-
 def test_grounded_prompt_has_no_required_tone_block():
     prompt = build_grounded_prompt("q", ["chunk"], FALLBACK)
     assert "REQUIRED_TONE" not in prompt
@@ -125,12 +106,9 @@ def test_generate_retries_once_when_mode_b_violates_tone():
 
     result = pipeline.answer("What is the parental leave policy?", ORG)
 
-    assert llm.tone_classify_calls == 1
     assert llm.grounded_calls == 2
     assert result.tone_retry_used is True
     assert result.response_mode == "B"
-    assert result.question_tone == "factual"
-    assert llm.empathy_opener_calls == 0
 
 
 def test_generate_does_not_retry_when_mode_b_is_already_compliant():
@@ -142,7 +120,6 @@ def test_generate_does_not_retry_when_mode_b_is_already_compliant():
 
     assert llm.grounded_calls == 1
     assert result.tone_retry_used is False
-    assert llm.empathy_opener_calls == 0
 
 
 def test_generate_gracefully_degrades_if_retry_still_violates():
@@ -193,100 +170,6 @@ def test_mode_c_tag_still_detected_as_fallback():
     result = pipeline.answer("How many annual leave days do I get?", ORG)
 
     assert result.answered is False
-    assert llm.empathy_opener_calls == 0
-
-
-def test_supportive_composes_opener_onto_grounded_facts():
-    """Paraphrased distress → SUPPORTIVE classify → opener prepended in code."""
-    llm = RecordingLLM(
-        answer=FACTUAL_COUNSELLING,
-        question_tone="SUPPORTIVE",
-        empathy_opener="That sounds really hard — I'm glad you reached out.",
-    )
-    store = TopicAwareVectorStore(
-        ORG,
-        [("doc-1", "counselling: fill Counselling Support form; HR connects you")],
-    )
-    pipeline = _pipeline(llm, store)
-
-    result = pipeline.answer(
-        "Work has been crushing me lately and I don't know how to cope — any help?",
-        ORG,
-    )
-
-    assert result.question_tone == "supportive"
-    assert llm.tone_classify_calls == 1
-    assert llm.empathy_opener_calls == 1
-    assert llm.grounded_calls == 1
-    assert result.answer.startswith("That sounds really hard")
-    assert "Counselling Support" in result.answer
-    assert result.tone_retry_used is False
-
-
-def test_factual_mental_health_ask_gets_no_opener():
-    llm = RecordingLLM(answer=FACTUAL_MENTAL_HEALTH, question_tone="FACTUAL")
-    store = TopicAwareVectorStore(
-        ORG,
-        [("doc-1", "mental health policy: two paid MH days; counselling; five sessions")],
-    )
-    pipeline = _pipeline(llm, store)
-
-    result = pipeline.answer("What should I know from 'Mental Health Policy'?", ORG)
-
-    assert result.question_tone == "factual"
-    assert llm.empathy_opener_calls == 0
-    assert result.answer.startswith("Under the mental health policy")
-    assert "sorry" not in result.answer.lower()
-
-
-def test_tone_disabled_skips_classify_and_opener():
-    llm = RecordingLLM(answer=FACTUAL_COUNSELLING, question_tone="SUPPORTIVE")
-    store = TopicAwareVectorStore(
-        ORG,
-        [("doc-1", "counselling: fill Counselling Support form; HR connects you")],
-    )
-    pipeline = _pipeline(llm, store, tone_enabled=False)
-
-    result = pipeline.answer("I am feeling very stressed lately what should i do?", ORG)
-
-    assert llm.tone_classify_calls == 0
-    assert llm.empathy_opener_calls == 0
-    assert result.question_tone is None
-    assert result.answer.startswith("You have a few counselling")
-
-
-def test_followup_uses_original_user_question_for_empathy():
-    """Conversation rewrite is retrieval-oriented; tone must use the raw turn.
-
-    After a Mental Health Policy ask, rewrite may become a factual-looking
-    standalone question — classify/opener must still see the user's distress.
-    """
-    llm = RecordingLLM(
-        answer=FACTUAL_COUNSELLING,
-        question_tone="SUPPORTIVE",
-        empathy_opener="I'm sorry you're feeling so stressed — that sounds really hard.",
-    )
-    store = TopicAwareVectorStore(
-        ORG,
-        [("doc-1", "counselling: fill Counselling Support form; HR connects you")],
-    )
-    pipeline = _pipeline(llm, store)
-
-    # Simulate _generate after rewrite: retrieval question looks factual,
-    # user_question is the real follow-up.
-    hits = store.query(ORG, KeywordEmbedder().embed(["counselling"])[0], top_k=3)
-    result = pipeline._generate(
-        "What mental health counselling and leave options does the company offer?",
-        hits,
-        hits[0].score if hits else 0.9,
-        retrieval_reused=False,
-        user_question="I am feeling very stressed lately what should i do?",
-    )
-
-    assert result.question_tone == "supportive"
-    assert llm.empathy_opener_calls == 1
-    assert result.answer.startswith("I'm sorry you're feeling so stressed")
-    assert "Counselling Support" in result.answer
 
 
 def test_a_mode_tag_after_a_short_lead_in_is_still_the_tag():
