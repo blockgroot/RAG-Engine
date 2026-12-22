@@ -111,4 +111,5 @@ def test_an_unreadable_database_costs_only_that_table():
     adapter._client = Broken()
     assert NotionAdapter._render_block(
         adapter, {"id": "db-1", "type": "child_database",
-                  "child_database": {"title": "x"}}, 0, [100_000]) == []
+                  "child_database": {"title": "x"}}, 0, [100_000]) == [
+        "", "(The inline database 'x' could not be read; its rows are left out.)", ""]

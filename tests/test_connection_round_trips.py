@@ -37,7 +37,10 @@ def _count_round_trips(fn) -> int:
     original = psycopg.Cursor.execute
 
     def counting(self, query, *args, **kwargs):
-        calls.append(query)
+        # The pool's checkout liveness ping (``check_connection`` sends "") is
+        # deliberate: a connection the pooler dropped is replaced, not surfaced.
+        if query != "":
+            calls.append(query)
         return original(self, query, *args, **kwargs)
 
     psycopg.Cursor.execute = counting
