@@ -522,32 +522,38 @@ def run_forever(
     last_tick = 0.0
     last_scheduler = -float(scheduler_settings.poll_seconds)
     while True:
-        now = time.monotonic()
-        if now - last_tick >= tick_interval:
-            run_external_tick()
-            last_tick = now
-        if now - last_reap >= reap_interval:
-            queue.reap_stuck()
-            run_slack_replay()
-            last_reap = now
-        if now - last_push >= PUSH_CHECK_SECONDS:
-            start_cooled_down_pushes()
-            last_push = now
-        if now - last_maintenance >= maintenance_interval:
-            run_maintenance()
-            last_maintenance = now
-        if now - last_sync >= sync_interval:
-            run_sync_tick()
-            # Same cadence: one freshness story per connector.
-            run_facts_tick()
-            last_sync = now
-        if (
-            scheduler_settings.enabled
-            and now - last_scheduler >= scheduler_settings.poll_seconds
-        ):
-            run_scheduler_tick(scheduler_settings)
-            last_scheduler = now
+        # One bad pass (a database blip in the reaper or the claim) must not end
+        # the worker; the in-API loop survives it the same way.
+        try:
+            now = time.monotonic()
+            if now - last_tick >= tick_interval:
+                run_external_tick()
+                last_tick = now
+            if now - last_reap >= reap_interval:
+                queue.reap_stuck()
+                run_slack_replay()
+                last_reap = now
+            if now - last_push >= PUSH_CHECK_SECONDS:
+                start_cooled_down_pushes()
+                last_push = now
+            if now - last_maintenance >= maintenance_interval:
+                run_maintenance()
+                last_maintenance = now
+            if now - last_sync >= sync_interval:
+                run_sync_tick()
+                # Same cadence: one freshness story per connector.
+                run_facts_tick()
+                last_sync = now
+            if (
+                scheduler_settings.enabled
+                and now - last_scheduler >= scheduler_settings.poll_seconds
+            ):
+                run_scheduler_tick(scheduler_settings)
+                last_scheduler = now
 
-        job = run_once()
-        if job is None:
-            time.sleep(poll_interval)
+            job = run_once()
+            if job is None:
+                time.sleep(poll_interval)
+        except Exception:  # noqa: BLE001 - logged; the next pass retries
+            logger.exception("Worker pass failed")
+            time.sleep(min(5.0, poll_interval * 2))

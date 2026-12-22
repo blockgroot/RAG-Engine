@@ -10,6 +10,7 @@ the memory-rewritten one.
 from __future__ import annotations
 
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from ..config.settings import GuardSettings
@@ -18,6 +19,11 @@ from .factory import build_injection_guard
 logger = logging.getLogger(__name__)
 
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="guard-question")
+#: Questions waiting to be scored at most. A slow guard (5 s timeouts, 4 workers)
+#: falls behind a busy deploy; past this a question goes unscored (it is only
+#: logged anyway), so the queue never grows without bound.
+_MAX_WAITING = 200
+_waiting = threading.BoundedSemaphore(_MAX_WAITING)
 
 
 def watch_question(question: str, settings: GuardSettings | None = None) -> None:
@@ -27,16 +33,25 @@ def watch_question(question: str, settings: GuardSettings | None = None) -> None
     if guard is None:
         return
 
+    if not _waiting.acquire(blocking=False):
+        logger.warning("guard.skipped_question reason=backlog waiting=%s", _MAX_WAITING)
+        return
+
     def run() -> None:
         try:
             score = guard.score([question])[0]
         except Exception:  # noqa: BLE001 - a log line, never a failed answer
             return
+        finally:
+            _waiting.release()
         if score is not None and score >= settings.threshold:
             # Score only, never the question: it may be the attack text.
             logger.warning("guard.flagged_question mode=%s score=%.3f", settings.mode, score)
 
-    _POOL.submit(run)
+    try:
+        _POOL.submit(run)
+    except RuntimeError:  # the pool is shutting down
+        _waiting.release()
 
 
 # ~15.6K chars: a longer file would exceed the guard's per-minute token
