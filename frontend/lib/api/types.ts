@@ -757,7 +757,7 @@ export type UpdateProgress = {
 };
 
 export type Notification = {
-  kind: "reauth" | "scope" | "injection" | "gap" | "update" | "reply" | "answer";
+  kind: "reauth" | "scope" | "injection" | "gap" | "update" | "reply" | "answer" | "duplicates";
   /** A reply: the turn it answers, so opening it marks it seen. */
   ref?: { conversation_id: string; turn_index: number };
   severity: "high" | "medium";
@@ -767,4 +767,95 @@ export type Notification = {
   detail: string;
   action: string;
   href: string;
+};
+
+/** One document in a group of copies (`/admin/organise`). */
+export type DuplicateDocument = {
+  id: string;
+  title: string;
+  provider: string;
+  /** Link to the file in its tool, http(s) only, or null. */
+  uri: string | null;
+  last_modified: string | null;
+  last_editor: string | null;
+  /** Possibly outdated only: waiting on the file's owner first (null: the reviewer's). */
+  waiting?: Waiting | null;
+};
+
+/** Cleanup asks a file's owner first; after 14 days (`escalated`) the admin is told too. */
+export type Waiting = { owner: string; since: string; escalated: boolean; both?: boolean };
+
+/** The owner's own file disagrees with a colleague's: only their side and who to
+ * talk to. The colleague's file is never sent. */
+export type ConflictNotice = { id: string; document: DuplicateDocument; lines: string[]; colleague: string };
+
+/** Copies of one document: `duplicate` (each holds the other) or `contained`
+ * (one is part of the other). `changed` pairs sentences that differ slightly. */
+export type DuplicateGroup = {
+  id: string;
+  /** Most recently edited first. */
+  documents: DuplicateDocument[];
+  pairs: { a: string; b: string; verdict: "duplicate" | "contained"; changed: [string, string][] }[];
+  waiting?: Waiting | null;
+};
+
+/** A group a copy was kept in (last 30 days): the others, each still in its tool until moved to Trash. */
+export type DecidedGroup = {
+  id: string;
+  kept: string;
+  /** An old version marked outdated: `kept` is the newer one. */
+  outdated: boolean;
+  /** The kept copy first. */
+  documents: DuplicateDocument[];
+};
+
+/** Two different documents stating different figures. `conflicts`: each one's
+ * sentence, `documents[0]`'s first, read from their current text. */
+export type ConflictPair = {
+  id: string;
+  documents: DuplicateDocument[];
+  conflicts: [string, string][];
+  waiting?: Waiting | null;
+};
+
+/** An old version: `documents` is [older, newer], by the titles' years or versions. */
+export type OutdatedPair = {
+  id: string;
+  /** [older, newer]. */
+  documents: DuplicateDocument[];
+  /** Sentences that changed, [as in the older, as in the newer]; may be empty. */
+  changes: [string, string][];
+  waiting?: Waiting | null;
+};
+
+export type RemovedFile = { provider: string; external_id: string; title: string | null; removed_at: string };
+
+/** A file owner's own items (`/organise/mine`): no switch or kept list. */
+export type MyOrganisePage = {
+  connected: Record<string, boolean>;
+  groups: DuplicateGroup[];
+  conflicts: ConflictPair[];
+  notices: ConflictNotice[];
+  outdated: OutdatedPair[];
+  stale: DuplicateDocument[];
+};
+
+export type OrganisePage = {
+  enabled: boolean;
+  company_enabled: boolean;
+  /** Per tool: the reviewer signed in as themselves (needed to move files to Trash). */
+  connected: Record<string, boolean>;
+  decided: DecidedGroup[];
+  groups: DuplicateGroup[];
+  conflicts: ConflictPair[];
+  /** Owner's page only: their files that disagree with a colleague's. */
+  notices?: ConflictNotice[];
+  outdated: OutdatedPair[];
+  /** Possibly outdated: lone files not edited in a year and unused in answers for 90 days, oldest edit first. */
+  stale: DuplicateDocument[];
+  /** Groups holding a document this reviewer cannot open: counted, never named. */
+  hidden: number;
+  more: boolean;
+  /** Files removed from Handbook only (still in their tool; sync skips them), newest first. */
+  removed: RemovedFile[];
 };

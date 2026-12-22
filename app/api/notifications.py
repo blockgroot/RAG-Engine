@@ -87,7 +87,9 @@ def _items_in(org_id: str, workspace_id: str | None, scope: str, href: str,
     answers_href = feedback_href.replace("/feedback", "/answers")
     return items + _flagged_items(org_id, workspace_id, scope, href) + _review_items(
         org_id, workspace_id, scope, answers_href
-    ) + _gap_items(org_id, workspace_id, scope, feedback_href)
+    ) + _gap_items(org_id, workspace_id, scope, feedback_href) + _duplicate_items(
+        org_id, workspace_id, scope, feedback_href.replace("/feedback", "/organise")
+    )
 
 
 def _update_items() -> list[dict]:
@@ -189,6 +191,25 @@ def _share_items(org_id: str, user_id: str) -> list[dict]:
     } for a in asks]
 
 
+def _my_cleanup_items(org_id: str, user_id: str) -> list[dict]:
+    """Files Cleanup asks the caller about because they own them (a count, never a
+    title). Never fails the bell."""
+    try:
+        from ..organise.owners import waiting_count
+
+        n = waiting_count(org_id, user_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    if not n:
+        return []
+    return [{
+        "kind": "duplicates", "severity": "medium", "provider": "", "scope": "Your files",
+        "title": f"{n} of your file{'' if n == 1 else 's'} to tidy up",
+        "detail": "Copies, old versions or files nobody uses. You own them, so you decide.",
+        "action": "Review", "href": "/cleanup",
+    }]
+
+
 def _review_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
     """Suggested answers waiting for the person who approves this scope. Never fails the bell."""
     try:
@@ -204,6 +225,29 @@ def _review_items(org_id: str, workspace_id: str | None, scope: str, href: str) 
         "title": f"{waiting} suggested answer{'s' if waiting > 1 else ''} to review",
         "detail": "A colleague's answer to a question Handbook couldn't answer. Approve it and Handbook answers it next time.",
         "action": "Review", "href": href,
+    }]
+
+
+def _duplicate_items(org_id: str, workspace_id: str | None, scope: str, href: str) -> list[dict]:
+    """Copies, conflicts and old versions waiting for a decision: a count, never a title (some
+    may hold documents this reviewer cannot open). Never fails the bell."""
+    try:
+        from ..organise.review import open_group_count
+
+        n = open_group_count(org_id, workspace_id)
+    except Exception:  # noqa: BLE001 - a missing item, never a broken bell
+        return []
+    if not n:
+        return []
+    return [{
+        "kind": "duplicates",
+        "severity": "medium",
+        "provider": "",
+        "scope": scope,
+        "title": f"{n} document{'' if n == 1 else 's'} to clean up",
+        "detail": "Copies, conflicting figures or old versions, so people find the right one.",
+        "action": "Review",
+        "href": href,
     }]
 
 
@@ -281,7 +325,8 @@ def _flagged_items(org_id: str, workspace_id: str | None, scope: str, href: str)
 def list_notifications(session: SessionClaims = Depends(get_session)):
     """Everything this caller can fix or decide, highest severity first."""
     items: list[dict] = _act_items(session.org_id, session.user_id) + _reply_items(
-        session.org_id, session.user_id) + _share_items(session.org_id, session.user_id)
+        session.org_id, session.user_id) + _share_items(session.org_id, session.user_id) + _my_cleanup_items(
+        session.org_id, session.user_id)
     owned =[s for s in list_my_workspaces(session.org_id, session.user_id) if s.role == "owner"]
     if session.role == "admin" or owned:
         assign_topics_soon(session.org_id)

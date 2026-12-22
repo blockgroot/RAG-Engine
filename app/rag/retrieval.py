@@ -134,6 +134,7 @@ class HybridRetriever:
 
         if not candidates:
             return RetrievalResult(hits=[], gate_score=None, graph_hits=graph_hits)
+        candidates = _prefer_kept(org_id, candidates)
 
         gate_score = max((c.score for c in candidates), default=None)
         gate_document_id = gate_document(candidates)
@@ -467,6 +468,26 @@ class HybridRetriever:
 
         ordered = sorted(rrf_scores, key=lambda key: rrf_scores[key], reverse=True)
         return [chunk_by_key[key] for key in ordered]
+
+
+def _prefer_kept(org_id: str, candidates: list[RetrievedChunk]) -> list[RetrievedChunk]:
+    """Drop a copy a reviewer replaced (Organise duplicates) when the copy they
+    KEPT is also a candidate, so the answer reads the right one.
+
+    Only then: candidates are already what this asker may open, so nothing
+    they could not otherwise read is hidden, and the gate still sees the kept
+    copy's passages (the same words, so the same cosine). A ranking
+    preference, not access: a failed read keeps every candidate.
+    """
+    present = {c.document_id for c in candidates}
+    try:
+        from ..organise.review import replaced_by
+
+        drop = {old for old, kept in replaced_by(org_id, present).items() if kept in present}
+    except Exception:  # noqa: BLE001 - never fail a question over a preference
+        logger.warning("Could not read replaced copies for org %s", org_id, exc_info=True)
+        return candidates
+    return [c for c in candidates if c.document_id not in drop] if drop else candidates
 
 
 def _drop_weak(hits: list[RetrievedChunk], ratio: float) -> list[RetrievedChunk]:

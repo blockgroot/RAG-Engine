@@ -29,7 +29,7 @@ Creates the apps for **Notion**, **Linear**, **GitHub** and **Cloudinary**. Do t
 2. Type **Public (OAuth)**, not Internal.
 3. Name, company name, website.
 4. **Redirect URI:** `https://handbook-yourcompany.vercel.app/api/auth/notion/callback`
-5. **Capabilities:** **Read content** and **Read user information including email addresses**. Leave Insert and Update off.
+5. **Capabilities:** **Read content**, **Read user information including email addresses** and **Update content** (used only by Cleanup's **Move to Trash**, with the reviewer's own Notion sign-in). Leave Insert off.
 6. Save. Copy to Render:
    - **OAuth client ID** → `NOTION_CLIENT_ID`
    - **OAuth client secret** → `NOTION_CLIENT_SECRET`
@@ -105,6 +105,10 @@ Your one step, so Drive changes arrive in minutes:
 
 - Render → **Environment** → `DRIVE_PUSH_BASE_URL` = your web app address + `/api`, e.g.
   `https://handbook-yourcompany.vercel.app/api` (no `/` at the end).
+
+Cleanup's **Move to Trash** asks each reviewer for full Drive access (`drive`) through the
+company's own Google app. Nothing to add: the app is **Internal**, so Google needs no review,
+and it uses the same redirect URI as connecting Drive.
 
 ---
 

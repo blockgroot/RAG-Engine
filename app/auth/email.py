@@ -590,3 +590,20 @@ def send_signup_request_notification_email_safe(
         )
     except (ConfigurationError, ProviderError) as exc:
         logger.warning("Signup-request notification email to %s failed: %s", to, exc)
+
+
+def send_cleanup_digest_email(to: str, count: int, link: str, *, settings: EmailSettings | None = None) -> None:
+    """Cleanup's weekly note to a file's owner: a count and a button, never titles
+    (the page lists them, re-checked for who may open them)."""
+    files = f"{count} of your file{'' if count == 1 else 's'}"
+    lead = (f"{files} may be a copy, an old version, or no longer used. "
+            "You own them, so you decide: keep them, or move them to Trash.")
+    body = f"{lead}\n\nReview them here:\n{link}\n"
+    html_body = _link_email(
+        title="Some of your files may need tidying up",
+        lead=lead,
+        button="Review my files",
+        link=link,
+        note="If you don't decide within 14 days, your admin is asked instead.",
+    )
+    _dispatch(to, "Some of your files may need tidying up", body, settings, html_body=html_body)

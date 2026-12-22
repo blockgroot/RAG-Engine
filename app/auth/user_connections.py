@@ -157,9 +157,18 @@ def fresh_user_token(org_id: str, user_id: str, provider: str) -> str:
     raise OAuthReauthRequiredError(f"Reconnect your {provider} account.", cause=failed) from failed
 
 
+#: Personal sign-ins to the company's own Google app (Cleanup's move to Trash).
+GOOGLE_USER_PROVIDERS = frozenset({"google_cleanup"})
+
+
 def _refresher(org_id: str, provider: str):
-    """Who refreshes this sign-in: the MCP server's (``mcp:<id>``) registration.
-    Agent mode signs in to nothing else."""
+    """Who refreshes this sign-in: the MCP server's (``mcp:<id>``) registration,
+    or the company's Google app for a personal Google sign-in."""
+    if provider in GOOGLE_USER_PROVIDERS:
+        from .google_oauth import GoogleOAuthProvider
+        from .org_apps import google_settings
+
+        return GoogleOAuthProvider(google_settings(org_id))
     from ..actions.mcp_client import McpOAuth
     from ..actions.mcp_store import get_server
 

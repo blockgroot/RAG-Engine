@@ -38,6 +38,9 @@ company's content, never another tenant's and never the model's outside knowledg
   and sends to one colleague, as a Slack DM from their own account or by email. A Slack reply is
   noticed and shown in the bell; with the colleague's yes and an admin's (or space owner's)
   approval, the answer is saved so Handbook answers the next person directly.
+- **Cleanup** — a weekly check of Google Drive and Notion for copies, conflicting figures, old
+  versions and files nobody edits or uses. The admin (or a space's owner) decides each one;
+  answers then use the kept copy, and a file goes to the tool's Trash only on their Yes, as them.
 - **Ask in Slack**, **scheduled reports** by email, **spaces**, **feedback and
   documentation-gap tracking**, a **notification bell**, and **chat history** (rename, pin).
 - **Usage limits** — request rate limits, a cap on answers written at once, a ceiling of model

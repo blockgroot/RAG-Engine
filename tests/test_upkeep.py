@@ -35,16 +35,21 @@ def _record(monkeypatch) -> list[str]:
     import app.jobs.retention as retention
 
     monkeypatch.setattr(retention, "purge_expired", lambda: calls.append("retention") or {})
+    import app.organise.weekly as organise_weekly
+
+    monkeypatch.setattr(organise_weekly, "run_due", lambda: calls.append("organise") or 0)
     return calls
 
 
 def test_upkeep_does_everything_but_the_backfills(monkeypatch):
     calls = _record(monkeypatch)
     out = worker.run_upkeep()
-    assert calls == ["sync", "facts", "drive", "attachments", "chats", "audit", "injection", "slack_receipts", "retention"]
+    assert calls == ["sync", "facts", "drive", "attachments", "chats", "audit", "injection",
+                     "slack_receipts", "retention", "organise"]
     assert set(out) == {
         "syncs_queued", "facts_recorded", "drive_watches_opened",
         "attachments_purged", "conversations_purged", "injection_scored", "rows_expired",
+        "orgs_organised",
     }
 
 

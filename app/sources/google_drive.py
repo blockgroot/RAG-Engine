@@ -40,6 +40,9 @@ _PERMISSION_FIELDS = "permissions(type,emailAddress,domain,deleted)"
 # Editor email and permissionId (stable key) link a person to a Handbook account;
 # the graph never joins by display name.
 _EDITOR_FIELDS = "lastModifyingUser(displayName,emailAddress,permissionId)"
+# The file's owner (Cleanup asks them first; only they can trash a My Drive file).
+# A shared drive's files have none: the drive owns them.
+_OWNER_FIELDS = "owners(displayName,emailAddress,permissionId)"
 _LIST_FIELDS = (
     "nextPageToken,files(id,name,mimeType,modifiedTime,trashed,parents,"
     f"lastModifyingUser(displayName),{_PERMISSION_FIELDS})"
@@ -59,6 +62,11 @@ def _editor_name(file: dict) -> str | None:
 def _file_meta(file: dict) -> dict | None:
     """People and containers from a `files.get` payload already in hand."""
     user = file.get("lastModifyingUser") or {}
+    owners = [
+        person("google", role="owner", external_id=o.get("permissionId"),
+               email=o.get("emailAddress"), name=o.get("displayName"))
+        for o in file.get("owners") or []
+    ]
     return build_meta(
         people=[
             person(
@@ -67,7 +75,8 @@ def _file_meta(file: dict) -> dict | None:
                 external_id=user.get("permissionId"),
                 email=user.get("emailAddress"),
                 name=user.get("displayName"),
-            )
+            ),
+            *owners,
         ],
         containers=[container("google", "folder", parent) for parent in file.get("parents") or []],
     )
@@ -248,7 +257,7 @@ class GoogleDriveAdapter(SourceAdapter):
                 external_id,
                 fields=(
                     f"name,mimeType,modifiedTime,parents,{_EDITOR_FIELDS},"
-                    f"{_PERMISSION_FIELDS}"
+                    f"{_OWNER_FIELDS},{_PERMISSION_FIELDS}"
                 ),
             )
             mime = meta.get("mimeType")
