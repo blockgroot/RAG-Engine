@@ -1,5 +1,5 @@
 """A company with its own key (Admin > Model) has its background work done on
-its admin's default model and key; a company without one uses ours. Nobody is
+its admin's model and key; a company without one uses ours. Nobody is
 charged either way, and the company is named where the work is done."""
 
 from __future__ import annotations
@@ -8,10 +8,18 @@ import pytest
 
 from app.askfriend import reply_pick
 from app.ingestion import contextualize
-from app.llm import background, org_model
-from app.llm.background import CompanyKeyFirst, for_company
+from app.llm import org_model, routed
+from app.llm.background import for_company
 from app.llm.base import LLMProvider
 from app.llm.openai_provider import OpenAICompatProvider
+from app.llm.routed import PayerKeyProvider
+
+_REAL_PAYER_CHOICE = routed.payer_choice
+
+
+@pytest.fixture(autouse=True)
+def _no_key_reads(monkeypatch):
+    monkeypatch.setattr(routed, "payer_choice", lambda org_id, user_id=None: None)
 
 
 class _Ours(LLMProvider):
@@ -36,22 +44,25 @@ def _org(version="1", model="gpt-5-mini"):
 def company(monkeypatch):
     saved = {"o1": _org()}
     monkeypatch.setattr(org_model, "get_org_model", lambda org_id: saved.get(org_id))
+    monkeypatch.setattr(
+        routed, "payer_choice",
+        lambda org_id, user_id=None: routed.COMPANY_PREFIX + saved[org_id].model if org_id in saved else None)
     return saved
 
 
 def test_no_company_named_uses_ours(company):
     ours = _Ours()
-    assert CompanyKeyFirst(ours, timeout=30).active() is ours
+    assert PayerKeyProvider(ours).active() is ours
 
 
 def test_a_company_without_a_key_uses_ours(company):
     ours = _Ours()
     with for_company("o2"):
-        assert CompanyKeyFirst(ours, timeout=30).active() is ours
+        assert PayerKeyProvider(ours).active() is ours
 
 
-def test_a_company_with_a_key_uses_its_default_model_and_key(company):
-    llm = CompanyKeyFirst(_Ours(), timeout=30)
+def test_a_company_with_a_key_uses_its_model_and_key(company):
+    llm = PayerKeyProvider(_Ours())
     with for_company("o1"):
         client = llm.active()
         assert isinstance(client, OpenAICompatProvider)
@@ -64,13 +75,15 @@ def test_a_company_with_a_key_uses_its_default_model_and_key(company):
 
 
 def test_an_unreadable_company_model_still_does_the_work_on_ours(monkeypatch):
-    def broken(org_id):
+    def broken(*a, **k):
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(org_model, "get_org_model", broken)
+    monkeypatch.setattr("app.llm.org_model.get_org_model_summary", broken)
+    monkeypatch.setattr("app.llm.own_model.own_in_use", lambda *a, **k: None)
+    monkeypatch.setattr(routed, "payer_choice", _REAL_PAYER_CHOICE)
     ours = _Ours()
     with for_company("o1"):
-        assert CompanyKeyFirst(ours, timeout=30).active() is ours
+        assert PayerKeyProvider(ours).active() is ours
 
 
 def test_the_cut_flag_comes_from_the_client_that_answered(monkeypatch):
@@ -79,7 +92,7 @@ def test_the_cut_flag_comes_from_the_client_that_answered(monkeypatch):
             self.last_truncated = True
             return "cut"
 
-    llm = CompanyKeyFirst(_Ours(), timeout=30)
+    llm = PayerKeyProvider(_Ours())
     monkeypatch.setattr(llm, "active", lambda: _Cut())
     llm.generate("p")
     assert llm.last_truncated is True
@@ -95,7 +108,7 @@ class _Seen(LLMProvider):
         self.companies, self.reply = [], reply
 
     def generate(self, prompt, *, max_tokens=None):
-        self.companies.append(background._COMPANY.get())
+        self.companies.append(routed.selected_org())
         return self.reply
 
 
@@ -170,6 +183,6 @@ def test_no_wait_for_our_window_on_a_companys_own_key(own_key):
 
 
 def test_company_key_calls_are_not_counted_in_our_window(company):
-    llm = CompanyKeyFirst(_Ours(), timeout=30)
+    llm = PayerKeyProvider(_Ours())
     with for_company("o1"):
         assert llm.active()._paced is False

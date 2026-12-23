@@ -21,6 +21,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from ..llm.routed import on_company_key
 from ..db.connection import get_connection
 from ..security.untrusted import UNTRUSTED_POLICY, UNTRUSTED_REMINDER, scrub_untrusted_text
 from .store import CHART_AGENT
@@ -118,11 +119,17 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / norm if norm else 0.0
 
 
+@on_company_key
 def assign_topics(org_id: str, *, embedder=None, llm=None) -> None:
     """Group this org's ungrouped recent gaps, now: one model call per scope at
     most. Never raises."""
     if time.monotonic() < _quiet_until.get(org_id, 0.0):
         return
+    if llm is None:
+        from ..llm.routed import model_available
+
+        if not model_available(org_id):
+            return  # no model connected: grouped once the company adds one
     try:
         with get_connection() as conn:
             rows = conn.execute(

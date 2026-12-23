@@ -38,6 +38,13 @@ class LLMSettings:
     #: Sent as ``reasoning_effort`` (``low``, ``none``...) so a reasoning model does
     #: not spend a short call's cap thinking. Dropped where refused.
     reasoning_effort: str | None = None
+    #: Whether Handbook answers on its OWN key when a company and a person have
+    #: added none. On for the pilot and self-hosted copies; off in a release where
+    #: each company brings its model (then nothing falls back to ours).
+    handbook_model: bool = True
+    #: Whether a person may add their OWN key (Account › Your own model). Off by
+    #: default: a saved key is then unused and its routes answer 404.
+    own_keys: bool = False
     #: JSON replies (the chart spec) asked through one forced tool call
     #: (``llm/structured.py``). Off by default: turn on when chart replies are
     #: seen failing to parse, or for a weaker model on a company's own key.
@@ -55,6 +62,8 @@ class LLMSettings:
             adapter=(os.getenv("LLM_ADAPTER") or "").strip().lower() or None,
             config_check=check if check in ("strict", "warn", "off") else "strict",
             reasoning_effort=(os.getenv("LLM_REASONING_EFFORT") or "").strip().lower() or None,
+            handbook_model=env_bool("HANDBOOK_MODEL_ENABLED", cls.handbook_model),
+            own_keys=env_bool("OWN_KEYS_ENABLED", cls.own_keys),
             structured_replies=env_bool("LLM_STRUCTURED_REPLIES", cls.structured_replies),
         )
 

@@ -35,7 +35,7 @@ PROBE_TIMEOUT = 30.0
 PROBE_PROMPT = "Reply with the single word: ready"
 
 
-def _probe(preset: org_model.Preset, model: str, api_key: str) -> None:
+def _probe(preset: org_model.Preset, model: str, api_key: str, billing: str = "company") -> None:
     """Call the endpoint once; raise ``HTTPException`` with the provider's own text.
 
     401 (key), 404 (model id) and a connection failure need different fixes.
@@ -51,7 +51,7 @@ def _probe(preset: org_model.Preset, model: str, api_key: str) -> None:
         max_retries=0,
         extra_body=extra_body,
         extra_body_optional=extra_optional,
-        billing="company",  # their key: never charged to Handbook's budget
+        billing=billing,  # their key: never counted against our limits
     )
     # Production's answer cap: a reasoning model can spend a tiny cap and return
     # empty, and an unbounded one would pass a model that fails in production.
@@ -84,64 +84,6 @@ def _probe(preset: org_model.Preset, model: str, api_key: str) -> None:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-#: Model IDs an admin may type for a provider that publishes no list.
-MAX_TYPED_MODELS = 25
-
-
-def _key_for(payload: dict, org_id: str) -> tuple[org_model.Preset, str]:
-    """The provider and key from the form, or the saved key when the admin
-    left the key blank to refresh the models (same provider only)."""
-    preset_id = bounded(payload.get("preset") or "", field="preset", limit=40)
-    api_key = bounded(payload.get("api_key") or "", field="api_key", limit=MAX_KEY_CHARS,
-                      required=False).strip()
-    try:
-        preset = org_model.get_preset(preset_id)
-    except ProviderError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    if not api_key:
-        saved = org_model.get_org_model(org_id)
-        if saved is None or saved.preset != preset.id:
-            raise HTTPException(status_code=400, detail="Paste the API key.")
-        api_key = saved.api_key
-    return preset, api_key
-
-
-def _typed(payload: dict) -> list[str]:
-    raw = payload.get("models") or []
-    if not isinstance(raw, list):
-        raise HTTPException(status_code=400, detail="models must be a list.")
-    models = [m for m in dict.fromkeys(
-        bounded(str(m), field="model", limit=MAX_MODEL_CHARS).strip() for m in raw) if m]
-    if len(models) > MAX_TYPED_MODELS:
-        raise HTTPException(status_code=400, detail=f"Type at most {MAX_TYPED_MODELS} model IDs.")
-    return models
-
-
-def checked_models(payload: dict, org_id: str) -> tuple[org_model.Preset, str, list[str]] | str:
-    """``(preset, key, models)``: every chat model on the key's own list, from one
-    request that also proves the key. Nobody picks; the chat menu offers them all.
-
-    A provider with no list returns its message (the admin types IDs) until IDs
-    are typed; each typed ID then gets one short test call, in parallel."""
-    preset, api_key = _key_for(payload, org_id)
-    try:
-        models = org_model.list_provider_models(preset, api_key)
-    except org_model.ModelListUnavailable as exc:
-        typed = _typed(payload)
-        if not typed:
-            return str(exc)
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(max_workers=min(8, len(typed))) as pool:
-            list(pool.map(lambda m: _probe(preset, m, api_key), typed))
-        return preset, api_key, typed
-    except ProviderError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    if not models:
-        raise HTTPException(status_code=400, detail=f"{preset.label} lists no chat models for this key.")
-    return preset, api_key, models
-
-
 @router.get("")
 def get_model(session: SessionClaims = Depends(require_admin)):
     """The saved model, or ``{"model": null}``. Never includes the key."""
@@ -160,7 +102,7 @@ def put_model(payload: dict, session: SessionClaims = Depends(require_admin)):
     """Save the key and every model it lists. No test answer per model: a
     model that cannot chart or call tools says so when it is used. A provider
     with no list answers ``type_ids`` (nothing saved) until IDs are typed."""
-    checked = checked_models(payload, session.org_id)
+    checked = checked_models(payload, org_model.get_org_model(session.org_id), "company")
     if isinstance(checked, str):
         return {"model": None, "type_ids": checked}
     preset, api_key, models = checked
@@ -229,11 +171,79 @@ def delete_model(session: SessionClaims = Depends(require_admin)):
     return None
 
 
+#: Model IDs one may type for a provider that publishes no list.
+MAX_TYPED_MODELS = 25
+
+
+def _key_for(payload: dict, saved: org_model.OrgModel | None) -> tuple[org_model.Preset, str]:
+    """The provider and key from the form, or the saved key when it was left
+    blank to refresh the models (same provider only)."""
+    preset_id = bounded(payload.get("preset") or "", field="preset", limit=40)
+    api_key = bounded(payload.get("api_key") or "", field="api_key", limit=MAX_KEY_CHARS,
+                      required=False).strip()
+    try:
+        preset = org_model.get_preset(preset_id)
+    except ProviderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not api_key:
+        if saved is None or saved.preset != preset.id:
+            raise HTTPException(status_code=400, detail="Paste the API key.")
+        api_key = saved.api_key
+    return preset, api_key
+
+
+def _typed(payload: dict) -> list[str]:
+    raw = payload.get("models") or []
+    if not isinstance(raw, list):
+        raise HTTPException(status_code=400, detail="models must be a list.")
+    models = [m for m in dict.fromkeys(
+        bounded(str(m), field="model", limit=MAX_MODEL_CHARS).strip() for m in raw) if m]
+    if len(models) > MAX_TYPED_MODELS:
+        raise HTTPException(status_code=400, detail=f"Type at most {MAX_TYPED_MODELS} model IDs.")
+    return models
+
+
+def checked_models(payload: dict, saved: org_model.OrgModel | None,
+                   billing: str) -> tuple[org_model.Preset, str, list[str]] | str:
+    """``(preset, key, models)``: every chat model on the key's own list, from one
+    request that also proves the key. Nobody picks; the chat menu offers them all.
+    Shared by the company's key and a person's own.
+
+    A provider with no list returns its message (type the IDs) until IDs are
+    typed; each typed ID then gets one short test call, in parallel."""
+    preset, api_key = _key_for(payload, saved)
+    try:
+        models = org_model.list_provider_models(preset, api_key)
+    except org_model.ModelListUnavailable as exc:
+        typed = _typed(payload)
+        if not typed:
+            return str(exc)
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(8, len(typed))) as pool:
+            list(pool.map(lambda m: _probe(preset, m, api_key, billing), typed))
+        return preset, api_key, typed
+    except ProviderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not models:
+        raise HTTPException(status_code=400, detail=f"{preset.label} lists no chat models for this key.")
+    return preset, api_key, models
+
+
 #: The admin's limits on the company's key, in tokens (input and output together); 0 = no limit.
 LIMIT_FIELDS = ("person_tokens_per_minute", "person_tokens_per_day",
                 "company_tokens_per_minute", "company_tokens_per_day")
-#: Far above any real use; the column is a 32-bit integer.
+#: Far above any real use, so a typo cannot overflow the column.
 MAX_LIMIT_TOKENS = 1_000_000_000
+
+
+def token_limit(payload: dict, name: str) -> int:
+    """A whole number of tokens from 0 (no limit) to ``MAX_LIMIT_TOKENS``."""
+    raw = payload.get(name, 0)
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= MAX_LIMIT_TOKENS:
+        raise HTTPException(status_code=400,
+                            detail=f"{name} must be a whole number from 0 to {MAX_LIMIT_TOKENS:,}")
+    return raw
 
 
 @router.get("/limits")
@@ -250,13 +260,7 @@ def put_limits(payload: dict, session: SessionClaims = Depends(require_admin)):
     from ..db.connection import get_connection
     from ..security.ai_spend import forget_org_limits, org_limits
 
-    values = []
-    for name in LIMIT_FIELDS:
-        raw = payload.get(name, 0)
-        if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= MAX_LIMIT_TOKENS:
-            raise HTTPException(status_code=400,
-                                detail=f"{name} must be a whole number from 0 to {MAX_LIMIT_TOKENS:,}")
-        values.append(raw)
+    values = [token_limit(payload, name) for name in LIMIT_FIELDS]
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO org_ai_limits (org_id, person_tokens_per_minute, person_tokens_per_day, "

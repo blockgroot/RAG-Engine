@@ -7,10 +7,9 @@ from dataclasses import replace
 from ..config.settings import LLMSettings
 from ..privacy import build_detector
 from . import adapters
-from .background import CompanyKeyFirst
 from .base import LLMProvider
 from .masking import MaskingLLMProvider
-from .routed import RoutedLLMProvider
+from .routed import PayerKeyProvider, RoutedLLMProvider
 
 
 def build_llm_provider(settings: LLMSettings | None = None) -> LLMProvider:
@@ -48,16 +47,16 @@ def background_endpoint(settings: LLMSettings) -> adapters.Endpoint:
 def build_background_llm_provider(settings: LLMSettings | None = None) -> LLMProvider:
     """Build the model for background and classification stages.
 
-    Never wrapped for per-request model selection: ingest contextualization
-    must be written by one model across a corpus. Never charged to the person
-    whose question it serves (``billing="background"``); the company's daily
-    count of these calls bounds it (``aux_budget``). Work done ``for_company``
-    with its own key runs on that company's default model and key
-    (``background.py``). Identifier masking applies.
+    Never follows the picker: ingest contextualization must be written by one
+    model across a company's corpus. It runs on whoever's key pays
+    (``routed.payer_keys``, ``background.for_company``): the company's own model,
+    else ours. Never charged to the person whose question it serves
+    (``billing="background"``); the company's daily count of these calls bounds
+    it (``aux_budget``). Identifier masking applies.
     """
     settings = settings or LLMSettings.from_env()
     ours = adapters.build_provider(
         background_endpoint(settings), timeout=settings.timeout,
         reasoning_effort=settings.reasoning_effort, billing="background",
     )
-    return MaskingLLMProvider(CompanyKeyFirst(ours, timeout=settings.timeout), build_detector())
+    return MaskingLLMProvider(PayerKeyProvider(ours), build_detector())

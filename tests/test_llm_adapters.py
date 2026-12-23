@@ -98,7 +98,7 @@ def test_background_is_the_main_endpoint_and_key():
 
 def test_background_calls_are_never_charged_to_the_asker():
     llm = build_background_llm_provider(_settings(adapter="google"))
-    assert llm.billing == "background"
+    assert llm.active().billing == "background"  # ours, outside any company
 
 
 # -- settings -----------------------------------------------------------------------

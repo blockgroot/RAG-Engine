@@ -51,7 +51,7 @@ from ..livetools import (
 )
 from ..llm import org_model
 from ..llm.openai_provider import start_call_cap
-from ..llm.routed import answering_model, selected_model, use_model
+from ..llm.routed import answering_model, selected_model, use_model, use_payer_keys
 from ..memory import conversations as conversation_store
 from ..memory import personal as personal_memory
 from ..rag import progress
@@ -994,7 +994,9 @@ def _stream_answer_body(
 ) -> Iterator[str]:
     # Set inside the generator: Starlette runs it in a threadpool, so a ContextVar
     # set in the route may not reach it, and a pooled thread must not leak it.
-    use_model(model, org_id=org_id)
+    use_model(model, org_id=org_id, user_id=session.user_id if session else None)
+    # The checks around the answer run on the asker's key, else the company's, else ours.
+    use_payer_keys(org_id, session.user_id if session else None)
     # Who pays for this answer's model calls, for the same reason.
     charge_to(session.user_id if session else None, org_id)
     # Logged, never refused (see guard/live.py for the measured reason).

@@ -191,7 +191,7 @@ class OpenAICompatProvider(LLMProvider):
             raise ConfigurationError("Missing required LLM configuration: LLM_API_KEY")
 
         self.model = model
-        #: Whose key this is: "ours" or "company" (``security/ai_spend.py``).
+        #: Whose key this is: "ours", "company" or "own" (``security/ai_spend.py``).
         self.billing = billing
         #: Counted in our key's minute window (``pacing.py``)? Not a company's key.
         self._paced = paced

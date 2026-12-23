@@ -7,6 +7,7 @@ import { AppShell } from "@/components/shell/AppShell";
 import { BrandGlyph, type BrandName } from "@/components/brand/BrandGlyph";
 import { SpaceMark } from "@/components/brand/SpaceMark";
 import { useMe } from "@/lib/useMe";
+import { NoModelCard, noModel } from "@/components/chat/NoModelCard";
 import {
   api,
   ReportRow,
@@ -417,6 +418,8 @@ export default function SchedulersPage() {
   return (
     <AppShell me={me}>
       <main className="reports-page">
+        {/* Reports are written by a model: say so before anyone sets one up. */}
+        {noModel(me) && <NoModelCard me={me} compact />}
         <header className="spaces-hero">
           <span className="ask-scope">
             <span className="ask-scope-dot" aria-hidden />
