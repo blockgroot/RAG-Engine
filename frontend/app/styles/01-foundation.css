@@ -702,6 +702,29 @@ tr:hover td { background: color-mix(in srgb, var(--accent-soft) 45%, transparent
 }
 .chat-chart-hint:hover { background: var(--surface-muted); }
 a.chat-chart-hint { text-decoration: none; }
+/* A "Which one?" reply's options: one numbered card, a row per option. */
+.chat-choices {
+  margin-top: 0.75rem; max-width: 34rem; display: grid; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface, #fff);
+}
+.chat-choice {
+  display: flex; align-items: center; gap: 0.75rem; width: 100%; padding: 0.7rem 0.9rem;
+  border: 0; border-bottom: 1px solid var(--border); background: transparent;
+  color: var(--ink); font: inherit; font-size: 0.9rem; text-align: left; cursor: pointer;
+}
+.chat-choice:hover:not(:disabled), .chat-choice:focus-visible { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); outline: none; }
+.chat-choice:disabled { cursor: default; color: var(--ink-muted); }
+.chat-choice[data-picked] { color: var(--ink); background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
+.chat-choice-num {
+  flex: none; width: 1.5rem; height: 1.5rem; display: grid; place-items: center;
+  border-radius: 7px; background: var(--surface-muted); color: var(--ink-muted); font-size: 0.78rem; font-weight: 600;
+}
+.chat-choice[data-picked] .chat-choice-num { background: var(--accent); color: #fff; }
+.chat-choice-label { flex: 1; min-width: 0; }
+.chat-choice-go { flex: none; color: var(--ink-muted); opacity: 0; transition: opacity 120ms; }
+.chat-choice:hover:not(:disabled) .chat-choice-go, .chat-choice:focus-visible .chat-choice-go, .chat-choice[data-picked] .chat-choice-go { opacity: 1; }
+.chat-choice[data-picked] .chat-choice-go { color: var(--accent); }
+.chat-choices-foot { margin: 0; padding: 0.5rem 0.9rem; font-size: 0.78rem; color: var(--ink-muted); background: var(--surface-muted); }
 /* Ask a friend: under a "No answer found" reply. */
 .ask-friend-panel {
   margin-top: 0.6rem; padding: 0.9rem 1rem; display: grid; gap: 0.75rem; max-width: 34rem;

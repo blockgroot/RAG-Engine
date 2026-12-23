@@ -74,6 +74,10 @@ class AgentResponse:
     #: Set only by InsightsAgent. SQL points + shape; never model-drawn SVG.
     chart: dict | None = None
     chart_period: str | None = None
+    #: A refusal's real values the asker's word ``choice_typed`` may have meant
+    #: ("matches more than one: ... Which one?"); the chat offers each as a re-ask.
+    choices: tuple[str, ...] = ()
+    choice_typed: str | None = None
 
 
 class Agent(ABC):

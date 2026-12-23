@@ -179,6 +179,14 @@ GitHub; employees get answers from *their* data.
   failure the numbers are written as text under the caption. Under it, "Open interactive
   chart" re-asks the QUESTION in the web app (never the numbers), as the clicker; a channel's
   link opens its space and names the channel. The leading bot mention is not part of a question.
+- "Which one?" (`rag/clarify.py`, `RAG_ASK_WHICH`, off until measured; off, the prompt is
+  unchanged): the answer may ask back (`MODE: Q`) instead of mixing several kinds, in the
+  same call. Kept only when every option is copied from the block it names (2 to 8, no
+  links; a tag after a short lead-in counts, the lead-in dropped); anything else is the refusal. A kept one states no fact, so it skips the audit,
+  cites nothing and records no gap. A Slack thread's own answer never asks back (`ask_back=False`:
+  a tool's refusal follows it). A chart's "matches more than one" refusal offers its
+  real values the same way (`CannotChart.choices`). A click is the question re-asked with
+  that value, run fresh (`chat_stream._choices`); never a value the asker cannot read.
 - A REFUSED message (at the gate or by the prompt) is checked ONCE by the model for
   conversation ("hi", "what can you do?"; `rag.small_talk`, chat and Slack): the model's own short reply, from a prompt
   holding only what Handbook is and the scope's tool names (never content; links stripped),

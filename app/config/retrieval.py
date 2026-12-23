@@ -116,6 +116,9 @@ class RagSettings:
     # Tell the model not to attach one document's facts to another's subject
     # (Benchmark 1: wrong-document facts were the second-largest loss).
     focus_rule: bool = False
+    # The answer may ask back "which one?" with options quoted from CONTEXT
+    # (Mode Q, `rag/clarify.py`). Off until measured: on, it changes the prompt.
+    ask_which: bool = False
     # Wide reads: when several documents score near the best, read up to
     # ``wide_max_hits`` passages, at most ``wide_per_doc`` each, so the room goes
     # to OTHER documents. Driven by reranker scores, never wording. Off unless
@@ -217,6 +220,7 @@ class RagSettings:
             neighbor_chunks=int(os.getenv("RAG_NEIGHBOR_CHUNKS") or 1),
             neighbor_top_docs=int(os.getenv("RAG_NEIGHBOR_TOP_DOCS") or 0),
             focus_rule=env_bool("RAG_FOCUS_RULE", True),
+            ask_which=env_bool("RAG_ASK_WHICH", False),
             wide_max_hits=int(os.getenv("RAG_WIDE_MAX_HITS") or 10),
             wide_doc_ratio=float(os.getenv("RAG_WIDE_DOC_RATIO") or 0.3),
             wide_per_doc=int(os.getenv("RAG_WIDE_PER_DOC") or 1),

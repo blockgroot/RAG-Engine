@@ -195,8 +195,8 @@ def _deep_would_help(result, attached: list[tuple[str, str, bool]] | None = None
     behind a refusal, a partial answer or a wide read. Not after a gate miss
     or a withheld document.
     """
-    if result.access_restricted:
-        return False
+    if result.access_restricted or getattr(result, "choices", None):
+        return False   # an ask-back waits for the asker's pick, not a deeper read
     size = sum(len(text) for _, text, _ in attached or [])
     if size > AttachmentSettings.from_env().inline_char_budget:
         return True
@@ -435,6 +435,23 @@ def _shown_live(result) -> list[dict]:
     return shown
 
 
+def _choices(question: str, result) -> list[dict]:
+    """Each value offered, as the question re-asked with it: a chart refusal's
+    value in place of the asker's word, an answer's ask-back (Mode Q, no word)
+    added after the question. The re-ask is their own words but that one
+    value, so it runs the whole path again (nothing reused). A chart word not
+    found in the question as typed offers nothing: no guessed rewrite."""
+    choices = getattr(result, "choices", None) or ()
+    typed = (getattr(result, "choice_typed", None) or "").strip()
+    if choices and not typed:
+        return [{"label": value, "ask": f"{question.rstrip(' ?')}: {value}"} for value in choices]
+    at = question.lower().find(typed.lower()) if typed else -1
+    if at < 0:
+        return []
+    return [{"label": value, "ask": f"{question[:at]}{value}{question[at + len(typed):]}"}
+            for value in getattr(result, "choices", None) or ()]
+
+
 def _done_event(conversation_id: str | None, question: str, payload: dict) -> str:
     """The ``done`` event, and who answered saved on the turn it closes.
 
@@ -601,6 +618,7 @@ def _stream_attachment_answer(
             # The documents behind the answer's [n] markers; the UI draws a
             # chip only for a number listed here and strips the rest.
             "cited": list(getattr(response, "cited", None) or []),
+            "choices": _choices(question, response),
             "deep_hint": deep_hint,
             "ask_friend": ask_friend,
             # A private GitHub repository was hidden: offer the Account page.
@@ -1184,6 +1202,8 @@ def _stream_answer_body(
             "model": _answering_model(),
             "chart": getattr(result, "chart", None),
             "chart_period": getattr(result, "chart_period", None),
+            # "Which one?": the values the refusal named, each a one-click re-ask.
+            "choices": _choices(question, result),
             # Which connectors answered LIVE, and when. Empty when nothing was
             # refreshed -- the indexed copy answered.
             "live_sources": _shown_live(result),

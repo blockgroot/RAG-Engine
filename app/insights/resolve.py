@@ -37,7 +37,17 @@ MAX_TOKENS = 600
 
 class CannotChart(Exception):
     """The question maps onto nothing we can count. The message names what IS
-    available, so the refusal redirects."""
+    available, so the refusal redirects.
+
+    ``choices``: real values (from rows the viewer can read) that ``typed``,
+    the asker's own word, may have meant; the chat offers each as a re-ask.
+    The message is unchanged with or without them."""
+
+    def __init__(self, message: str = "", *, choices: tuple[str, ...] = (),
+                 typed: str | None = None):
+        super().__init__(message)
+        self.choices = choices
+        self.typed = typed
 
 
 @dataclass(frozen=True)
